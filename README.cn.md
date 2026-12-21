@@ -6,7 +6,7 @@
 
 AutoJade 是面向 AutoDown（`.ad`）文档和本地知识库的编辑器，将文档写作、页面链接、反链、检索、标签和文件整理放进同一个工作区。页面保存在本地文件中，目录用于分组，元数据用于设置标题、别名和标签。
 
-产品与源码工程现名为 **AutoJade / auto-jade**，本仓库暂沿用 **jade-edit** 名称。AutoJade 与 AutoEdit 是长期并存的独立应用：AutoEdit 侧重代码与文本编辑，AutoJade 侧重写作和知识关系。
+产品与源码仓库现名为 **AutoJade / auto-jade**。AutoJade 与 AutoEdit 是长期并存的独立应用：AutoEdit 侧重代码与文本编辑，AutoJade 侧重写作和知识关系。
 
 [![AutoJade 深色主界面：产品手册、文件树、文档标签和编辑器](docs/images/auto-jade/p1-main-dark.png)](docs/images/auto-jade/p1-main-dark.png)
 
@@ -87,17 +87,17 @@ AutoJade 是面向 AutoDown（`.ad`）文档和本地知识库的编辑器，将
 
 当前 **v0.1.0 是处于发布准备阶段的 Windows 源码试用里程碑**，需要匹配的 Auto 工具链和兄弟仓依赖，暂不提供独立安装包。最终候选与验证状态见[发布文档](docs/RELEASE.md)和[试用指南](docs/releases/v0.1.0-rc/trial-guide.md)。
 
-将仓库放在如下相邻目录中；当前保留 `jade-edit` 目录名：
+将仓库放在如下相邻目录中：
 
 ```text
 workspace/
-├── jade-edit/   # AutoJade，本仓库
+├── auto-jade/   # AutoJade，本仓库
 ├── auto-lang/  # Auto 工具链与共享蓝图
 ├── auto-edit/  # 共享样式组件
 └── auto-down/  # AutoDown 编辑器包
 ```
 
-Vue 形态需要 Node.js、pnpm 和已构建的 AutoDown 引擎，构建脚本会检查引擎产物是否新鲜。在 `jade-edit` 根目录设置实际工具链和引擎路径后构建：
+Vue 形态需要 Node.js、pnpm 和已构建的 AutoDown 引擎，构建脚本会检查引擎产物是否新鲜。在 `auto-jade` 根目录设置实际工具链和引擎路径后构建：
 
 ```powershell
 $env:AUTO_EXE = (Resolve-Path '..\auto-lang\target\debug\auto.exe').Path

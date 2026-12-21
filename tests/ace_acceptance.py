@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PLAN-064 B-A10 / AC-A10 acceptance suite for jade-edit (`D:/autostack/jade-edit`).
+"""PLAN-064 B-A10 / AC-A10 acceptance suite for auto-jade (`D:/autostack/auto-jade`).
 
 Exercises the real `auto-ui-tool --internal-vm-exec-ace` package lane:
   1. Cold boot with isolated `AUTO_JADE_WORKSPACE`, open/edit/save with YAML

@@ -6,7 +6,7 @@
 
 AutoJade is an editor for AutoDown (`.ad`) documents and local knowledge bases. It brings document writing, page links, backlinks, search, tags, and file organization into one workspace. Your pages are local files, with directories for grouping and metadata for titles, aliases, and tags.
 
-The product and source project are named **AutoJade / auto-jade**. This repository currently retains the name **jade-edit**. AutoJade is an independent application alongside AutoEdit: AutoEdit focuses on code and text editing, while AutoJade focuses on writing and knowledge relationships.
+The product and source repository are named **AutoJade / auto-jade**. AutoJade is an independent application alongside AutoEdit: AutoEdit focuses on code and text editing, while AutoJade focuses on writing and knowledge relationships.
 
 [![AutoJade dark workspace showing the product manual, file tree, document tabs, and editor](docs/images/auto-jade/p1-main-dark.png)](docs/images/auto-jade/p1-main-dark.png)
 
@@ -87,17 +87,17 @@ Application file operations check the affected open documents and block when tho
 
 The current **v0.1.0 milestone is a Windows source trial in release preparation**. It needs a matching Auto toolchain and sibling repositories; there is no standalone installer yet. Final candidate details and verification remain in the [release documentation](docs/RELEASE.md) and [trial guide](docs/releases/v0.1.0-rc/trial-guide.md).
 
-Keep the repositories in this layout; the existing `jade-edit` directory name is intentional:
+Keep the repositories in this layout:
 
 ```text
 workspace/
-├── jade-edit/   # AutoJade, this repository
+├── auto-jade/   # AutoJade, this repository
 ├── auto-lang/  # Auto toolchain and shared blueprints
 ├── auto-edit/  # Shared style components
 └── auto-down/  # AutoDown editor package
 ```
 
-For the Vue path, prepare Node.js, pnpm, and the AutoDown engine build. The build script checks engine freshness. From the `jade-edit` root, set your actual toolchain and engine paths, then build:
+For the Vue path, prepare Node.js, pnpm, and the AutoDown engine build. The build script checks engine freshness. From the `auto-jade` root, set your actual toolchain and engine paths, then build:
 
 ```powershell
 $env:AUTO_EXE = (Resolve-Path '..\auto-lang\target\debug\auto.exe').Path
