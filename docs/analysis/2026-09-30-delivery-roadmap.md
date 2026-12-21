@@ -2,6 +2,8 @@
 
 日期：2026-09-30。来源：[产品分析](2026-09-30-product-review.md)。本文件是交付组织建议，不替代单项 Plan，也不修改当前产品规范。界面草案中选择的“文档工作台”作为默认设计方向；日志视图作为同库可选入口。
 
+**当前下一项（2026-10-09）**：[PLAN-039 v0.1.0 源码试用里程碑发布收口](../plans/archived/039-release-convergence.md) r1 / drafting，5 任务、10 验收、5 规范增量。用户已确认发布收敛方向；[038](../plans/archived/038-quick-open-dialog.md) 已 archived/delivered@80eeea6，作为本轮功能截止点。039 先裁定空文输入／引擎 Save 的基础使用阻碍，只做必要的本仓小修复，再冻结可重建依赖、完成双轨回归与试用、更新指南／真实图／校验值并交接母工程 auto-lang v0.5。R-05b 栏位重排及后续较大改进延后；基本使用失败不靠旧 nonblocking 标记放行。最终 RC 来源、用户真实试用与外部发布门分列；当前 dirty 工具链仅用于准备。依据见 [v0.5 发布收敛建议](2026-10-09-v05-release-convergence.md)；039 尚未实施，下方 038 drafting/execution_done 段为历史记录。
+
 **下一项规划（2026-10-03）**：[PLAN-038 双轨快速打开独立弹层](../plans/038-quick-open-dialog.md) r1 / drafting（R-05a），5 任务、10 验收、4 规范增量。Ctrl+P／菜单／工具栏进入独立弹层，名称与路径消歧、Enter首选／Tab按钮／Escape取消，查询不覆盖全文侧栏；共享现有名称目录和安全开页门。先交付高频快开，R-05b 的全库左栏／当前页右栏重排另行细化。本片目标包含 VM merged 与 Vue，不依赖原生内链事件；T-01可隔离验证，生产写面须在037收口或明确休止后复基，不能同检出并行改共享app/store。
 
 **037进度核对（2026-10-03，037执行会话更新）**：[PLAN-037](../plans/037-native-wiki-link-navigation.md) **T-01..T-05 全闭环（execution_done）**——上游供给链 auto-lang PLAN-732（供给本体）+PLAN-737（合成通道派发根修）+PLAN-739（输入补丁摘臂修视面冻结）先后 delivered；merged 生产真实点击全链 live 实证（probe_native_wiki_link N/O/P/M 四臂全绿：四链接导航/四类阴性/双实例 origin/脏源脏目标保护/缺页确认取消创建）；SD-01..04 规范落位+ARCHITECTURE SD-3701 指针；execution_done 待独立复审。F-037-R1（视面冻结）已由 PLAN-739 闭合（P2b/P5 探针面转绿）。以下037新建段为历史时点记录，当前状态以其进度／回执为准。
