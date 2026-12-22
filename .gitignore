@@ -28,3 +28,6 @@ e2e/.runtime/
 
 # auto-jade runtime caches
 .auto/
+
+# PLAN-042：定向用例的跨端请求/应答暂存（可再生）
+tests/default-editor/042/.work/

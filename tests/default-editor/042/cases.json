@@ -1,0 +1,70 @@
+{
+  "plan": "042",
+  "cases": [
+    {
+      "id": "042-v01-fixtures",
+      "plan": "042",
+      "repo": "auto-jade",
+      "case": "V-01 (a) / AC-01 — byte-exact fixture set: pinned hashes (READMEs at db45539, 14 pages, 13 bodies), >=15 directed inputs, expectations are verifiable code-point-aligned byte ranges",
+      "track": "headless",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/042/v01-fixtures.test.mjs"],
+      "expected_assertions": 1600,
+      "result_file": "tests/default-editor/042/.results/042-v01-fixtures.json"
+    },
+    {
+      "id": "042-v01-parity",
+      "plan": "042",
+      "repo": "auto-down via auto-jade driver (TS: @autodown/engine ./parser exit under vitest; Rust: autodown-core bridge)",
+      "case": "V-01 (b) / AC-01 — both ends locate the same bytes on every fixture; TS and Rust answers byte-identical; links equal the independent expectations; whole-file and body measures reported separately",
+      "track": "headless",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/042/v01-parity.test.mjs"],
+      "expected_assertions": 2200,
+      "result_file": "tests/default-editor/042/.results/042-v01-parity.json"
+    },
+    {
+      "id": "042-v02-roundtrip",
+      "plan": "042",
+      "repo": "auto-down via auto-jade driver (TS + Rust)",
+      "case": "V-02 / AC-02 — only the second same-name link (after BOM, YAML, CRLF, CJK, emoji) is selected; code, fence, indented code, escapes and the [[[ form yield no link; source -> edit -> inverse restores every byte and the revision",
+      "track": "headless",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/042/v02-roundtrip.test.mjs"],
+      "expected_assertions": 110,
+      "result_file": "tests/default-editor/042/.results/042-v02-roundtrip.json"
+    },
+    {
+      "id": "042-v03-reject",
+      "plan": "042",
+      "repo": "auto-down via auto-jade driver (TS + Rust)",
+      "case": "V-03 / AC-03 — stale revision, out of range, cut into a code point, BOM region, overlap: the whole batch is refused with reasons, file and revision unchanged; a lone legal edit changes only its range",
+      "track": "headless",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/042/v03-reject.test.mjs"],
+      "expected_assertions": 230,
+      "result_file": "tests/default-editor/042/.results/042-v03-reject.json"
+    },
+    {
+      "id": "042-engine-corpus",
+      "plan": "042",
+      "repo": "auto-down (engine package)",
+      "case": "the engine's own corpus on both legs: vitest runs only source-map-042*.test.ts (no failure, no skip); the Rust bridge checks the same records",
+      "track": "headless",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/042/v04-engine-corpus.test.mjs"],
+      "expected_assertions": 12,
+      "result_file": "tests/default-editor/042/.results/042-engine-corpus.json"
+    }
+  ]
+}

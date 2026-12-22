@@ -1,0 +1,7 @@
+{
+ "case": "042-v03-reject",
+ "plan": "042",
+ "assertions": 233,
+ "passed": 233,
+ "failures": []
+}

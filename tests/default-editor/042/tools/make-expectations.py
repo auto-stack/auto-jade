@@ -60,7 +60,9 @@ def body_of(text: bytes) -> bytes:
 CODE_FENCE = re.compile(rb"(?ms)^```[^\n]*\n.*?^```[^\n]*(?:\n|$)")
 CODE_SPAN = re.compile(rb"`[^`\n]+`")
 WIKI_RE = re.compile(rb"\[\[([^\]\n|]+)\]\]")
-MDLINK_RE = re.compile(rb"(!?)\[([^\]\n]*)\]\(([^)\s]*)([^)\n]*)\)")
+# A markdown link / image: the label may hold ONE level of bracket groups
+# (`[![alt](img.png)](url)` — a linked image — is the OUTER link).
+MDLINK_RE = re.compile(rb"(!?)\[((?:!?\[[^\]\n]*\]|[^\[\]\n])*)\]\(([^)\s]*)([^)\n]*)\)")
 
 
 def strip_code(body: bytes):
@@ -110,7 +112,11 @@ def main() -> int:
     d = {}
     for f in sorted(fxd.iterdir()):
         data = f.read_bytes()
-        d[f.name] = {"bytes": len(data), "sha256": sha(data), **DIR[f.name](data)}
+        entry = DIR[f.name](data)
+        # `before` is read from the raw bytes at the hand-written range.
+        for ed in entry["edits"]:
+            ed["before"] = data[ed["start"]:ed["end"]].decode("utf-8")
+        d[f.name] = {"bytes": len(data), "sha256": sha(data), **entry}
     exp["directed"] = d
 
     pages, bodies = {}, {}
@@ -141,7 +147,19 @@ def main() -> int:
             entry["firstHeading"] = heading
             entry["insertXAt"] = heading[0] if heading else None
         pages[rel] = entry
-        bodies[rel] = {"bytes": len(body), "sha256": sha(body)}
+        # the evaluation baseline (front matter stripped by the host rule):
+        # link expectations in BODY coordinates, reported separately
+        bw, bm, bc = link_expectations(body)
+        bh = None
+        off = 0
+        for ln in body.split(b"\n"):
+            if re.match(rb"#{1,6} ", ln):
+                bh = [off + 2, off + len(ln.rstrip(b"\r"))]
+                break
+            off += len(ln) + 1
+        bodies[rel] = {"bytes": len(body), "sha256": sha(body), "wikiLinks": bw, "mdLinks": bm,
+                       "codeSegments": [list(c) for c in bc], "firstHeading": bh,
+                       "insertXAt": bh[0] if bh else None}
     exp["pages"] = pages
     exp["bodyBaseline"] = {
         "derivation": "host body_of (src/back/wsys.at): after the first closing `---` row, blank lines kept",
@@ -165,7 +183,7 @@ def main() -> int:
                                                        capture_output=True, text=True, check=True).stdout.strip()}
     for rel, e in pages.items():
         man["pages"][rel] = {"bytes": e["bytes"], "sha256": e["sha256"]}
-        man["bodyBaseline"][rel] = bodies[rel]
+        man["bodyBaseline"][rel] = {"bytes": bodies[rel]["bytes"], "sha256": bodies[rel]["sha256"]}
     (out / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print("directed", len(d), "pages", len(pages), "bodies", len(bodies), "readmes", len(readmes))
     return 0
@@ -178,53 +196,64 @@ def lit(data: bytes, s: str) -> int:
     return i
 
 
+def sub(d: bytes, old: str, new: str, name: str) -> dict:
+    """A replacement edit anchored on the literal bytes being replaced."""
+    i = lit(d, old)
+    return {"name": name, "start": i, "end": i + len(old.encode()), "text": new}
+
+
+def ins(d: bytes, at: int, text: str, name: str) -> dict:
+    return {"name": name, "start": at, "end": at, "text": text}
+
+
 def L(data: bytes, s: str, kind="md_link", target=None):
     """A whole-construct segment; target = the href/wiki title inside it."""
     i = lit(data, s)
     if kind in ("md_link", "md_image"):
         o = s.index("](") + 2
         t = target if target is not None else s[o:s.rindex(")")]
-        ti = i + o
+        lead = s[:o]
     else:
         t = target
-        ti = i + s.index(t)
+        lead = s[:s.index(t)]
+    ti = i + len(lead.encode())   # byte offset: labels may hold CJK/emoji
     return [kind, i, i + len(s.encode()), ti, ti + len(t.encode()), t]
 
 
 # ---- directed inputs: every expected segment, by literal anchor -------------
 DIR = {
-    "01-empty.ad": lambda d: {"segments": [], "edits": [{"name": "insert at 0 of an empty file", "start": 0, "end": 0, "text": "X", "before": ""}]},
+    "01-empty.ad": lambda d: {"segments": [], "edits": [ins(d, 0, "X", "insert at 0 of an empty file")]},
     "02-cjk-emoji.ad": lambda d: {"segments": [L(d, "[链接😀](https://a.example/中文😀)")],
-                                  "edits": [{"name": "replace link target (astral chars)", "start": lit(d, "https://a.example/"), "end": lit(d, "https://a.example/") + len("https://a.example/中文😀".encode()), "text": "https://b.example/目标😀", "before": "https://a.example/中文😀"}]},
+                                  "edits": [sub(d, "https://a.example/中文😀", "https://b.example/目标😀", "replace link target (astral chars)")]},
     "03-bom-yaml-crlf-two-links.ad": lambda d: {"bomBytes": 3, "segments": [
         ["unknown", 0, lit(d, "---\r\n\r\n") + len("---\r\n".encode()), 0, 0, ""],
         L(d, "[同名](https://one.example/x)"), L(d, "[同名](https://two.example/y)")],
-        "edits": [{"name": "the SECOND same-name link's target", "start": lit(d, "https://two.example/y"), "end": lit(d, "https://two.example/y") + 20, "text": "https://新.example/😀", "before": "https://two.example/y"}]},
-    "04-mixed-newlines.ad": lambda d: {"segments": [], "edits": [{"name": "replace c between lone CR and CRLF rows", "start": 5, "end": 6, "text": "C", "before": "c"}]},
-    "05-trailing-blank.ad": lambda d: {"segments": [], "edits": [{"name": "insert X at the heading text start", "start": 3, "end": 3, "text": "X", "before": ""}]},
+        "edits": [sub(d, "https://two.example/y", "https://新.example/😀", "the SECOND same-name link's target")]},
+    "04-mixed-newlines.ad": lambda d: {"segments": [], "edits": [sub(d, "c", "C", "replace c between lone CR and CRLF rows")]},
+    "05-trailing-blank.ad": lambda d: {"segments": [], "edits": [ins(d, 2, "X", "insert X at the heading text start")]},
     "06-table-ial.ad": lambda d: {"segments": [["unknown", lit(d, "{cols:[120,\"auto\"]}"), len(d) - 1, 0, 0, ""]],
-                                  "edits": [{"name": "edit inside the removed IAL row", "start": lit(d, "\"auto\""), "end": lit(d, "\"auto\"") + 6, "text": "\"80\"", "before": "\"auto\""}]},
+                                  "edits": [sub(d, "\"auto\"", "\"80\"", "edit inside the removed IAL row")]},
     "07-indented-code.ad": lambda d: {"segments": [["code", lit(d, "    [not](a)"), len(d) - 1, 0, 0, ""]],
-                                      "edits": [{"name": "edit inside indented code", "start": lit(d, "[not](a)") + 1, "end": lit(d, "[not](a)") + 5, "text": "x", "before": "not"}]},
+                                      "edits": [sub(d, "[not](a)", "x", "edit inside indented code")]},
     "08-fence.ad": lambda d: {"segments": [["code", 0, len(d) - 1, 0, 0, ""]],
-                              "edits": [{"name": "edit inside a fence", "start": 7, "end": 11, "text": "yes", "before": "[not"}]},
+                              "edits": [sub(d, "[not", "yes", "edit inside a fence")]},
     "09-image-title.ad": lambda d: {"segments": [L(d, '![图片](./pic.png "abc")', "md_image", "./pic.png")],
-                                    "edits": [{"name": "image target only, title kept", "start": lit(d, "./pic.png"), "end": lit(d, "./pic.png") + 8, "text": "./img/图.png", "before": "./pic.png"}]},
+                                    "edits": [sub(d, "./pic.png", "./img/图.png", "image target only, title kept")]},
     "10-escape.ad": lambda d: (lambda c: {"segments": [["escape", c.pos(x), c.c, 0, 0, ""] for x in ("\\*", "\\*", "\\[", "\\]", "\\\\")],
-                               "edits": [{"name": "the escaped bracket is text, not a link", "start": lit(d, "[not") + 1, "end": lit(d, "[not") + 4, "text": "N", "before": "not"}]})(Cur(d)),
+                               "edits": [sub(d, "not", "N", "the escaped bracket is text, not a link")]})(Cur(d)),
     "11-unknown-ext.ad": lambda d: {"segments": [["unknown", 0, len("$unknown(x: 1)".encode()), 0, 0, ""], L(d, "[真](u)"), L(d, "[[首页]]", "wiki_link", "首页")],
-                                    "edits": [{"name": "wiki target inside a container component", "start": lit(d, "[[首页]]") + 2, "end": lit(d, "[[首页]]") + 8, "text": "写作示例", "before": "首页"}]},
-    "12-inline-code.ad": lambda d: {"segments": [["code", 0, 7, 0, 0, ""], L(d, "[real](z)")],
-                                    "edits": [{"name": "edit inside an inline code span", "start": 1, "end": 6, "text": "[y](z)", "before": "[x](y)"}]},
+                                    "edits": [sub(d, "首页", "写作示例", "wiki target inside a container component")]},
+    "12-inline-code.ad": lambda d: {"segments": [L(d, "`[x](y)`", "code", ""), L(d, "[real](z)")],
+                                    "edits": [sub(d, "[x](y)", "[y](z)", "edit inside an inline code span")]},
     "13-wikilink.ad": lambda d: {"segments": [L(d, "[[首页]]", "wiki_link", "首页"), L(d, "[[页#块]]", "wiki_link", "页#块"), ["escape", lit(d, "[[[字面]]]"), lit(d, "[[[字面]]]") + len("[[[字面]]]".encode()), 0, 0, ""]],
-                                 "edits": [{"name": "second wiki link with an anchor", "start": lit(d, "[[页#块]]") + 2, "end": lit(d, "[[页#块]]") + 2 + len("页#块".encode()), "text": "写作示例#块", "before": "页#块"}]},
-    "14-bom.ad": lambda d: {"bomBytes": 3, "segments": [], "edits": [{"name": "insert right after the BOM", "start": 3, "end": 3, "text": "X", "before": ""}]},
-    "15-emoji-pair.ad": lambda d: {"segments": [], "edits": [{"name": "replace the whole first emoji", "start": 0, "end": 4, "text": "🙂", "before": "😀"}]},
-    "16-no-final-newline.ad": lambda d: {"segments": [], "edits": [{"name": "append at end of file", "start": 3, "end": 3, "text": "d", "before": ""}]},
-    "17-nested-list.ad": lambda d: {"segments": [L(d, "[子](u)")], "edits": [{"name": "link in a nested list item", "start": lit(d, "(u)") + 1, "end": lit(d, "(u)") + 2, "text": "v", "before": "u"}]},
-    "18-yaml-unclosed.ad": lambda d: {"segments": [L(d, "[l](u)")], "edits": [{"name": "no front matter without a closing row", "start": lit(d, "[l](u)"), "end": lit(d, "[l](u)") + 6, "text": "[k](w)", "before": "[l](u)"}]},
-    "19-setext.ad": lambda d: {"segments": [], "edits": [{"name": "setext title text", "start": 0, "end": 6, "text": "Title", "before": "标题 s"}]},
-    "20-tabs-brackets.ad": lambda d: {"segments": [], "edits": [{"name": "reference-style bracket is plain text", "start": lit(d, "[ref][1]"), "end": lit(d, "[ref][1]") + 5, "text": "[x]", "before": "[ref]"}]},
+                                 "edits": [sub(d, "页#块", "写作示例#块", "second wiki link with an anchor")]},
+    "14-bom.ad": lambda d: {"bomBytes": 3, "segments": [], "edits": [ins(d, 3, "X", "insert right after the BOM")]},
+    "15-emoji-pair.ad": lambda d: {"segments": [], "edits": [sub(d, "😀", "🙂", "replace the whole first emoji")]},
+    "16-no-final-newline.ad": lambda d: {"segments": [], "edits": [ins(d, 3, "d", "append at end of file")]},
+    "17-nested-list.ad": lambda d: {"segments": [L(d, "[子](u)")], "edits": [sub(d, "u", "v", "link in a nested list item")]},
+    "18-yaml-unclosed.ad": lambda d: {"segments": [L(d, "[l](u)")], "edits": [sub(d, "[l](u)", "[k](w)", "no front matter without a closing row")]},
+    "19-setext.ad": lambda d: {"segments": [], "edits": [sub(d, "标题 setext", "Title", "setext title text")]},
+    "20-tabs-brackets.ad": lambda d: {"segments": [], "edits": [sub(d, "[ref]", "[x]", "reference-style bracket is plain text")]},
 }
 
 

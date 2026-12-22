@@ -38,8 +38,8 @@
      "md_link",
      19,
      61,
-     25,
-     53,
+     32,
+     60,
      "https://a.example/中文😀"
     ]
    ],
@@ -70,16 +70,16 @@
      "md_link",
      46,
      77,
-     51,
-     72,
+     55,
+     76,
      "https://one.example/x"
     ],
     [
      "md_link",
      85,
      116,
-     90,
-     111,
+     94,
+     115,
      "https://two.example/y"
     ]
    ],
@@ -87,7 +87,7 @@
     {
      "name": "the SECOND same-name link's target",
      "start": 94,
-     "end": 114,
+     "end": 115,
      "text": "https://新.example/😀",
      "before": "https://two.example/y"
     }
@@ -114,8 +114,8 @@
    "edits": [
     {
      "name": "insert X at the heading text start",
-     "start": 3,
-     "end": 3,
+     "start": 2,
+     "end": 2,
      "text": "X",
      "before": ""
     }
@@ -160,10 +160,10 @@
    "edits": [
     {
      "name": "edit inside indented code",
-     "start": 13,
-     "end": 17,
+     "start": 12,
+     "end": 20,
      "text": "x",
-     "before": "not"
+     "before": "[not](a)"
     }
    ]
   },
@@ -183,8 +183,8 @@
    "edits": [
     {
      "name": "edit inside a fence",
-     "start": 7,
-     "end": 11,
+     "start": 6,
+     "end": 10,
      "text": "yes",
      "before": "[not"
     }
@@ -198,8 +198,8 @@
      "md_image",
      4,
      30,
-     10,
-     19,
+     14,
+     23,
      "./pic.png"
     ]
    ],
@@ -207,7 +207,7 @@
     {
      "name": "image target only, title kept",
      "start": 14,
-     "end": 22,
+     "end": 23,
      "text": "./img/图.png",
      "before": "./pic.png"
     }
@@ -284,8 +284,8 @@
      "md_link",
      22,
      30,
-     26,
-     27,
+     28,
+     29,
      "u"
     ],
     [
@@ -314,7 +314,7 @@
     [
      "code",
      0,
-     7,
+     8,
      0,
      0,
      ""
@@ -332,7 +332,7 @@
     {
      "name": "edit inside an inline code span",
      "start": 1,
-     "end": 6,
+     "end": 7,
      "text": "[y](z)",
      "before": "[x](y)"
     }
@@ -428,8 +428,8 @@
      "md_link",
      10,
      18,
-     14,
-     15,
+     16,
+     17,
      "u"
     ]
    ],
@@ -474,9 +474,9 @@
     {
      "name": "setext title text",
      "start": 0,
-     "end": 6,
+     "end": 13,
      "text": "Title",
-     "before": "标题 s"
+     "before": "标题 setext"
     }
    ]
   },
@@ -1172,59 +1172,619 @@
   "bodies": {
    "AutoDown 语法速查.ad": {
     "bytes": 871,
-    "sha256": "54bf6a938ab6701269e621f17cffb5af18d20d7485df0562abb74558d42296f4"
+    "sha256": "54bf6a938ab6701269e621f17cffb5af18d20d7485df0562abb74558d42296f4",
+    "wikiLinks": [
+     [
+      286,
+      302,
+      "写作示例"
+     ],
+     [
+      378,
+      397,
+      "双链与反链"
+     ],
+     [
+      440,
+      459,
+      "标签与提及"
+     ],
+     [
+      857,
+      867,
+      "欢迎"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      689,
+      766
+     ],
+     [
+      150,
+      166
+     ],
+     [
+      169,
+      186
+     ],
+     [
+      204,
+      208
+     ],
+     [
+      218,
+      230
+     ],
+     [
+      233,
+      243
+     ],
+     [
+      247,
+      261
+     ],
+     [
+      344,
+      359
+     ],
+     [
+      418,
+      427
+     ],
+     [
+      510,
+      515
+     ],
+     [
+      538,
+      545
+     ],
+     [
+      550,
+      559
+     ],
+     [
+      562,
+      568
+     ],
+     [
+      642,
+      654
+     ],
+     [
+      659,
+      668
+     ],
+     [
+      784,
+      791
+     ],
+     [
+      804,
+      811
+     ]
+    ],
+    "firstHeading": [
+     3,
+     24
+    ],
+    "insertXAt": 3
    },
    "写作示例.ad": {
     "bytes": 269,
-    "sha256": "9b8001bbb1768ac2858c053d45fbf00b1435f03d73af3de865349e5764648e79"
+    "sha256": "9b8001bbb1768ac2858c053d45fbf00b1435f03d73af3de865349e5764648e79",
+    "wikiLinks": [
+     [
+      255,
+      265,
+      "欢迎"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      129,
+      133
+     ],
+     [
+      164,
+      169
+     ]
+    ],
+    "firstHeading": [
+     3,
+     15
+    ],
+    "insertXAt": 3
    },
    "别名与检索.ad": {
     "bytes": 852,
-    "sha256": "19b6165a69a6e9d9f3bb1f7d3bd7cabbd08460d511fbb4d9c1cd60c97e29aa67"
+    "sha256": "19b6165a69a6e9d9f3bb1f7d3bd7cabbd08460d511fbb4d9c1cd60c97e29aa67",
+    "wikiLinks": [
+     [
+      395,
+      414,
+      "双链与反链"
+     ],
+     [
+      770,
+      789,
+      "版本与边界"
+     ],
+     [
+      832,
+      848,
+      "界面导览"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      94,
+      104
+     ],
+     [
+      287,
+      295
+     ],
+     [
+      357,
+      369
+     ],
+     [
+      455,
+      463
+     ]
+    ],
+    "firstHeading": [
+     3,
+     18
+    ],
+    "insertXAt": 3
    },
    "双链与反链.ad": {
     "bytes": 890,
-    "sha256": "44e14e69747cdf66df6afe1c244462fe8f48c041183a9f0fac87fc48393bc08b"
+    "sha256": "44e14e69747cdf66df6afe1c244462fe8f48c041183a9f0fac87fc48393bc08b",
+    "wikiLinks": [
+     [
+      275,
+      291,
+      "界面导览"
+     ],
+     [
+      297,
+      316,
+      "标签与提及"
+     ],
+     [
+      321,
+      346,
+      "悬空链接与建页"
+     ],
+     [
+      495,
+      505,
+      "欢迎"
+     ],
+     [
+      510,
+      526,
+      "界面导览"
+     ],
+     [
+      658,
+      668,
+      "欢迎"
+     ],
+     [
+      867,
+      886,
+      "别名与检索"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      107,
+      122
+     ],
+     [
+      613,
+      621
+     ],
+     [
+      826,
+      838
+     ]
+    ],
+    "firstHeading": [
+     3,
+     18
+    ],
+    "insertXAt": 3
    },
    "子目录/嵌套页.ad": {
     "bytes": 115,
-    "sha256": "53ca4e259d3bb4f2f374b14a1a7219b311a0507caefe49b706f2a8f379d83d80"
+    "sha256": "53ca4e259d3bb4f2f374b14a1a7219b311a0507caefe49b706f2a8f379d83d80",
+    "wikiLinks": [
+     [
+      101,
+      111,
+      "欢迎"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      26,
+      43
+     ]
+    ],
+    "firstHeading": [
+     2,
+     11
+    ],
+    "insertXAt": 2
    },
    "引擎：auto-lang.ad": {
     "bytes": 791,
-    "sha256": "7ccd30c2baf2c3d197f19128cc0442976dfc12c5b8b64c18d232050ccec8bb49"
+    "sha256": "7ccd30c2baf2c3d197f19128cc0442976dfc12c5b8b64c18d232050ccec8bb49",
+    "wikiLinks": [
+     [
+      537,
+      562,
+      "AutoDown 语法速查"
+     ],
+     [
+      731,
+      750,
+      "版本与边界"
+     ],
+     [
+      760,
+      770,
+      "欢迎"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      466,
+      471
+     ]
+    ],
+    "firstHeading": [
+     3,
+     21
+    ],
+    "insertXAt": 3
    },
    "快速开始.ad": {
     "bytes": 887,
-    "sha256": "fcb09a70de308df5faf6eeb7ced95c249fd5ce5e35b88d64c364f113d42770c1"
+    "sha256": "fcb09a70de308df5faf6eeb7ced95c249fd5ce5e35b88d64c364f113d42770c1",
+    "wikiLinks": [
+     [
+      737,
+      756,
+      "别名与检索"
+     ],
+     [
+      805,
+      821,
+      "界面导览"
+     ],
+     [
+      864,
+      883,
+      "双链与反链"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      165,
+      171
+     ],
+     [
+      411,
+      419
+     ],
+     [
+      451,
+      463
+     ],
+     [
+      639,
+      647
+     ]
+    ],
+    "firstHeading": [
+     3,
+     15
+    ],
+    "insertXAt": 3
    },
    "悬空链接与建页.ad": {
     "bytes": 866,
-    "sha256": "b519898d26e7d2cd385bdf39e61c7ff6cb62493feb6264579493d563f7806b57"
+    "sha256": "b519898d26e7d2cd385bdf39e61c7ff6cb62493feb6264579493d563f7806b57",
+    "wikiLinks": [
+     [
+      708,
+      727,
+      "别名与检索"
+     ],
+     [
+      799,
+      818,
+      "双链与反链"
+     ],
+     [
+      846,
+      862,
+      "页面管理"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [],
+    "firstHeading": [
+     3,
+     24
+    ],
+    "insertXAt": 3
    },
    "标签与提及.ad": {
     "bytes": 1051,
-    "sha256": "15c6387357d65ec6af96ff731b15ac43299cc36e91063cd65af0db28a9d6f4a8"
+    "sha256": "15c6387357d65ec6af96ff731b15ac43299cc36e91063cd65af0db28a9d6f4a8",
+    "wikiLinks": [
+     [
+      912,
+      931,
+      "双链与反链"
+     ],
+     [
+      987,
+      1012,
+      "AutoDown 语法速查"
+     ],
+     [
+      1031,
+      1047,
+      "界面导览"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      179,
+      186
+     ],
+     [
+      215,
+      224
+     ],
+     [
+      612,
+      620
+     ]
+    ],
+    "firstHeading": [
+     3,
+     18
+    ],
+    "insertXAt": 3
    },
    "欢迎.ad": {
     "bytes": 1169,
-    "sha256": "7079049f62b3e87673906c8984658df37d2716f500023992bf9b0edda753bd9d"
+    "sha256": "7079049f62b3e87673906c8984658df37d2716f500023992bf9b0edda753bd9d",
+    "wikiLinks": [
+     [
+      241,
+      257,
+      "快速开始"
+     ],
+     [
+      340,
+      356,
+      "界面导览"
+     ],
+     [
+      441,
+      460,
+      "双链与反链"
+     ],
+     [
+      465,
+      484,
+      "标签与提及"
+     ],
+     [
+      539,
+      564,
+      "AutoDown 语法速查"
+     ],
+     [
+      616,
+      635,
+      "版本与边界"
+     ],
+     [
+      640,
+      662,
+      "引擎：auto-lang"
+     ],
+     [
+      944,
+      960,
+      "写作示例"
+     ],
+     [
+      965,
+      978,
+      "嵌套页"
+     ],
+     [
+      1029,
+      1054,
+      "尚不存在的页面"
+     ],
+     [
+      1137,
+      1162,
+      "悬空链接与建页"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      794,
+      802
+     ],
+     [
+      825,
+      833
+     ]
+    ],
+    "firstHeading": [
+     3,
+     9
+    ],
+    "insertXAt": 3
    },
    "版本与边界.ad": {
     "bytes": 746,
-    "sha256": "8056b86012e85177f5db9fbd9341be76849eac144103f49f66da068c69fb40e8"
+    "sha256": "8056b86012e85177f5db9fbd9341be76849eac144103f49f66da068c69fb40e8",
+    "wikiLinks": [
+     [
+      649,
+      671,
+      "引擎：auto-lang"
+     ],
+     [
+      706,
+      722,
+      "快速开始"
+     ],
+     [
+      732,
+      742,
+      "欢迎"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [],
+    "firstHeading": [
+     3,
+     18
+    ],
+    "insertXAt": 3
    },
    "界面导览.ad": {
     "bytes": 888,
-    "sha256": "a28a82de14667120bdac6d008d168ecaeb147f006eb1666748589237702e0c72"
+    "sha256": "a28a82de14667120bdac6d008d168ecaeb147f006eb1666748589237702e0c72",
+    "wikiLinks": [
+     [
+      274,
+      290,
+      "页面管理"
+     ],
+     [
+      306,
+      319,
+      "嵌套页"
+     ],
+     [
+      465,
+      481,
+      "写作示例"
+     ],
+     [
+      717,
+      736,
+      "别名与检索"
+     ],
+     [
+      741,
+      760,
+      "标签与提及"
+     ],
+     [
+      865,
+      884,
+      "双链与反链"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      163,
+      168
+     ],
+     [
+      368,
+      372
+     ],
+     [
+      403,
+      408
+     ]
+    ],
+    "firstHeading": [
+     3,
+     15
+    ],
+    "insertXAt": 3
    },
    "空页.ad": {
     "bytes": 0,
-    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "wikiLinks": [],
+    "mdLinks": [],
+    "codeSegments": [],
+    "firstHeading": null,
+    "insertXAt": null
    },
    "页面管理.ad": {
     "bytes": 894,
-    "sha256": "9aad950b2089dc6e7d668317b79086b8be6f71cb7bb67b9346278d8c0a93f491"
+    "sha256": "9aad950b2089dc6e7d668317b79086b8be6f71cb7bb67b9346278d8c0a93f491",
+    "wikiLinks": [
+     [
+      363,
+      376,
+      "嵌套页"
+     ],
+     [
+      422,
+      441,
+      "版本与边界"
+     ],
+     [
+      865,
+      890,
+      "悬空链接与建页"
+     ]
+    ],
+    "mdLinks": [],
+    "codeSegments": [
+     [
+      42,
+      47
+     ],
+     [
+      334,
+      346
+     ],
+     [
+      598,
+      606
+     ]
+    ],
+    "firstHeading": [
+     3,
+     15
+    ],
+    "insertXAt": 3
    }
   }
  },
@@ -1269,9 +1829,9 @@
     [
      "md_link",
      799,
-     931,
-     892,
-     930,
+     972,
+     933,
+     971,
      "docs/images/auto-jade/p1-main-dark.png"
     ],
     [
@@ -1285,41 +1845,41 @@
     [
      "md_link",
      2787,
-     2912,
-     2868,
-     2911,
+     2958,
+     2914,
+     2957,
      "docs/images/auto-jade/p2-backlinks-dark.png"
     ],
     [
      "md_link",
      2960,
-     3063,
-     3020,
-     3062,
+     3108,
+     3065,
+     3107,
      "docs/images/auto-jade/p3-wikilink-dark.png"
     ],
     [
      "md_link",
      3455,
-     3564,
-     3519,
-     3563,
+     3611,
+     3566,
+     3610,
      "docs/images/auto-jade/p5-quick-open-dark.png"
     ],
     [
      "md_link",
      3613,
-     3724,
-     3674,
-     3723,
+     3776,
+     3726,
+     3775,
      "docs/images/auto-jade/p6-dangling-create-dark.png"
     ],
     [
      "md_link",
      3990,
-     4104,
-     4061,
-     4103,
+     4149,
+     4106,
+     4148,
      "docs/images/auto-jade/p7-filetree-dark.png"
     ],
     [
@@ -1606,9 +2166,9 @@
     [
      "md_link",
      739,
-     861,
-     822,
-     860,
+     902,
+     863,
+     901,
      "docs/images/auto-jade/p1-main-dark.png"
     ],
     [
@@ -1622,41 +2182,41 @@
     [
      "md_link",
      2539,
-     2639,
-     2595,
-     2638,
+     2685,
+     2641,
+     2684,
      "docs/images/auto-jade/p2-backlinks-dark.png"
     ],
     [
      "md_link",
      2687,
-     2774,
-     2731,
-     2773,
+     2819,
+     2776,
+     2818,
      "docs/images/auto-jade/p3-wikilink-dark.png"
     ],
     [
      "md_link",
      3127,
-     3225,
-     3180,
-     3224,
+     3272,
+     3227,
+     3271,
      "docs/images/auto-jade/p5-quick-open-dark.png"
     ],
     [
      "md_link",
      3274,
-     3374,
-     3324,
-     3373,
+     3426,
+     3376,
+     3425,
      "docs/images/auto-jade/p6-dangling-create-dark.png"
     ],
     [
      "md_link",
      3615,
-     3717,
-     3674,
-     3716,
+     3762,
+     3719,
+     3761,
      "docs/images/auto-jade/p7-filetree-dark.png"
     ],
     [

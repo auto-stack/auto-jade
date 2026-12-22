@@ -1,0 +1,7 @@
+{
+ "case": "042-v02-roundtrip",
+ "plan": "042",
+ "assertions": 113,
+ "passed": 113,
+ "failures": []
+}
