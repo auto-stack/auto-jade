@@ -36,3 +36,4 @@ dep themes {
 npm_deps: {
     "@autodown/engine": "link:../../../../auto-down/autodown/packages/engine"
 }
+api: "rust"

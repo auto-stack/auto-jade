@@ -26,9 +26,9 @@
 // 实现模块名 wsys（非 fs/ws）：与内建 fs 对象同名会在限定调用处遮蔽冲突
 // （auto-edit T-03 实勘同款）。
 
-use wsys
-use drafts
-use lifecycle
+use wsys: create_dir_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
+use drafts: d_alloc, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
+use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -36,7 +36,7 @@ use lifecycle
 /// GET /api/ws_root
 #[api(method = "GET", path = "/api/ws_root")]
 pub fn ws_root() str {
-    return wsys.root_dir()
+    return root_dir()
 }
 
 /// 目录树（JSON 字符串，depth 层；节点 schema {id,label,children,kind,
@@ -44,7 +44,7 @@ pub fn ws_root() str {
 /// GET /api/tree?path=..&depth=..
 #[api(method = "GET", path = "/api/tree")]
 pub fn tree(path str, depth int) str {
-    return wsys.tree_json(path, depth)
+    return tree_json(path, depth)
 }
 
 /// 读 wiki 文档 body（frontmatter 剥离；无 frontmatter 文件直通全文）
@@ -53,7 +53,7 @@ pub fn tree(path str, depth int) str {
 /// POST /api/read_wiki
 #[api(method = "POST", path = "/api/read_wiki")]
 pub fn read_wiki(path str) str {
-    return wsys.read_body(path)
+    return read_body(path)
 }
 
 /// 写 wiki 文档（back 侧保留磁盘 frontmatter 原文 + 拼入新 body；无
@@ -61,7 +61,7 @@ pub fn read_wiki(path str) str {
 /// POST /api/write_wiki
 #[api(method = "POST", path = "/api/write_wiki")]
 pub fn write_wiki(path str, body str) bool {
-    return wsys.write_body(path, body)
+    return write_body(path, body)
 }
 
 /// 路径存在性（目录节点不命中 → 静默忽略语义）
@@ -70,14 +70,14 @@ pub fn write_wiki(path str, body str) bool {
 /// POST /api/exists
 #[api(method = "POST", path = "/api/exists")]
 pub fn exists(path str) bool {
-    return wsys.path_exists(path)
+    return path_exists(path)
 }
 
 /// 环境变量读（未设 = ""；AUTO_OPEN_PATH/AUTO_SAVE_PATH 测试旁路通道）
 /// GET /api/env_str?name=..
 #[api(method = "GET", path = "/api/env_str")]
 pub fn env_str(name str) str {
-    return wsys.env_lookup(name)
+    return env_lookup(name)
 }
 
 /// 工作区链接索引（JSON 字符串；fs.tree 同源遍历收 .ad（覆盖=文件树、
@@ -87,7 +87,7 @@ pub fn env_str(name str) str {
 /// GET /api/link_index?path=..&depth=..
 #[api(method = "GET", path = "/api/link_index")]
 pub fn link_index(path str, depth int) str {
-    return wsys.links_json(path, depth)
+    return links_json(path, depth)
 }
 
 /// 工作区全文检索（JSON 字符串；stem+body 线性扫描，命中=
@@ -101,7 +101,7 @@ pub fn link_index(path str, depth int) str {
 /// POST /api/search_wiki
 #[api(method = "POST", path = "/api/search_wiki")]
 pub fn search_wiki(query str, limit int) str {
-    return wsys.search_json(query, limit)
+    return search_json(query, limit)
 }
 
 /// 工作区页面名称目录（PLAN-033 T-02；R-04 快开/全文统一名称查找数据
@@ -114,7 +114,7 @@ pub fn search_wiki(query str, limit int) str {
 /// GET /api/page_names
 #[api(method = "GET", path = "/api/page_names")]
 pub fn page_names() str {
-    return wsys.page_names_json()
+    return page_names_json()
 }
 
 /// 单目标 wiki 链接解析（PLAN-036 T-02；R-03b2 正文导航数据面，SD-01）：
@@ -131,7 +131,7 @@ pub fn page_names() str {
 /// POST /api/resolve_wiki_link
 #[api(method = "POST", path = "/api/resolve_wiki_link")]
 pub fn resolve_wiki_link(target str) str {
-    return wsys.resolve_wiki_link_json(target)
+    return resolve_wiki_link_json(target)
 }
 
 /// 悬空建页（PLAN-005 第三切片；wikilink 写闭环收口）：title 清洗 →
@@ -147,7 +147,7 @@ pub fn resolve_wiki_link(target str) str {
 /// POST /api/create_page
 #[api(method = "POST", path = "/api/create_page")]
 pub fn create_page(title str) str {
-    return wsys.create_page_impl(title)
+    return create_page_impl(title)
 }
 
 /// 页面删除（PLAN-007 第五切片；工作区运维收口）：**入链悬空化，不改
@@ -163,7 +163,7 @@ pub fn create_page(title str) str {
 /// POST /api/delete_page
 #[api(method = "POST", path = "/api/delete_page")]
 pub fn delete_page(path str) str {
-    return wsys.delete_page_impl(path)
+    return delete_page_impl(path)
 }
 
 /// 页面重命名 + 反链源文改写（PLAN-006 第四切片；知识完整性件——auto-jade
@@ -178,7 +178,7 @@ pub fn delete_page(path str) str {
 /// POST /api/rename_page
 #[api(method = "POST", path = "/api/rename_page")]
 pub fn rename_page(old_path str, new_name str) str {
-    return wsys.rename_page_impl(old_path, new_name)
+    return rename_page_impl(old_path, new_name)
 }
 
 /// 工作区标签索引（PLAN-008 第六切片；frontmatter 消费面**只读首开**
@@ -192,7 +192,7 @@ pub fn rename_page(old_path str, new_name str) str {
 /// GET /api/tags_index?path=..&depth=..
 #[api(method = "GET", path = "/api/tags_index")]
 pub fn tags_index(path str, depth int) str {
-    return wsys.tags_json(path, depth)
+    return tags_json(path, depth)
 }
 
 /// 提及转链接（PLAN-010 第八切片；链接域二期写面补全）：path 档 body
@@ -202,7 +202,7 @@ pub fn tags_index(path str, depth int) str {
 /// POST /api/linkify_page
 #[api(method = "POST", path = "/api/linkify_page")]
 pub fn linkify_page(path str, stem str) str {
-    return wsys.linkify_page_impl(path, stem)
+    return linkify_page_impl(path, stem)
 }
 
 /// 页面元数据读（PLAN-011 立面 + PLAN-013 三项扩；D-14 受控写面读半）：
@@ -216,7 +216,7 @@ pub fn linkify_page(path str, stem str) str {
 /// POST /api/page_meta
 #[api(method = "POST", path = "/api/page_meta")]
 pub fn page_meta(path str) str {
-    return wsys.page_meta_json(path)
+    return page_meta_json(path)
 }
 
 /// 页面元数据受控写（PLAN-011 立面 + **PLAN-013 三键扩**；**D-14 受控
@@ -234,7 +234,7 @@ pub fn page_meta(path str) str {
 /// POST /api/set_page_meta
 #[api(method = "POST", path = "/api/set_page_meta")]
 pub fn set_page_meta(path str, title str, tags str, aliases str) str {
-    return wsys.set_page_meta_impl(path, title, tags, aliases)
+    return set_page_meta_impl(path, title, tags, aliases)
 }
 
 /// 新建目录（PLAN-012 第十切片；工作区组织二期）：清洗复用 title_to_path
@@ -247,7 +247,7 @@ pub fn set_page_meta(path str, title str, tags str, aliases str) str {
 /// POST /api/create_dir
 #[api(method = "POST", path = "/api/create_dir")]
 pub fn create_dir(name str) str {
-    return wsys.create_dir_impl(name)
+    return create_dir_impl(name)
 }
 
 /// 移动档到目标目录（PLAN-012；**stem 不变 ⇒ 链接零改写零断链**——与
@@ -261,7 +261,7 @@ pub fn create_dir(name str) str {
 /// POST /api/move_page
 #[api(method = "POST", path = "/api/move_page")]
 pub fn move_page(path str, dir str) str {
-    return wsys.move_page_impl(path, dir)
+    return move_page_impl(path, dir)
 }
 
 /// 删除目录（PLAN-014 第十切片；**目录生命周期收口**——SD-701 入链悬
@@ -276,7 +276,7 @@ pub fn move_page(path str, dir str) str {
 /// POST /api/delete_dir
 #[api(method = "POST", path = "/api/delete_dir")]
 pub fn delete_dir(path str) str {
-    return wsys.delete_dir_impl(path)
+    return delete_dir_impl(path)
 }
 
 /// 重命名目录（PLAN-014；**三联对照目录级**——重命名 = 同层改名，
@@ -293,7 +293,7 @@ pub fn delete_dir(path str) str {
 /// POST /api/rename_dir
 #[api(method = "POST", path = "/api/rename_dir")]
 pub fn rename_dir(path str, new_name str) str {
-    return wsys.rename_dir_impl(path, new_name)
+    return rename_dir_impl(path, new_name)
 }
 
 /// 移动目录（PLAN-018 第十六切片 + PLAN-019 扩参 merge + **PLAN-025 扩参
@@ -333,7 +333,7 @@ pub fn rename_dir(path str, new_name str) str {
 /// POST /api/move_dir
 #[api(method = "POST", path = "/api/move_dir")]
 pub fn move_dir(path str, new_parent str, merge bool, strategy str) str {
-    return wsys.move_dir_impl(path, new_parent, merge, strategy)
+    return move_dir_impl(path, new_parent, merge, strategy)
 }
 
 /// 今日笔记（PLAN-015 第一切片；上游 Time 解锁兑现——back 侧 Date 独占
@@ -346,7 +346,7 @@ pub fn move_dir(path str, new_parent str, merge bool, strategy str) str {
 /// POST /api/daily_note
 #[api(method = "POST", path = "/api/daily_note")]
 pub fn daily_note() str {
-    return wsys.daily_note_impl()
+    return daily_note_impl()
 }
 
 /// 回收站清单（PLAN-016 第十四切片；SD-1601）：.trash 内 .ad 条目裸
@@ -357,7 +357,7 @@ pub fn daily_note() str {
 /// GET /api/trash_list
 #[api(method = "GET", path = "/api/trash_list")]
 pub fn trash_list() str {
-    return wsys.trash_list_json()
+    return trash_list_json()
 }
 
 /// 回收站恢复（PLAN-016；SD-1601）：.trash 内条目移回原位——前缀剥离
@@ -371,7 +371,7 @@ pub fn trash_list() str {
 /// POST /api/trash_restore
 #[api(method = "POST", path = "/api/trash_restore")]
 pub fn trash_restore(entry str) str {
-    return wsys.trash_restore_impl(entry)
+    return trash_restore_impl(entry)
 }
 
 /// 清空回收站（PLAN-016；SD-1601）：remove_dir_all(.trash) + 双复核；
@@ -381,7 +381,7 @@ pub fn trash_restore(entry str) str {
 /// POST /api/trash_purge
 #[api(method = "POST", path = "/api/trash_purge")]
 pub fn trash_purge() str {
-    return wsys.trash_purge_impl()
+    return trash_purge_impl()
 }
 
 
@@ -396,7 +396,7 @@ pub fn trash_purge() str {
 /// GET /api/recent_paths_get
 #[api(method = "GET", path = "/api/recent_paths_get")]
 pub fn recent_paths_get() str {
-    return wsys.recent_paths_get_impl()
+    return recent_paths_get_impl()
 }
 
 /// 最近打开清单写（PLAN-021；SD-2101）：create_dir(.auto-jade) 递归幂等 →
@@ -407,7 +407,7 @@ pub fn recent_paths_get() str {
 /// POST /api/recent_paths_set
 #[api(method = "POST", path = "/api/recent_paths_set")]
 pub fn recent_paths_set(paths str) bool {
-    return wsys.recent_paths_set_impl(paths)
+    return recent_paths_set_impl(paths)
 }
 
 // ---- 草稿协议契约（PLAN-031 T-02；实现 src/back/drafts.at，决策与
@@ -422,7 +422,7 @@ pub fn recent_paths_set(paths str) bool {
 /// GET /api/draft_begin
 #[api(method = "GET", path = "/api/draft_begin")]
 pub fn draft_begin() str {
-    return drafts.d_begin()
+    return d_begin()
 }
 
 /// 稳定身份分配：盘扫 max+1 → d%04d 目录建立 + is_dir 复核；失败 ""。
@@ -430,7 +430,7 @@ pub fn draft_begin() str {
 /// GET /api/draft_alloc
 #[api(method = "GET", path = "/api/draft_alloc")]
 pub fn draft_alloc() str {
-    return drafts.d_alloc()
+    return d_alloc()
 }
 
 /// 检查点写入：doc_id/epoch/erev/path/name/body/orig → "ok:<seq>" 或
@@ -442,7 +442,7 @@ pub fn draft_alloc() str {
 /// POST /api/draft_checkpoint
 #[api(method = "POST", path = "/api/draft_checkpoint")]
 pub fn draft_checkpoint(doc_id str, epoch int, erev int, path str, name str, body str, orig str) str {
-    return drafts.d_ckpt(doc_id, epoch, erev, path, name, body, orig)
+    return d_ckpt(doc_id, epoch, erev, path, name, body, orig)
 }
 
 /// 结算写入：event ∈ saved|discarded|recovered + settle_erev + link
@@ -452,7 +452,7 @@ pub fn draft_checkpoint(doc_id str, epoch int, erev int, path str, name str, bod
 /// POST /api/draft_settle
 #[api(method = "POST", path = "/api/draft_settle")]
 pub fn draft_settle(doc_id str, seq int, event str, link_id str, erev int) str {
-    return drafts.d_settle(doc_id, seq, event, link_id, erev)
+    return d_settle(doc_id, seq, event, link_id, erev)
 }
 
 /// 恢复清单（只读枚举）：{"epoch":E,"pending":[{doc,seq,erev,epoch,
@@ -462,7 +462,7 @@ pub fn draft_settle(doc_id str, seq int, event str, link_id str, erev int) str {
 /// GET /api/draft_list
 #[api(method = "GET", path = "/api/draft_list")]
 pub fn draft_list() str {
-    return drafts.d_list()
+    return d_list()
 }
 
 /// 待恢复行集（draft_pending）：顶层数组 [{doc,seq,erev,epoch,path,
@@ -472,7 +472,7 @@ pub fn draft_list() str {
 /// GET /api/draft_pending
 #[api(method = "GET", path = "/api/draft_pending")]
 pub fn draft_pending() str {
-    return drafts.d_pending()
+    return d_pending()
 }
 
 /// 检查点正文读：len/slen/sha 复核通过才返回；不通过 ""（空文合法由
@@ -481,14 +481,14 @@ pub fn draft_pending() str {
 /// POST /api/draft_read
 #[api(method = "POST", path = "/api/draft_read")]
 pub fn draft_read(doc_id str, seq int) str {
-    return drafts.d_read(doc_id, seq)
+    return d_read(doc_id, seq)
 }
 
 /// 检查点原文基准读（draft_read 同卫面——恢复侧完整基准往返）。
 /// POST /api/draft_read_orig
 #[api(method = "POST", path = "/api/draft_read_orig")]
 pub fn draft_read_orig(doc_id str, seq int) str {
-    return drafts.d_read_orig(doc_id, seq)
+    return d_read_orig(doc_id, seq)
 }
 
 // ---- 受检生命周期契约（PLAN-032 T-02；实现 src/back/lifecycle.at，决策
@@ -505,7 +505,7 @@ pub fn draft_read_orig(doc_id str, seq int) str {
 /// POST /api/lc_plan
 #[api(method = "POST", path = "/api/lc_plan")]
 pub fn lc_plan(kind str, a str, b str, c str) str {
-    return lifecycle.lc_plan_impl(kind, a, b, c)
+    return lc_plan_impl(kind, a, b, c)
 }
 
 /// 受检生命周期提交：基线复核（失配 → stale 零变更）→ 受检执行 → RC1
@@ -514,7 +514,7 @@ pub fn lc_plan(kind str, a str, b str, c str) str {
 /// POST /api/lc_commit
 #[api(method = "POST", path = "/api/lc_commit")]
 pub fn lc_commit(kind str, a str, b str, c str, basis str) str {
-    return lifecycle.lc_commit_impl(kind, a, b, c, basis)
+    return lc_commit_impl(kind, a, b, c, basis)
 }
 
 /// 受检生命周期 bundle 形态（PLAN-032 T-06 追加；单参调用——VM 跨模块
@@ -523,11 +523,11 @@ pub fn lc_commit(kind str, a str, b str, c str, basis str) str {
 /// POST /api/lc_plan_b
 #[api(method = "POST", path = "/api/lc_plan_b")]
 pub fn lc_plan_b(bundle str) str {
-    return lifecycle.lc_plan_b_impl(bundle)
+    return lc_plan_b_impl(bundle)
 }
 
 /// POST /api/lc_commit_b
 #[api(method = "POST", path = "/api/lc_commit_b")]
 pub fn lc_commit_b(bundle str) str {
-    return lifecycle.lc_commit_b_impl(bundle)
+    return lc_commit_b_impl(bundle)
 }

@@ -22,6 +22,7 @@
 //（strategy 漏进 basis 槽实证）；每函数体首行块即快照，无例外。
 
 use wsys
+use wsys: AdPage
 use util
 
 // ===== 共享面 =====
