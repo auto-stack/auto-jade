@@ -1,0 +1,2 @@
+# PLAN-042 fixtures are byte-exact inputs (BOM / CRLF / lone CR): never normalize.
+** -text
