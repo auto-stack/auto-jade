@@ -1,5 +1,8 @@
 # auto-jade — 知识库方向的 AutoDown 编辑器（独立仓，auto-edit 家族）
 
+> 2026-12-22 · [默认编辑器可用性评估](analysis/2026-12-22-default-editor-readiness.md) · [P0–P2 与收尾计划](analysis/2026-12-22-default-editor-roadmap.md) · [041 已归档](plans/archived/041-editor-runtime-and-scoped-checks.md)。
+> 本系列仅做各案新增或修复能力的定向验证，完整功能套件集中到 057 的最终阶段。下文保留历史运行与测试记录。
+
 > 产品介绍、实拍截图与示例知识库入口：[中文 README](../README.cn.md) ·
 > [English README](../README.md)。本页保留工程概览、运行矩阵与历史验证记录。
 

@@ -1,0 +1,105 @@
+---
+plan_id: PLAN-048
+status: drafting
+feature_name: 打通中文输入、跨段选择、撤销与剪贴板命令
+author: [codex]
+created_at: 2026-12-22T08:10:17Z
+updated_at: 2026-12-22T08:17:46Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-047]
+affects: [auto-jade, auto-down, auto-ui, auto-lang]
+supersedes_spec_components:
+  - docs/specs/editor-command-availability.md
+  - docs/specs/editor-host-capabilities.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-22-default-editor-roadmap.md#plan-048
+---
+
+# PLAN-048 · P1 · 打通中文输入、跨段选择、撤销与剪贴板命令
+
+## 0. 变更摘要
+
+**auto-ui、auto-down 牵头。** 一次组合输入只提交一次，六个编辑命令可从菜单和快捷键正确操作当前选区。
+
+前置为 [047](047-safe-workspace-mutations.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-048)移交。
+
+## 1. 目标
+
+在源码模式完成日常中英文写作。输入法、撤销、列表续写与剪贴板尊重当前焦点，菜单只展示可实际执行的能力。
+
+## 2. 架构方案
+
+真实输入事件先到当前窗口和控件。控件把提交或命令归并为一笔原文编辑，应用按身份确认。命令状态由当前选区、焦点、只读和历史决定。
+
+| 仓库 | 交付责任 |
+| --- | --- |
+| auto-jade | 在 `src/front/app.at`、`editor_store.at` 连接撤销、重做、剪切、复制、粘贴、全选及按焦点启用状态。统一原文历史，拒绝双重处理。 |
+| auto-down | 核对 `src/editor/engine/{composition,undo-wiring,host-controller,list-commands}.ts`，提供列表及引用续写规则和一笔操作的可逆边界。 |
+| auto-ui | 主修 `ui/code_editor`、`autodown_editor/{core,widget}.rs` 的组合撤销、跨段选区、实际剪贴板与失焦隔离，接 261 真实服务。 |
+| auto-lang | 检查键位生成和事件载荷保留 Ctrl/Shift、目标、命令与结果。为实际丢位或重发补最小生成用例。 |
+
+## 3. 技术栈
+
+AutoUI 原生键鼠及 IME、Vue composition、系统剪贴板和 Auto 操作绑定。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+
+## 4. 需求分析与背景调查
+
+原生 `ImeCommit("中文")` 后撤销仍留中文，普通 X 可撤销。`app.at` 的宿主六命令尚未接线，旧生成键表存在丢失 Shift 的记录。
+
+对接 auto-ui 261 的剪贴板、IME 和焦点支持，核验 Jade 真窗。先修源码和公共输入，富文本生产写回由 052 验收。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-048)及[editor-command-availability](../specs/editor-command-availability.md)、[editor-host-capabilities](../specs/editor-host-capabilities.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+
+## 5. 详细设计
+
+预编辑不改原文、dirty 或草稿，取消和失焦清除组合态，提交一次写历史。Ctrl+Z/Y 对称，跨段替换按一次撤销。源文本粘贴保持文字，剪贴板写失败不剪掉原文。Enter 续写列表及引用，空项退出，代码块不续写。弹窗输入框和只读预览不夺取正文命令。无法执行的功能明确禁用。
+
+**兼容与回退**　保留控件原有有效快捷键。未接通的宿主项沿用 035 的禁用说明，不以消息已发送视为执行。
+
+### 规范增量
+
+- SD-01 · `docs/specs/editor-command-availability.md` · 从无桥守卫更新为逐项可执行、按焦点路由的六命令。对应 AC-01、AC-02。
+- SD-02 · `docs/specs/editor-host-capabilities.md` · 增加 IME 生命周期、选区、列表和撤销粒度约束。对应 AC-01、AC-02、AC-03。
+
+交付时据实更新架构中的已支持范围与路线表本行，保留未验证限制。
+
+## 6. 测试设计
+
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+
+沿用 041 拟建选择器。work 在 `tests/default-editor/048/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 048` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 048 --desktop-only` 串行核验 V-01 至 V-03 中的真输入法、系统剪贴板及修饰键。使用目标系统实际启用的中文输入法和外部文本应用，记录输入法、会话、键位及控件实例。所列验证均未执行。
+
+| 用例 | 输入及生产入口 | 断言与证据 |
+| --- | --- | --- |
+| V-01 → AC-01 | 在正文前真输入中文，分别取消、失焦、切窗、提交，按 Ctrl+Z/Y。另从原生内核重放已知 `ImeCommit`。 | 计数提交、修订和检查点。一次撤销回原文，重做恢复，取消或失焦零写，无串窗。 |
+| V-02 → AC-02 | 菜单和快捷键分别执行六命令，跨段选中中文、emoji，测试外部剪贴板双向传递、拒绝访问和弹窗焦点。 | 对照选区、剪贴板及原文，每次命令仅执行一次。拒绝剪切保留原文，弹窗操作不改正文。 |
+| V-03 → AC-03 | 在有序、无序、任务列表、引用和围栏代码中按 Enter，再撤销。检查 Ctrl+Shift 组合与无 Shift 的独立动作。 | 对照缩进、标号、空项退出、代码原文和一次撤销结果。不同组合各触发自己的事件。 |
+
+work 记录命令、候选提交、环境、期望与实测值、原始证据路径和未覆盖项。review 独立核对实际消费路径和正反例，merge 核对提交与证据归属。漏测、跳过或零断言不得记为通过。
+
+## 7. 验收标准
+
+- AC-01（work，V-01）真实 IME 和内核均有证据，中文不漏记、不重复。
+- AC-02（work，V-02）六命令结果可核验，禁用态和失败处理正确。
+- AC-03（work，V-03）续写有明确边界，修饰键不丢失。
+- AC-04（review）独立核验 AC-01、AC-02、AC-03，缺陷有可重放输入、实际差异及关闭依据。
+- AC-05（merge）归档版本与受审版本一致，规范、仓间依赖、证据链接及剩余限制可追溯。
+
+## 8. 执行步骤
+
+拟用分支 `codex/jade-048-ime-history-and-commands`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-048/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+
+- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-ui、auto-down 在输入处理路径复现并修复组合提交撤销，auto-jade 核对修订数量。
+- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-jade 将六命令接到当前控件，验证跨段与剪贴板故障。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down 补续写规则，auto-lang、auto-jade 核对生成键表及两端真键。
+- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+
+## 9. 复审记录
+
+- 2026-12-22 · `stage: new` · PLAN-048 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [047](047-safe-workspace-mutations.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+
+## 10. 待澄清事项
+
+无待定产品决策。若实际平台能力与上述约定不符，由牵头仓记录最小复现与解锁条件，保留未验状态。

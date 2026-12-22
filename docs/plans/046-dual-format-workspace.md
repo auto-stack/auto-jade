@@ -1,0 +1,105 @@
+---
+plan_id: PLAN-046
+status: drafting
+feature_name: 统一 Markdown 和 AutoDown 文件识别与链接归属
+author: [codex]
+created_at: 2026-12-22T08:09:20Z
+updated_at: 2026-12-22T08:17:46Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-045]
+affects: [auto-jade, auto-down, auto-ui, auto-lang]
+supersedes_spec_components:
+  - docs/specs/name-search.md
+  - docs/specs/wiki-link-navigation.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-22-default-editor-roadmap.md#plan-046
+---
+
+# PLAN-046 · P0 · 统一 Markdown 和 AutoDown 文件识别与链接归属
+
+## 0. 变更摘要
+
+**auto-jade 牵头。** 同名文件可以区分，树、快开、搜索和导航选择同一目标。
+
+前置为 [045](045-tab-save-and-draft-recovery.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-046)移交。
+
+## 1. 目标
+
+在显式打开的工作区内安全共存 `.md` 与 `.ad`。用户能看清打开的是哪一个文件，旧库的唯一链接继续生效。
+
+## 2. 架构方案
+
+把文件类型、后缀显示和规范相对路径由一处提供。文件树先读节点种类再判断扩展名，索引与链接解析共享候选目录和格式策略。
+
+| 仓库 | 交付责任 |
+| --- | --- |
+| auto-jade | 改 `src/back/wsys.at`、`api.at`、`src/front/{app,status_bar,editor_store}.at`。共用类型判定、候选目录、相对路径与歧义提示。 |
+| auto-down | 用 042 输出区分标准链接、双链、锚点、转义和代码。Markdown 默认保留字面双链，启用库扩展须显式选择。 |
+| auto-ui | 让文件树、快开和状态区展示后缀及路径，在消歧选择时保留目标身份。优先复用控件。 |
+| auto-lang | 只在规范路径、后缀或文件类型 API 缺口有最小复现时改动，核对大小写敏感和不敏感卷。 |
+
+## 3. 技术栈
+
+Auto 后端与 Store、AutoDown 源位置、文件树、快速打开和反链面板。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+
+## 4. 需求分析与背景调查
+
+`collect_ad_pages` 只收小写 `.ad`，树点击以字符串包含 `.ad` 分流，`status_bar.at` 写死后缀。`resolve_target` 同一优先级取遍历首项。
+
+本案只读解析及安全新建。047 完成前关闭受影响的批量改写，单文件模式不启动库扫描。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-046)及[name-search](../specs/name-search.md)、[wiki-link-navigation](../specs/wiki-link-navigation.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+
+## 5. 详细设计
+
+扩展名末尾 ASCII 不区分大小写，展示和落盘保留原拼写。目录、`.ad.bak`、内部数据目录不作为文档。新建显式选格式。Markdown 相对路径以来源文件目录为基准，保留查询和锚点。库内双链显式路径及后缀精确匹配，裸名沿用 stem 精确、别名精确、stem 折叠、别名折叠四级，首个非空级多解返回候选，禁止选首项、误建页或建立确定反链。唯一旧链接不变。
+
+**兼容与回退**　歧义时保留原文并列出完整路径，取消零写。旧库的 `.ad` 模式可单独使用。
+
+### 规范增量
+
+- SD-01 · `docs/specs/name-search.md` · 文件名目录从 .ad 扩到双格式，统一节点与显示。对应 AC-01。
+- SD-02 · `docs/specs/wiki-link-navigation.md` · 同优先级多解从首项改为消歧，标准相对链接按来源定位。对应 AC-02、AC-03。
+
+交付时据实更新架构中的已支持范围与路线表本行，保留未验证限制。
+
+## 6. 测试设计
+
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+
+沿用 041 拟建选择器。work 在 `tests/default-editor/046/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 046` 仅跑无头项。本案用无头浏览器或离屏控件完成，无需占用用户桌面。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+
+| 用例 | 输入及生产入口 | 断言与证据 |
+| --- | --- | --- |
+| V-01 → AC-01 | 在同一库建 `A.md`、`A.ad`、`甲.MD`、`B.AD`、目录 `dir.ad` 和 `x.ad.bak`，经树、快开、搜索、状态栏操作。 | 只列四份文档，目录能展开，显示与目标后缀一致。分格式新建再打开。 |
+| V-02 → AC-02 | 在不同目录加入同 stem 与别名，从 `.ad` 点击 `[[A]]`、唯一旧别名和显式路径，选择或取消。 | 歧义给候选，取消磁盘不变。唯一目标打开正确文件，反链不计歧义。 |
+| V-03 → AC-03 | 从子目录 `.md` 点击相对链接并带锚点，另放双链、代码、转义和外部 URL。 | 只解析正确相对文件，锚点原样传递，默认 Markdown 不把其他字面量送到库建页接口。 |
+
+work 记录命令、候选提交、环境、期望与实测值、原始证据路径和未覆盖项。review 独立核对实际消费路径和正反例，merge 核对提交与证据归属。漏测、跳过或零断言不得记为通过。
+
+## 7. 验收标准
+
+- AC-01（work，V-01）各入口目标一致，无误判、双后缀或隐式转换。
+- AC-02（work，V-02）导航、索引与预检使用相同目标身份。
+- AC-03（work，V-03）两种文法边界明确，缺失目标和歧义分别可见。
+- AC-04（review）独立核验 AC-01、AC-02、AC-03，缺陷有可重放输入、实际差异及关闭依据。
+- AC-05（merge）归档版本与受审版本一致，规范、仓间依赖、证据链接及剩余限制可追溯。
+
+## 8. 执行步骤
+
+拟用分支 `codex/jade-046-dual-format-workspace`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-046/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+
+- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 统一 `collect_ad_pages` 和类型判断，auto-ui 核验各入口展示与新建。
+- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-down 接入 `resolve_target` 的显式路径和多解结果，对照反链及点击。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 从实际 `.md` 预览验证相对路径、锚点与字面文本保护。
+- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+
+## 9. 复审记录
+
+- 2026-12-22 · `stage: new` · PLAN-046 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [045](045-tab-save-and-draft-recovery.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+
+## 10. 待澄清事项
+
+无待定产品决策。若实际平台能力与上述约定不符，由牵头仓记录最小复现与解锁条件，保留未验状态。

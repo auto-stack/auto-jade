@@ -7,6 +7,19 @@
 
 ## 1. 定位
 
+<a id="default-editor-design"></a>
+
+### 默认编辑器方向（2026-12-22 提案）
+
+[可用性评估](analysis/2026-12-22-default-editor-readiness.md)发现局部编辑会改变其他段落，旧版运行入口和当前工具链也有差异。[开发路线](analysis/2026-12-22-default-editor-roadmap.md)将以下设计分配给 041–057。以下为拟交付行为，现行能力仍以各模块规范和真实候选验证为准。
+
+- **文档与知识库。** 单独打开 `.md`、`.ad` 无需建库。显式进入工作区才启用索引、链接改写和批量文件操作。应用统一处理文件身份、格式、来源和磁盘版本。两种格式逐平台独立放行，保留原程序和撤回路径。
+- **原文和视图。** auto-jade 保留完整 UTF-8 源文件与修订。auto-down 提供语法、原文位置和渲染，auto-ui 负责真实控件、输入和视口。源码编辑优先，预览只读。富文本仅提交带版本的可逆原文补丁，不可定位时回到源码。坐标以文件开头为零点，使用 UTF-8 字节半开区间，控件自行转换显示坐标。
+- **写入与恢复。** auto-lang 保障执行入口、事件载荷和文件原语。应用按预期版本保存，核实实际落盘后才结算对应修订的草稿。未保存检查点、已保存历史和回收站分开保管。所有跨等待操作复核原文档身份，任何预览和索引均无权回写正文。
+- **运行与验收。** 保留原生与 Vue 共用应用逻辑的目标。041 验证可运行载体，旧 VM 记录不代表新载体验收。仅对本系列，开发、审核前及合并前只测本案新增或修复的能力，完整功能套件集中到 057 的 T-05。下文历史双轨全量门不在中间计划重复执行。
+
+### 历史定位与已交付基线
+
 auto-jade = **知识库方向的 AutoDown（`.ad`）编辑器**，AutoUI 单工程双轨
 首例：同一份 `src/front/*.at` 单源，vm 轨解释渲染（iced 原生窗）、vue 轨
 生成 Vue3+Vite 工程。双轨一致性从初始版起同日落地（gate 双臂同断言域），
@@ -56,6 +69,8 @@ pac.at 单声明 `render: ["vm","vue"]` + **双命令分工**：
 | --- | --- | --- |
 | vm | `auto run -r vm` | CLI `--render` 运行期覆盖；解释渲染 iced 窗；MCP 经 `AUTOUI_MCP_PORT` env 开放（自动化通道） |
 | vue | `auto build -r vue` | build 期同款覆盖；生成 `gen/front/vue` Vue3+Vite 工程 |
+
+**PLAN-041 起运行基线（2026-12-23）**：`pac.at` 声明 `api: "rust"`；实际运行入口为原生 AV（`auto run -r av`，ACE/AV 桌面 + 进程内 a2r 生成 Rust 后端）与 Vue（`auto run -r vue`，Vite dev + a2r 生成 Rust axum 后端），旧 `-r vm` / `--server vm` 入口退役。按计划号定向测试入口为 `node scripts/editor-check.mjs --plan NNN`；详见 [release-readiness](specs/release-readiness.md) §1.4 与 [editor-host-capabilities](specs/editor-host-capabilities.md) §1.5。
 
 - **围栏**：禁止裸 `auto build`——Multi 声明下选 vm 项走 C/ninja 转译
   路径（T-00 探针①实证）。vue 生成一律经 `pnpm build`

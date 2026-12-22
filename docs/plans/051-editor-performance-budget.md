@@ -1,0 +1,105 @@
+---
+plan_id: PLAN-051
+status: drafting
+feature_name: 控制启动、输入、草稿和索引延迟
+author: [codex]
+created_at: 2026-12-22T08:11:26Z
+updated_at: 2026-12-22T08:17:46Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-050]
+affects: [auto-jade, auto-down, auto-ui, auto-lang]
+supersedes_spec_components:
+  - docs/specs/release-readiness.md
+  - docs/specs/draft-recovery.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-22-default-editor-roadmap.md#plan-051
+---
+
+# PLAN-051 · P1 · 控制启动、输入、草稿和索引延迟
+
+## 0. 变更摘要
+
+**auto-jade 牵头。** 200 页基准下有可复跑的冷开、热开和按键到可见的 P95 数据。
+
+前置为 [050](050-standalone-open-and-save-as.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)移交。
+
+## 1. 目标
+
+让用户双击后尽快开始输入，连续打字不中断，保存不触发不必要的全库重建。
+
+## 2. 架构方案
+
+先分段测量启动、读取、首帧、输入、解析、渲染、检查点与索引。只优化已定位瓶颈，再对同一输入重测和比对正确性。
+
+| 仓库 | 交付责任 |
+| --- | --- |
+| auto-jade | 新增 `tests/default-editor/051/` 固定语料和计时器，在 `app.at`、Store、`drafts.at` 与 `wsys.at` 分离首开、合并待写检查点及增量更新索引。 |
+| auto-down | 对有证据的解析热点做增量计算或取消过期结果，用相同修订的一次性解析作对照。 |
+| auto-ui | 按实际帧呈现计时，减少重复全文传输、重排和失焦重绘。保留选区与组合输入语义。 |
+| auto-lang | 仅针对已定位的启动、事件复制或文件调用瓶颈提供运行时计时或修复，交同构建参数前后数据。 |
+
+## 3. 技术栈
+
+发行构建、单调时钟、帧呈现测量、隔离 200 页语料、故障重放。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+
+## 4. 需求分析与背景调查
+
+`tests/bench_release_150.mjs` 仍依赖旧 VM。旧版曾记录深层页面打开 23.88 秒。`editor_store.at` 整文回传、`drafts.at` 检查点及 `app.at` 保存后多次刷新均需重新归因。
+
+本案仅运行新增的性能场景，150 页旧矩阵留到 057。auto-down 088 的出版模板计时不替代编辑器指标。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)及[release-readiness](../specs/release-readiness.md)、[draft-recovery](../specs/draft-recovery.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+
+## 5. 详细设计
+
+锁定机器、电源、系统、显示协议、构建、缓存和语料。200 页深度至 8，日常样本含 100 KiB 上界，另测 1 MiB。冷开为无应用进程到内容可见且接受输入，热开为已有进程接到另一个文件到同一终点，输入为事件到对应文字第一帧。每端分别至少 30 次冷开、50 次热开、500 次输入，逐组按排序第 ceil(0.95N) 项取 P95，保留原始样本与超时。提议冷开 ≤2 s、热开 ≤500 ms、输入 ≤50 ms。1 MiB 单列观测，不套小文件时限。
+
+**兼容与回退**　检查点合并只丢未提交的中间快照，退出强制排空，已确认版本不退步。增量索引失效时后台重建并标陈旧。正确性不满足即撤回对应优化。
+
+### 规范增量
+
+- SD-01 · `docs/specs/release-readiness.md` · 增加明确样本、测量终点、百分位和大文件观察边界。对应 AC-01、AC-02。
+- SD-02 · `docs/specs/draft-recovery.md` · 允许合并未提交检查点，保留确认与退出保证。对应 AC-03。
+
+交付时据实更新架构中的已支持范围与路线表本行，保留未验证限制。
+
+## 6. 测试设计
+
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+
+沿用 041 拟建选择器。work 在 `tests/default-editor/051/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 051` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 051 --desktop-only` 串行核验 V-01、V-02 的实际帧测量，使用专用测试会话。按目标平台与端别分别出表，禁止混算。无呈现时钟只能报告代理计时。所列验证均未执行。
+
+| 用例 | 输入及生产入口 | 断言与证据 |
+| --- | --- | --- |
+| V-01 → AC-01 | 从独立文件及 200 页工作区打开中英文深层文档，记录冷启动、热开和进程读目录轨迹。 | 报告两类分组原始数据、P95 和首键实际生效。单文件无工作区遍历。 |
+| V-02 → AC-02 | 对固定日常文件连续输入与组合提交，另对 1 MiB 文件输入、保存重开。 | 对照按键到可见的呈现时间、最终内容和读回字节，分别记录大文件延迟及内存峰值。 |
+| V-03 → AC-03 | 快速输入期间连续保存、关窗、重启，改名和删除后对比增量索引与独立重建结果。 | 记录合并次数、最后确认修订与实际恢复副本。核对标签、链接及查询结果，旧计算不能回填。 |
+
+work 记录命令、候选提交、环境、期望与实测值、原始证据路径和未覆盖项。review 独立核对实际消费路径和正反例，merge 核对提交与证据归属。漏测、跳过或零断言不得记为通过。
+
+## 7. 验收标准
+
+- AC-01（work，V-01）按拟议目标逐组冷开 ≤2 s、热开 ≤500 ms，超时不可剔除。
+- AC-02（work，V-02）日常输入 P95 ≤50 ms，大文件无崩溃、丢字或静默改写。
+- AC-03（work，V-03）省下的写入或计算没有牺牲草稿和索引正确性。
+- AC-04（review）独立核验 AC-01、AC-02、AC-03，缺陷有可重放输入、实际差异及关闭依据。
+- AC-05（merge）归档版本与受审版本一致，规范、仓间依赖、证据链接及剩余限制可追溯。
+
+## 8. 执行步骤
+
+拟用分支 `codex/jade-051-editor-performance-budget`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-051/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+
+- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `tests/default-editor/051/` 建可复现基准，分段归因并消除单文件启动对整库的依赖。
+- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down 根据帧和解析数据优化输入，更改前后同机比较并验证长文。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。
+- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+
+## 9. 复审记录
+
+- 2026-12-22 · `stage: new` · PLAN-051 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [050](050-standalone-open-and-save-as.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+
+## 10. 待澄清事项
+
+T-01 由 auto-jade 固定目标机、样本哈希和帧终点。以上为拟议试用预算，调整须先说明依据并修订验收口径。

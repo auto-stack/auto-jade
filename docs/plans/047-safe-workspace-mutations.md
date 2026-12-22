@@ -1,0 +1,105 @@
+---
+plan_id: PLAN-047
+status: drafting
+feature_name: 保护改名、移动、回收站和链接改写
+author: [codex]
+created_at: 2026-12-22T08:09:20Z
+updated_at: 2026-12-22T08:17:46Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-046]
+affects: [auto-jade, auto-down, auto-ui, auto-lang]
+supersedes_spec_components:
+  - docs/specs/document-lifecycle.md
+  - docs/specs/wiki-link-navigation.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-22-default-editor-roadmap.md#plan-047
+---
+
+# PLAN-047 · P0 · 保护改名、移动、回收站和链接改写
+
+## 0. 变更摘要
+
+**auto-jade 牵头。** 预览和实际改动范围一致，操作中断后仍可查到并恢复每份原文。
+
+前置为 [046](046-dual-format-workspace.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-047)移交。
+
+## 1. 目标
+
+批量操作前能看清要改哪些文件和哪些链接。若复制、替换或恢复不完整，用户仍有原件或可验证的恢复副本。
+
+## 2. 架构方案
+
+扩展 `lc_plan_b → LcGate → lc_commit_b → LcResolve`。同一份计划携带路径、原文版本、范围和预期字节。后端写入操作记录，按实际结果回报每个文件的状态。
+
+| 仓库 | 交付责任 |
+| --- | --- |
+| auto-jade | 改 `src/back/{lifecycle,wsys,api}.at`、`src/front/{app,editor_store}.at`，以预检结果提交、逐件核验并协调标签、最近文件与索引。 |
+| auto-down | 供给目标、标题、锚点、代码和转义的精确范围。标准相对路径按新旧目录重算，未知语法拒绝改写。 |
+| auto-ui | 复用影响面预览和确认组件，列出冲突、失败项、未完成项和恢复入口。 |
+| auto-lang | 复用 044 文件服务，补独占目标、同卷移动、跨卷复制读回及删除失败的真实结果。 |
+
+## 3. 技术栈
+
+Auto 文件生命周期协议、042 语法范围、044 文件服务、临时库故障注入。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+
+## 4. 需求分析与背景调查
+
+`wsys.at::move_file` 与 `lifecycle.at::lc_move` 校验强度不同，恢复只验存在不够。`rewrite_links` 扫原文，可能把代码块里的示例也改掉。
+
+承接 032 的脏页及待核验门。只覆盖既有生命周期操作和两种格式的引用，不自动移动附件目录。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-047)及[document-lifecycle](../specs/document-lifecycle.md)、[wiki-link-navigation](../specs/wiki-link-navigation.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+
+## 5. 详细设计
+
+同名歧义、大小写冲突、脏页、基线变化和无法定位的受影响链接在提交前阻断。改写仅替换唯一目标的地址，显示名、标题和锚点不动。移动同时考虑指入链接及文件自身相对链接。目标先完整读回比对，确认源仍是原版本再删除。覆盖先保全旧目标，失败按日志恢复或标为部分完成并阻止重复破坏。重启只恢复未完成项，外部新改动不得回滚。目录合并的跳过、覆盖、保留两份沿用明确选择。
+
+**兼容与回退**　无法可靠确认的操作退到仅展示影响面。保留原件、回收站内容及恢复记录供人工核对，旧 API 不能绕开受检提交。
+
+### 规范增量
+
+- SD-01 · `docs/specs/document-lifecycle.md` · 双格式预检与提交共用范围，增加目标内容校验、部分失败及恢复。对应 AC-01、AC-02、AC-03。
+- SD-02 · `docs/specs/wiki-link-navigation.md` · 改写复用唯一解析结果和语法排除域。对应 AC-01。
+
+交付时据实更新架构中的已支持范围与路线表本行，保留未验证限制。
+
+## 6. 测试设计
+
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+
+沿用 041 拟建选择器。work 在 `tests/default-editor/047/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 047` 仅跑无头项。本案用无头浏览器或离屏控件完成，无需占用用户桌面。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+
+| 用例 | 输入及生产入口 | 断言与证据 |
+| --- | --- | --- |
+| V-01 → AC-01 | 在含真实链接、表格、代码围栏、行内代码、转义、标题和锚点的库中预览再执行改名、跨目录移动和提及转链。 | 比较预览与实际差异，重新解析指向。只有列出的目标片段改变。 |
+| V-02 → AC-02 | 对文件及目录操作注入预览后外改、歧义、脏页、大小写冲突和同名目录合并三种选择。 | 拒绝时零写。各选择的原件、目标、标签及索引结果分别对照预检。 |
+| V-03 → AC-03 | 对移动、回收及单条和批量恢复注入同大小错字节、写满、删源失败和中途退出，再启动并重试。 | 校验每一份内容与恢复记录，错副本不能触发删源。中断后再次恢复不覆盖新改动。 |
+
+work 记录命令、候选提交、环境、期望与实测值、原始证据路径和未覆盖项。review 独立核对实际消费路径和正反例，merge 核对提交与证据归属。漏测、跳过或零断言不得记为通过。
+
+## 7. 验收标准
+
+- AC-01（work，V-01）引用保持正确，示例与未选区域逐字节不变。
+- AC-02（work，V-02）过期计划无法提交，无关文档不受影响。
+- AC-03（work，V-03）无最后一份有效内容丢失，无虚假全成功。
+- AC-04（review）独立核验 AC-01、AC-02、AC-03，缺陷有可重放输入、实际差异及关闭依据。
+- AC-05（merge）归档版本与受审版本一致，规范、仓间依赖、证据链接及剩余限制可追溯。
+
+## 8. 执行步骤
+
+拟用分支 `codex/jade-047-safe-workspace-mutations`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-047/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+
+- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-jade 替换 `rewrite_links` 的全文扫描，用范围和预检结果驱动精确改写。
+- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 在 `lc_plan_b/lc_commit_b` 之间复核版本、冲突与选择，加入变更前后的文件对照。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-lang、auto-jade 统一 `move_file`、`lc_move` 和恢复的内容校验，验证中断、清理和重试。
+- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+
+## 9. 复审记录
+
+- 2026-12-22 · `stage: new` · PLAN-047 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [046](046-dual-format-workspace.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+
+## 10. 待澄清事项
+
+无待定产品决策。若实际平台能力与上述约定不符，由牵头仓记录最小复现与解锁条件，保留未验状态。
