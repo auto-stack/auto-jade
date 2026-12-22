@@ -4,7 +4,7 @@ status: archived
 feature_name: 恢复原生与 Vue 启动，分离定向测试入口
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-23T02:30:00Z
+updated_at: 2026-12-23T02:40:00Z
 plan_revision: 2
 current_step: 5
 total_steps: 5
@@ -231,9 +231,15 @@ T-01 由 auto-lang 和 auto-jade 实测当前可用的原生与服务端组合�
   `docs/plans/archived/041-editor-runtime-and-scoped-checks.md`,
   `status: archived` + `completion_kind: delivered`, links re-based, roadmap
   row 041 replaced with archived link + next item 042, `docs/README.md` header
-  updated, plan 042 references updated; **cleaned** — worktrees and branch
-  removed after verified landing (scratch under `plan-artifacts/plan-041/`
-  retained as evidence).
+  updated, plan 042 references updated; **cleaned** — all five worktrees
+  (`/home/zpm/.codex/worktrees/jade-041/{auto-jade,auto-lang,auto-ui,auto-web,auto-down}`)
+  and their branches removed after verified landing (auto-jade `d73f479`,
+  auto-lang `59b4e8259`, auto-ui `278837b4`, auto-web `f5ea253`, auto-down
+  `48cd962`); empty group directory removed; rebuildable scratch under
+  `plan-artifacts/plan-041/` trimmed from 41G to ~396M, retaining `evidence/`,
+  driver scripts, logs, `toolbin/`, isolated workspaces (`ws1`/`ws2`/`ws-serve`/
+  `t02neg`), `main-wip-backup/`, and the `target-ui` tool binary (sha256
+  `687f5ea6…`) as evidence.
   `deployment_observation`: `pac.at` `api: "rust"`; AV/Vue both start from the
   generated backend; no VM entrypoint remains in scripts.
   `batch_regression_due`: this series defers full regression to PLAN-057 T-05;
