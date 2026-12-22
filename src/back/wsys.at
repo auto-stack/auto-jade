@@ -12,6 +12,8 @@
 
 /// 工作区根：AUTO_JADE_WORKSPACE（fixture 隔离通道——automan 无条件覆盖
 /// AUTO_PROJECT_DIR，隔离只能走独立名）→ AUTO_PROJECT_DIR → "."
+use util
+
 pub fn root_dir() str {
     var root str = Env.get("AUTO_JADE_WORKSPACE")
     if root == "" {
@@ -30,7 +32,7 @@ fn resolve(path str) str {
     if path == "" {
         return root_dir()
     }
-    var n = path.length
+    var n = path.len()
     if n > 1 {
         if path.slice(1, 2) == ":" {
             return path
@@ -73,7 +75,7 @@ fn is_delim(line str) bool {
 /// 界符），两标记首现者取其 after——split→join 同分隔符恒等原串，故
 /// after 即旧「行重接」语义逐字节等价（含尾随换行保留）；两标记字节
 /// 互斥（--- 后一位 \n vs \r），before 前缀单调保证首现比较与
-/// .length 计数语义无关。VM 无 str.join 内建，此法为唯一 O(n) 通道。
+/// .len() 计数语义无关。VM 无 str.join 内建，此法为唯一 O(n) 通道。
 /// body 域剖切共享口（PLAN-023 T-01 单读化）：全文 text → body 域——
 /// read_body 剖切逻辑原样搬移（同代码路径：界符开头则 body_after_open，
 /// 否则全文直通）。单读两剖消费面 = links_json / search_json /
@@ -95,8 +97,8 @@ pub fn read_body(path str) str {
 
 /// 首行已确认为界符后的 body 提取（body_of/read_body 同通道）。
 fn body_after_open(text str) str {
-    var p1 = text.split_once("\n---\n")
-    var p2 = text.split_once("\n---\r\n")
+    var p1 = util.split_once(text, "\n---\n")
+    var p2 = util.split_once(text, "\n---\r\n")
     var has1 bool = p1.len() == 2
     var has2 bool = p2.len() == 2
     if !has1 {
@@ -117,7 +119,7 @@ fn body_after_open(text str) str {
         return p1[1]
     }
     // 两标记并在：before 短者先现（同为 text 前缀，含前缀单调性）
-    if p1[0].length <= p2[0].length {
+    if p1[0].len() <= p2[0].len() {
         return p1[1]
     }
     return p2[1]
@@ -127,7 +129,7 @@ fn body_after_open(text str) str {
 /// + 新 body；否则（新文件/无 frontmatter）直写 body。
 /// **PLAN-015 扩（SD-1501 updated_at 自动维护键——D-14 受控面续）**：
 /// 界符段重接循环内**顶层级 `updated_at:` 键行** → 值段替换为
-/// `Date.format(Date.now(), "yyyy-MM-ddTHH:mm:ss")`（语料同形——
+/// `util.local_stamp()`（语料同形——
 /// Projects.ad `updated_at: 2026-08-27T00:40:36` 实勘；本地时区）。
 /// **仅补已有键**（fm_set_line「删键」反向分支——无键零引入，增量维护
 /// 不引入；逐字保留哲学不破）；首现命中即止（fm_set_line 单行键同款
@@ -137,7 +139,7 @@ fn body_after_open(text str) str {
 pub fn write_body(path str, body str) bool {
     var full str = resolve(path)
     var text str = ""
-    var has bool = false
+    var has_fm bool = false
     if File.exists(full) {
         text = File.read_text(full)
         var lines = text.split("\n")
@@ -146,7 +148,7 @@ pub fn write_body(path str, body str) bool {
                 var i int = 1
                 while i < lines.len() {
                     if is_delim(lines[i]) {
-                        has = true
+                        has_fm = true
                     }
                     i = i + 1
                 }
@@ -154,11 +156,11 @@ pub fn write_body(path str, body str) bool {
         }
     }
     var out str = ""
-    if has {
+    if has_fm {
         // 界符段 = 界符行起至闭合界符行（含，含段尾换行）逐行重接——与
         // read_body 的切分点互补，round-trip 字节稳定（body 未编辑时）。
         var lines2 = text.split("\n")
-        var stamp str = Date.format(Date.now(), "yyyy-MM-ddTHH:mm:ss")
+        var stamp str = util.local_stamp()
         var touched bool = false
         var k int = 1
         var done bool = false
@@ -269,7 +271,7 @@ fn json_esc_x(s str) str {
 /// 中文 stem/alias 天然 no-op（中文知识库行为逐字节不变）。消费面经
 /// links_json → extract_links_json 单点全量生效（exists/反链/出链/
 /// wanted/提及）。⚠ D-20②：页元素先拷局部变量再调方法。
-fn resolve_target(stems List, aliases List, rels List, target str) str {
+fn resolve_target(stems List<str>, aliases List<List<str>>, rels List<str>, target str) str {
     var hit str = ""
     var i int = 0
     while i < stems.len() {
@@ -287,11 +289,10 @@ fn resolve_target(stems List, aliases List, rels List, target str) str {
     var p int = 0
     while p < aliases.len() {
         if hit == "" {
-            var page_als List = aliases[p]
             var a int = 0
-            while a < page_als.len() {
+            while a < aliases[p].len() {
                 if hit == "" {
-                    var al str = page_als[a]
+                    var al str = aliases[p][a]
                     if al == target {
                         hit = rels[p]
                     }
@@ -304,12 +305,12 @@ fn resolve_target(stems List, aliases List, rels List, target str) str {
     if hit != "" {
         return hit
     }
-    var tl str = target.to_lower()
+    var tl str = target.lower()
     var i2 int = 0
     while i2 < stems.len() {
         if hit == "" {
             var s2 str = stems[i2]
-            if s2.to_lower() == tl {
+            if s2.lower() == tl {
                 hit = rels[i2]
             }
         }
@@ -321,12 +322,11 @@ fn resolve_target(stems List, aliases List, rels List, target str) str {
     var p2 int = 0
     while p2 < aliases.len() {
         if hit == "" {
-            var page_als2 List = aliases[p2]
             var a2 int = 0
-            while a2 < page_als2.len() {
+            while a2 < aliases[p2].len() {
                 if hit == "" {
-                    var al2 str = page_als2[a2]
-                    if al2.to_lower() == tl {
+                    var al2 str = aliases[p2][a2]
+                    if al2.lower() == tl {
                         hit = rels[p2]
                     }
                 }
@@ -369,7 +369,7 @@ fn resolve_target(stems List, aliases List, rels List, target str) str {
 /// - 提取器同族接入：extract_links_json / page_inline_tags（2675 行
 ///   v1 「code fence 内 #tag 会计入」缺口随本函数闭账）。
 fn mask_code_regions(body str) str {
-    var sb StringBuilder = StringBuilder.new(1024)
+    var sb str = ""
     var lines = body.split("\n")
     var in_fence bool = false
     var i int = 0
@@ -379,84 +379,84 @@ fn mask_code_regions(body str) str {
         if t.starts_with("```") {
             in_fence = !in_fence
             if i > 0 {
-                sb.append("\n")
+                sb = sb + "\n"
             }
         } else if in_fence {
             if i > 0 {
-                sb.append("\n")
+                sb = sb + "\n"
             }
         } else {
             var parts = line.split("`")
             if parts.len() >= 3 {
-                var seg StringBuilder = StringBuilder.new(64)
+                var seg str = ""
                 var in_code bool = false
                 var j int = 0
                 while j < parts.len() {
                     if j > 0 {
-                        seg.append("`")
+                        seg = seg + "`"
                         in_code = !in_code
                     }
                     if !in_code {
                         // ⚠ D-20②：列表元素先拷局部变量再调方法。
                         var p str = parts[j]
-                        seg.append(p)
+                        seg = seg + p
                     }
                     j = j + 1
                 }
                 if in_code {
                     // 末反引号无闭合——末段字面语义，回接不屏蔽。
                     var last str = parts[parts.len() - 1]
-                    seg.append(last)
+                    seg = seg + last
                 }
                 if i > 0 {
-                    sb.append("\n")
+                    sb = sb + "\n"
                 }
-                sb.append(seg.build())
+                sb = sb + seg
             } else {
                 if i > 0 {
-                    sb.append("\n")
+                    sb = sb + "\n"
                 }
-                sb.append(line)
+                sb = sb + line
             }
         }
         i = i + 1
     }
-    return sb.build()
+    return sb
 }
-fn extract_links_json(body str, stems List, aliases List, rels List) str {
+fn extract_links_json(body str, stems List<str>, aliases List<List<str>>, rels List<str>) str {
     var masked str = mask_code_regions(body)
-    var sb StringBuilder = StringBuilder.new(1024)
+    var sb str = ""
     var segs = masked.split("[[")
     var i int = 1
     while i < segs.len() {
         var seg str = segs[i]
-        var pair = seg.split_once("]]")
+        var pair = util.split_once(seg, "]]")
         if pair.len() == 2 {
             var cand str = pair[0]
             var nl = cand.split("\n")
             if nl.len() < 2 {
                 var trimmed str = cand.trim()
-                if trimmed.length > 0 {
+                if trimmed.len() > 0 {
                     var target str = trimmed
                     var anchor str = ""
-                    var hp = trimmed.split_once("#")
+                    var hp = util.split_once(trimmed, "#")
                     if hp.len() == 2 {
                         var t0 str = hp[0]
                         var a0 str = hp[1]
                         target = t0
                         anchor = a0
                     }
-                    if target.length > 0 {
+                    if target.len() > 0 {
                         var tp str = resolve_target(stems, aliases, rels, target)
                         if sb.len() > 0 {
-                            sb.append(",")
+                            sb = sb + ","
                         }
-                        sb.append("{\"target\":\"" + json_esc(target) + "\",\"anchor\":\"" + json_esc(anchor))
-                        sb.append("\",\"exists\":")
+                        sb = sb + "{\"target\":\"" + json_esc(target) + "\",\"anchor\":\"" + json_esc(anchor)
+                        sb = sb + "\",\"exists\":"
                         if tp != "" {
-                            sb.append("true,\"target_path\":\"" + json_esc(tp) + "\"}")
+                            sb = sb + "true,\"target_path\":\"" + json_esc(tp) + "\"}"
                         } else {
-                            sb.append("false,\"target_path\":\"\"}")
+                            sb = sb + "false,\"target_path\":\"\"}"
                         }
                     }
                 }
@@ -464,7 +464,7 @@ fn extract_links_json(body str, stems List, aliases List, rels List) str {
         }
         i = i + 1
     }
-    return sb.build()
+    return sb
 }
 
 /// 文件树 .ad 页面收集（links_json / search_json 共享——PLAN-004 T-01
@@ -473,21 +473,26 @@ fn extract_links_json(body str, stems List, aliases List, rels List) str {
 /// 字段——D-20② 纪律）。收集法 = 树 JSON 段标记法（split `{"id":` 每段一
 /// 节点，file 节点 = 叶子故自身 `"kind":"file"` 落本段内；dir 段只含头 +
 /// 空 children 开括号不误收）；id 本为 `/` 分隔相对路径免剥前缀。带引号
-/// 壳 id 用 split 法去壳（不用 length+slice——CJK heap 串 .length 字节
+/// 壳 id 用 split 法去壳（不用 length+slice——CJK heap 串 .len() 字节
 /// 语义会错位，T-02 实勘）。stem = 末段去 .ad 尾（split 法；文件名内嵌
 /// ".ad" 的病理形态 v1 不支持——语料与常规命名不含）。遍历序 = fs.tree
 /// 同源（dirs-first + 名称 casefold，确定性，首锁友好）；depth 语义直通
 ///（1..8 钳制同 tree；fs.walk_files 原语在册未接 .at 调用面——D-20①，
 /// 故走已证 fs.tree）。
-pub fn collect_ad_pages(path str, depth int) List {
+pub type AdPage = {
+    stem: str
+    rel: str
+}
+
+pub fn collect_ad_pages(path str, depth int) List<AdPage> {
     var tree str = fs.tree(resolve(path), depth)
-    var pages List = []
+    var pages List<AdPage> = []
     var segs = tree.split("{\"id\":")
     var i int = 1
     while i < segs.len() {
         var seg str = segs[i]
         if seg.contains("\"kind\":\"file\"") {
-            var head = seg.split_once(",\"label\":")
+            var head = util.split_once(seg, ",\"label\":")
             if head.len() == 2 {
                 var idq str = head[0]
                 var qparts = idq.split("\"")
@@ -498,7 +503,7 @@ pub fn collect_ad_pages(path str, depth int) List {
                         var fname str = fsegs[fsegs.len() - 1]
                         var astrips = fname.split(".ad")
                         var stem str = astrips[0]
-                        pages.push({ stem: stem, rel: rel })
+                        pages.push(AdPage { stem: stem, rel: rel })
                     }
                 }
             }
@@ -536,12 +541,12 @@ pub fn collect_ad_pages(path str, depth int) List {
 /// 全量正确装配[probe_dir_ops ⑧ 修复直证]。零语义变化：probe 全族逐字节
 /// 零漂移回归承载）。
 pub fn links_json(path str, depth int) str {
-    var pages List = collect_ad_pages(path, depth)
-    var stems List = []
-    var rels List = []
-    var aliases List = []
-    var dtitles List = []
-    var bodies List = []
+    var pages List<AdPage> = collect_ad_pages(path, depth)
+    var stems List<str> = []
+    var rels List<str> = []
+    var aliases List<List<str>> = []
+    var dtitles List<str> = []
+    var bodies List<str> = []
     var i int = 0
     while i < pages.len() {
         var p = pages[i]
@@ -555,7 +560,7 @@ pub fn links_json(path str, depth int) str {
         bodies.push(body_of(text))
         i = i + 1
     }
-    var sb StringBuilder = StringBuilder.new(1024)
+    var sb str = ""
     var j int = 0
     while j < rels.len() {
         // 平行 bodies 表索引取（原每页 read_body 再读一趟磁盘——收口）。
@@ -568,14 +573,14 @@ pub fn links_json(path str, depth int) str {
             dt = stems[j]
         }
         if sb.len() > 0 {
-            sb.append(",")
+            sb = sb + ","
         }
-        sb.append("{\"path\":\"" + json_esc(rels[j]) + "\",\"title\":\"" + json_esc(stems[j]))
-        sb.append("\",\"dtitle\":\"" + json_esc(dt))
-        sb.append("\",\"links\":[" + links + "]}")
+        sb = sb + "{\"path\":\"" + json_esc(rels[j]) + "\",\"title\":\"" + json_esc(stems[j])
+        sb = sb + "\",\"dtitle\":\"" + json_esc(dt)
+        sb = sb + "\",\"links\":[" + links + "]}"
         j = j + 1
     }
-    return "[" + sb.build() + "]"
+    return "[" + sb + "]"
 }
 
 /// 工作区全文检索 JSON：命中数组 [{"path","title","snippet"},…]
@@ -592,7 +597,7 @@ pub fn links_json(path str, depth int) str {
 /// **PLAN-012 扩**：title 命中面 = stem ∪ frontmatter aliases（010
 /// page_aliases 接入——alias-title-only 命中 snippet="" 同判；命中行
 /// title 恒 = stem 口径不变；序/walk 零变化）。
-/// snippet = body 中首条命中行 trim 后整行（⚠ D-20③：禁 .length 截断
+/// snippet = body 中首条命中行 trim 后整行（⚠ D-20③：禁 .len() 截断
 /// ——CJK heap 串字节语义；CRLF 行尾 \r 剥离——is_delim 同族容错，
 /// 行终止符非内容）；title-only 命中 = ""。装配 = json_esc +
 /// **StringBuilder 追加（PLAN-018 SD-1801——`+` 重接 O(P²)→O(n)，零
@@ -609,21 +614,21 @@ pub fn search_json(query str, limit int) str {
     if n > 50 {
         n = 50
     }
-    var ql str = q.to_lower()
-    var pages List = collect_ad_pages("", 8)
-    var sb StringBuilder = StringBuilder.new(1024)
+    var ql str = q.lower()
+    var pages List<AdPage> = collect_ad_pages("", 8)
+    var sb str = ""
     var hits int = 0
     var i int = 0
     while i < pages.len() {
         if hits < n {
             // ⚠ D-20②：列表元素先拷局部变量再取字段/调方法。
             var p = pages[i]
-            var stem_l str = p.stem.to_lower()
+            var stem_l str = p.stem.lower()
             // PLAN-023 单读两剖：全文一次读入，body 域与 fm 域同源（原
             // read_body + frontmatter_of(File.read_text) 每页两趟磁盘读）。
             var text str = File.read_text(resolve(p.rel))
             var body str = body_of(text)
-            var body_l str = body.to_lower()
+            var body_l str = body.lower()
             // PLAN-012：title 命中面 = stem ∪ aliases（frontmatter 解析接
             // 010 在册件 page_aliases——links_json:331-338 同款模式）；
             // alias-title-only 命中 → snippet = ""（下方 snippet 只从 body
@@ -636,9 +641,9 @@ pub fn search_json(query str, limit int) str {
             // 解析域零涉**（resolve_target 不接入 title/dtitle——AC-07
             // 身份不变量）。
             var fm str = frontmatter_of(text)
-            var als List = page_aliases(fm)
+            var als List<str> = page_aliases(fm)
             var dt str = page_fm_value(fm, "title")
-            var rel_l str = p.rel.to_lower()
+            var rel_l str = p.rel.lower()
             var title_hit bool = false
             if stem_l.contains(ql) {
                 title_hit = true
@@ -650,7 +655,7 @@ pub fn search_json(query str, limit int) str {
             }
             if !title_hit {
                 if dt != "" {
-                    if dt.to_lower().contains(ql) {
+                    if dt.lower().contains(ql) {
                         title_hit = true
                     }
                 }
@@ -660,7 +665,7 @@ pub fn search_json(query str, limit int) str {
                 while ai < als.len() {
                     if !title_hit {
                         var al str = als[ai]
-                        if al.to_lower().contains(ql) {
+                        if al.lower().contains(ql) {
                             title_hit = true
                         }
                     }
@@ -683,7 +688,7 @@ pub fn search_json(query str, limit int) str {
                     if snip == "" {
                         var line str = lines[k]
                         line = line.replace("\r", "")
-                        var line_l str = line.to_lower()
+                        var line_l str = line.lower()
                         if line_l.contains(ql) {
                             snip = line.trim()
                         }
@@ -691,16 +696,16 @@ pub fn search_json(query str, limit int) str {
                     k = k + 1
                 }
                 if sb.len() > 0 {
-                    sb.append(",")
+                    sb = sb + ","
                 }
-                sb.append("{\"path\":\"" + json_esc(p.rel) + "\",\"title\":\"" + json_esc(p.stem))
-                sb.append("\",\"snippet\":\"" + json_esc(snip) + "\"}")
+                sb = sb + "{\"path\":\"" + json_esc(p.rel) + "\",\"title\":\"" + json_esc(p.stem)
+                sb = sb + "\",\"snippet\":\"" + json_esc(snip) + "\"}"
                 hits = hits + 1
             }
         }
         i = i + 1
     }
-    return "[" + sb.build() + "]"
+    return "[" + sb + "]"
 }
 
 /// 工作区页面名称目录（PLAN-033 T-02；R-04 快开/全文统一名称查找的
@@ -719,8 +724,8 @@ pub fn search_json(query str, limit int) str {
 /// **GET /api/page_names 无参契约**（trash_list/recent_paths_get 同族
 /// ——零 D-19 暴露面：CJK 值在响应 body，UTF-8 直通）。
 pub fn page_names_json() str {
-    var pages List = collect_ad_pages("", 8)
-    var sb StringBuilder = StringBuilder.new(1024)
+    var pages List<AdPage> = collect_ad_pages("", 8)
+    var sb str = ""
     var i int = 0
     while i < pages.len() {
         // ⚠ D-20②：列表元素先拷局部变量再取字段。
@@ -733,26 +738,26 @@ pub fn page_names_json() str {
         if dt == "" {
             dt = stem
         }
-        var als List = page_aliases(fm)
+        var als List<str> = page_aliases(fm)
         if sb.len() > 0 {
-            sb.append(",")
+            sb = sb + ","
         }
-        sb.append("{\"path\":\"" + json_esc_x(rel) + "\",\"title\":\"" + json_esc_x(stem))
-        sb.append("\",\"dtitle\":\"" + json_esc_x(dt) + "\",\"aliases\":[")
+        sb = sb + "{\"path\":\"" + json_esc_x(rel) + "\",\"title\":\"" + json_esc_x(stem)
+        sb = sb + "\",\"dtitle\":\"" + json_esc_x(dt) + "\",\"aliases\":["
         var a int = 0
         while a < als.len() {
             if a > 0 {
-                sb.append(",")
+                sb = sb + ","
             }
             // ⚠ D-20②：列表元素先拷局部变量再调方法。
             var al str = als[a]
-            sb.append("\"" + json_esc_x(al) + "\"")
+            sb = sb + "\"" + json_esc_x(al) + "\""
             a = a + 1
         }
-        sb.append("]}")
+        sb = sb + "]}"
         i = i + 1
     }
-    return "[" + sb.build() + "]"
+    return "[" + sb + "]"
 }
 
 // ===== 单目标 wiki 链接解析（PLAN-036 T-02；R-03b2 正文导航数据面） =====
@@ -782,10 +787,10 @@ pub fn resolve_wiki_link_json(target str) str {
     if nl.len() >= 2 {
         return "[]"
     }
-    var pages List = collect_ad_pages("", 8)
-    var stems List = []
-    var rels List = []
-    var aliases List = []
+    var pages List<AdPage> = collect_ad_pages("", 8)
+    var stems List<str> = []
+    var rels List<str> = []
+    var aliases List<List<str>> = []
     var i int = 0
     while i < pages.len() {
         // ⚠ D-20②：列表元素先拷局部变量再取字段/调方法。
@@ -797,14 +802,14 @@ pub fn resolve_wiki_link_json(target str) str {
         i = i + 1
     }
     var hit str = resolve_target(stems, aliases, rels, t)
-    var sb StringBuilder = StringBuilder.new(256)
-    sb.append("[{\"target\":\"" + json_esc_x(t))
+    var sb str = ""
+    sb = sb + "[{\"target\":\"" + json_esc_x(t)
     if hit != "" {
-        sb.append("\",\"exists\":true,\"target_path\":\"" + json_esc_x(hit) + "\"}]")
+        sb = sb + "\",\"exists\":true,\"target_path\":\"" + json_esc_x(hit) + "\"}]"
     } else {
-        sb.append("\",\"exists\":false,\"target_path\":\"\"}]")
+        sb = sb + "\",\"exists\":false,\"target_path\":\"\"}]"
     }
-    return sb.build()
+    return sb
 }
 
 // ===== 悬空建页（PLAN-005 T-01；知识库第三切片 back 半） =====
@@ -815,7 +820,7 @@ pub fn resolve_wiki_link_json(target str) str {
 /// contains 收敛惯用法——D-23①）+ trim + 空名守卫（trim 空或九字符
 /// 收敛后恰 "-"——`///` 形）→ ""。
 pub fn title_to_path_stem(title str) str {
-    var bad List = ["\\", "/", ":", "*", "?", "\"", "<", ">", "|"]
+    var bad List<str> = ["\\", "/", ":", "*", "?", "\"", "<", ">", "|"]
     var t str = title
     var i int = 0
     while i < bad.len() {
@@ -916,13 +921,13 @@ pub fn stem_of(path str) str {
 /// casefold 相等（G3 裁决面：case-only 重命名拒——两侧 to_lower 比较；
 /// to_lower 双轨在册已证 D-22①）。
 pub fn casefold_eq(a str, b str) bool {
-    return a.to_lower() == b.to_lower()
+    return a.lower() == b.lower()
 }
 
 /// body 内 [[Old]] / [[Old#anchor]] stem 匹配改写为 [[New]]/…：
 /// split("[[") 分段 + 段内 split_once("]]") 取候选（与 extract_links_json
 /// 同一忽略面：无闭合 / 跨行 / trim 空候选不涉改写）；target = trim 后
-/// "#" 前段，**casefold 相等**（target.to_lower() == old.to_lower()
+/// "#" 前段，**casefold 相等**（target.lower() == old.lower()
 /// ——PLAN-017 SD-1701 改写器四级匹配面：精确态是 casefold 态子集，
 /// 统一判 single condition；[[old]] 变体随改名改写[防悬空+规范化新精确
 /// 档]，006 精确改写行为为子集零变化）才改写。改写 =
@@ -938,7 +943,7 @@ pub fn rewrite_links(body str, old str, new str) str {
     if old == "" {
         return body
     }
-    var old_l str = old.to_lower()
+    var old_l str = old.lower()
     var segs = body.split("[[")
     var out str = segs[0]
     var i int = 1
@@ -946,21 +951,21 @@ pub fn rewrite_links(body str, old str, new str) str {
         // ⚠ D-20②：列表元素先拷局部变量再调方法。
         var seg str = segs[i]
         var seg_out str = seg
-        var pair = seg.split_once("]]")
+        var pair = util.split_once(seg, "]]")
         if pair.len() == 2 {
             var cand str = pair[0]
             var rest str = pair[1]
             var nl = cand.split("\n")
             if nl.len() < 2 {
                 var trimmed str = cand.trim()
-                if trimmed.length > 0 {
-                    var hp = trimmed.split_once("#")
+                if trimmed.len() > 0 {
+                    var hp = util.split_once(trimmed, "#")
                     var target str = trimmed
                     if hp.len() == 2 {
                         target = hp[0]
                     }
-                    if target.to_lower() == old_l {
-                        var rp = cand.split_once(target)
+                    if target.lower() == old_l {
+                        var rp = util.split_once(cand, target)
                         if rp.len() == 2 {
                             seg_out = rp[0] + new + rp[1] + "]]" + rest
                         }
@@ -983,7 +988,7 @@ pub fn move_file(from_rel str, to_rel str) bool {
     var to_full str = resolve(to_rel)
     var text str = File.read_text(from_full)
     File.write_text(to_full, text)
-    File.delete(from_full)
+    fs.delete(from_full)
     if !File.exists(to_full) {
         return false
     }
@@ -1043,7 +1048,7 @@ pub fn rename_page_impl(old_path str, new_name str) str {
     if old_stem != "" {
         // PLAN-018 depth 8 统一（SD-1801）：改写 walk 4→8——深层目录档
         // 的入链改写覆盖随五面统一收口。
-        var pages List = collect_ad_pages("", 8)
+        var pages List<AdPage> = collect_ad_pages("", 8)
         var i int = 0
         while i < pages.len() {
             // ⚠ D-20②：列表元素先拷局部变量再取字段/调方法。
@@ -1097,7 +1102,7 @@ pub fn delete_page_impl(path str) str {
     }
     var tfull str = resolve(trel)
     File.write_text(tfull, File.read_text(full))
-    File.delete(full)
+    fs.delete(full)
     if !File.exists(tfull) {
         return ""
     }
@@ -1128,7 +1133,7 @@ pub fn trash_target(orig_rel str) str {
         return ""
     }
     var parent str = dir_norm(".trash/" + pre)
-    File.create_dir(resolve(parent))
+    fs.create_dir(resolve(parent))
     var cand str = ".trash/" + orig_rel
     if File.exists(resolve(cand)) {
         var n int = 1
@@ -1151,13 +1156,13 @@ pub fn trash_target(orig_rel str) str {
 /// GET 无参契约——零 D-19 暴露面（CJK 条目在响应 body，UTF-8 直通）。
 pub fn trash_list_json() str {
     var tree str = fs.tree(resolve(".trash"), 8)
-    var sb StringBuilder = StringBuilder.new(1024)
+    var sb str = ""
     var segs = tree.split("{\"id\":")
     var i int = 1
     while i < segs.len() {
         var seg str = segs[i]
         if seg.contains("\"kind\":\"file\"") {
-            var head = seg.split_once(",\"label\":")
+            var head = util.split_once(seg, ",\"label\":")
             if head.len() == 2 {
                 var idq str = head[0]
                 var qparts = idq.split("\"")
@@ -1165,16 +1170,16 @@ pub fn trash_list_json() str {
                     var rel str = qparts[1]
                     if rel.ends_with(".ad") {
                         if sb.len() > 0 {
-                            sb.append(",")
+                            sb = sb + ","
                         }
-                        sb.append("{\"path\":\"" + json_esc(".trash/" + rel) + "\"}")
+                        sb = sb + "{\"path\":\"" + json_esc(".trash/" + rel) + "\"}"
                     }
                 }
             }
         }
         i = i + 1
     }
-    return "[" + sb.build() + "]"
+    return "[" + sb + "]"
 }
 
 /// `--{n}` 序号后缀尾剥（trash_restore 专用；split 标记法——D-20③ 禁
@@ -1235,7 +1240,7 @@ pub fn trash_restore_impl(entry str) str {
     if !File.exists(ef) {
         return ""
     }
-    var up = entry.split_once(".trash/")
+    var up = util.split_once(entry, ".trash/")
     if up.len() != 2 {
         return ""
     }
@@ -1254,11 +1259,11 @@ pub fn trash_restore_impl(entry str) str {
     }
     var pd str = dir_of(target)
     if pd != "" {
-        File.create_dir(resolve(dir_norm(pd)))
+        fs.create_dir(resolve(dir_norm(pd)))
     }
     var tf str = resolve(target)
     File.write_text(tf, File.read_text(ef))
-    File.delete(ef)
+    fs.delete(ef)
     if !File.exists(tf) {
         return ""
     }
@@ -1277,7 +1282,7 @@ pub fn trash_purge_impl() str {
     if !File.exists(t) {
         return "ok"
     }
-    File.remove_dir_all(t)
+    fs.remove_dir_all(t)
     if File.exists(t) {
         return ""
     }
@@ -1296,7 +1301,7 @@ pub fn trash_purge_impl() str {
 
 /// 目录段归一（move_page_impl 专用）：split("/") 去空段后 "/" 重接
 /// （"wiki"、"wiki/"、"wiki//sub"、"" → "wiki"/"wiki/sub"/""——尾斜杠/
-/// 重复分隔符 UI 输入容错；禁 .length+slice 取段——D-20③ CJK 字节语义）。
+/// 重复分隔符 UI 输入容错；禁 .len()+slice 取段——D-20③ CJK 字节语义）。
 pub fn dir_norm(dir str) str {
     var segs = dir.split("/")
     var out str = ""
@@ -1327,25 +1332,25 @@ pub fn create_dir_impl(name str) str {
         return ""
     }
     var full str = resolve(safe)
-    if File.is_dir(full) {
+    if fs.is_dir(full) {
         return safe
     }
-    File.create_dir(full)
-    if File.is_dir(full) {
+    fs.create_dir(full)
+    if fs.is_dir(full) {
         return safe
     }
     return ""
 }
 
 /// 移动档本体（api.move_page 实现；SD-1201 back 半）——POST 单事务五步：
-/// ①卫：源 exists（缺失拒）；目标目录有效——File.is_dir(resolve(
+/// ①卫：源 exists（缺失拒）；目标目录有效——fs.is_dir(resolve(
 ///   dir_norm(dir)))（探针 B 定谳件；dir_norm 后 "" = 根——resolve("")
 ///   即工作区根，is_dir 恒真，移动入根为合法弧线）；
 /// ②同路径幂等（新 rel == 原 path → 返回原 path 零变化——dir_norm 归一
 ///   后比较，"wiki" 与 "wiki/" 同判）；
 /// ③冲突卫：File.exists(resolve(new_rel)) → ""（目标处同名 .ad 拒——
 ///   fname = 源路径末段，stem/扩展名整段保留）；
-/// ④组合迁移：File.write_text(new, File.read_text(old)) → File.delete(
+/// ④组合迁移：File.write_text(new, File.read_text(old)) → fs.delete(
 ///   old)（006 read+write+delete 定文形态原样；File.copy 解析层不可调
 ///   [D-24①] 故字节整迁）；双复核：新档在 && 旧档无（delete 恒返 0 吞错
 ///   [D-24②]——exists 翻转唯一可信）；
@@ -1357,7 +1362,7 @@ pub fn move_page_impl(path str, dir str) str {
         return ""
     }
     var d str = dir_norm(dir)
-    if !File.is_dir(resolve(d)) {
+    if !fs.is_dir(resolve(d)) {
         return ""
     }
     var fsegs = path.split("/")
@@ -1374,7 +1379,7 @@ pub fn move_page_impl(path str, dir str) str {
     }
     var new_full str = resolve(new_rel)
     File.write_text(new_full, File.read_text(full))
-    File.delete(full)
+    fs.delete(full)
     if !File.exists(new_full) {
         return ""
     }
@@ -1422,19 +1427,19 @@ pub fn delete_dir_impl(path str) str {
         return ""
     }
     var full str = resolve(p)
-    if !File.is_dir(full) {
+    if !fs.is_dir(full) {
         return ""
     }
     // ②卫 + 清单：工作区根树段扫描 + 前缀过滤（⚠ D-20②：段元素先拷
     // 局部变量再调方法——rename_dir_impl 同款段分类语义）。
     var tree str = fs.tree(resolve(""), 8)
     var segs = tree.split("{\"id\":")
-    var files List = []
-    var subdirs List = []
+    var files List<str> = []
+    var subdirs List<str> = []
     var i int = 1
     while i < segs.len() {
         var seg str = segs[i]
-        var head = seg.split_once(",\"label\":")
+        var head = util.split_once(seg, ",\"label\":")
         if head.len() == 2 {
             var idq str = head[0]
             var qparts = idq.split("\"")
@@ -1472,7 +1477,7 @@ pub fn delete_dir_impl(path str) str {
         var old_file_full str = resolve(rel)
         var tfull str = resolve(trel)
         File.write_text(tfull, File.read_text(old_file_full))
-        File.delete(old_file_full)
+        fs.delete(old_file_full)
         if !File.exists(tfull) {
             return ""
         }
@@ -1486,9 +1491,9 @@ pub fn delete_dir_impl(path str) str {
     while k > 0 {
         k = k - 1
         var sd2 str = subdirs[k]
-        File.remove_dir(resolve(sd2))
+        fs.remove_dir(resolve(sd2))
     }
-    File.remove_dir(full)
+    fs.remove_dir(full)
     // ⑤双复核（存在性翻转）。
     if File.exists(full) {
         return ""
@@ -1510,7 +1515,7 @@ pub fn delete_dir_impl(path str) str {
 ///   序 ⇒ subdirs 父先子后）；
 /// ③新目录建（`File.create_dir`——create_dir_all 递归语义 + 幂等不炸，
 ///   探针 A 定谳）+ 嵌套镜像目录逐个建 + **逐文件迁移循环**（余段 =
-///   rel.split_once(path + "/")[1]——split_once 首现即前缀位[rel 恒以
+///   util.split_once(rel, path + "/")[1]——split_once 首现即前缀位[rel 恒以
 ///   前缀起]，D-20③ 禁 length+slice 安全通道；read_text → write_text →
 ///   File.delete——move_page 五步体内复用 + 双复核[新在 && 旧无——
 ///   delete 恒返 0 吞错 D-24②]）；
@@ -1528,7 +1533,7 @@ pub fn rename_dir_impl(path str, new_name str) str {
         return ""
     }
     var full str = resolve(p)
-    if !File.is_dir(full) {
+    if !fs.is_dir(full) {
         return ""
     }
     var safe str = title_to_path_stem(new_name)
@@ -1553,12 +1558,12 @@ pub fn rename_dir_impl(path str, new_name str) str {
     // 判定；空目录自身 kind 落本段（contains "kind":"dir"）。
     var tree str = fs.tree(resolve(""), 8)
     var segs = tree.split("{\"id\":")
-    var files List = []
-    var subdirs List = []
+    var files List<str> = []
+    var subdirs List<str> = []
     var i int = 1
     while i < segs.len() {
         var seg str = segs[i]
-        var head = seg.split_once(",\"label\":")
+        var head = util.split_once(seg, ",\"label\":")
         if head.len() == 2 {
             var idq str = head[0]
             var qparts = idq.split("\"")
@@ -1585,23 +1590,23 @@ pub fn rename_dir_impl(path str, new_name str) str {
         i = i + 1
     }
     // ③新目录 + 嵌套镜像目录（create_dir_all 语义幂等）。
-    File.create_dir(new_full)
+    fs.create_dir(new_full)
     var d int = 0
     while d < subdirs.len() {
         var sd str = subdirs[d]
-        var sdp = sd.split_once(p + "/")
+        var sdp = util.split_once(sd, p + "/")
         var sd_rest str = sd
         if sdp.len() == 2 {
             sd_rest = sdp[1]
         }
-        File.create_dir(resolve(dir_norm(new_rel + "/" + sd_rest)))
+        fs.create_dir(resolve(dir_norm(new_rel + "/" + sd_rest)))
         d = d + 1
     }
     var j int = 0
     while j < files.len() {
         // ⚠ D-20②：列表元素先拷局部变量再调方法。
         var rel str = files[j]
-        var rp = rel.split_once(p + "/")
+        var rp = util.split_once(rel, p + "/")
         var rest str = rel
         if rp.len() == 2 {
             rest = rp[1]
@@ -1610,7 +1615,7 @@ pub fn rename_dir_impl(path str, new_name str) str {
         var old_file_full str = resolve(rel)
         var new_file_full str = resolve(new_file_rel)
         File.write_text(new_file_full, File.read_text(old_file_full))
-        File.delete(old_file_full)
+        fs.delete(old_file_full)
         if !File.exists(new_file_full) {
             return ""
         }
@@ -1624,13 +1629,13 @@ pub fn rename_dir_impl(path str, new_name str) str {
     while k > 0 {
         k = k - 1
         var sd2 str = subdirs[k]
-        File.remove_dir(resolve(sd2))
+        fs.remove_dir(resolve(sd2))
     }
-    File.remove_dir(full)
+    fs.remove_dir(full)
     if File.exists(full) {
         return ""
     }
-    if !File.is_dir(new_full) {
+    if !fs.is_dir(new_full) {
         return ""
     }
     return new_rel
@@ -1668,7 +1673,7 @@ pub fn rename_dir_impl(path str, new_name str) str {
 /// ③新目录建（非合并径 File.create_dir——create_dir_all 递归幂等，探针
 ///   A 定谳；合并径目标已存免建）+ 嵌套镜像目录逐个建（create_dir 幂等
 ///   ——合并径目标内既有同名子目录免建直入）+ **逐文件迁移循环 + 冲突
-///   三择**（新 rel = new_rel + 余段[rel.split_once(path + "/") 首现即
+///   三择**（新 rel = new_rel + 余段[util.split_once(rel, path + "/") 首现即
 ///   前缀位——D-20③ 禁 length+slice 安全通道]；**合并径冲突档三分支
 ///   零数据丢失**——strategy 仅作用于此分支，卫语句族先于其正交维持：
 ///   `both` = `{stem}--{n}.ad` 后缀 while exists **现行原样**[v1 行为
@@ -1721,10 +1726,10 @@ pub fn move_dir_impl(path str, new_parent str, merge bool, strategy str) str {
         return ""
     }
     var full str = resolve(p)
-    if !File.is_dir(full) {
+    if !fs.is_dir(full) {
         return ""
     }
-    if !File.is_dir(resolve(np)) {
+    if !fs.is_dir(resolve(np)) {
         return ""
     }
     if np == p {
@@ -1751,7 +1756,7 @@ pub fn move_dir_impl(path str, new_parent str, merge bool, strategy str) str {
         if !merge {
             return ""
         }
-        if !File.is_dir(resolve(new_rel)) {
+        if !fs.is_dir(resolve(new_rel)) {
             return ""
         }
         merging = true
@@ -1760,12 +1765,12 @@ pub fn move_dir_impl(path str, new_parent str, merge bool, strategy str) str {
     // 局部变量再调方法——rename_dir_impl 同款段分类语义）。
     var tree str = fs.tree(resolve(""), 8)
     var segs2 = tree.split("{\"id\":")
-    var files List = []
-    var subdirs List = []
+    var files List<str> = []
+    var subdirs List<str> = []
     var i int = 1
     while i < segs2.len() {
         var seg str = segs2[i]
-        var head = seg.split_once(",\"label\":")
+        var head = util.split_once(seg, ",\"label\":")
         if head.len() == 2 {
             var idq str = head[0]
             var qparts = idq.split("\"")
@@ -1795,17 +1800,17 @@ pub fn move_dir_impl(path str, new_parent str, merge bool, strategy str) str {
     // 免建——镜像 subdir 幂等直入）。
     var new_full str = resolve(new_rel)
     if !merging {
-        File.create_dir(new_full)
+        fs.create_dir(new_full)
     }
     var d int = 0
     while d < subdirs.len() {
         var sd str = subdirs[d]
-        var sdp = sd.split_once(p + "/")
+        var sdp = util.split_once(sd, p + "/")
         var sd_rest str = sd
         if sdp.len() == 2 {
             sd_rest = sdp[1]
         }
-        File.create_dir(resolve(dir_norm(new_rel + "/" + sd_rest)))
+        fs.create_dir(resolve(dir_norm(new_rel + "/" + sd_rest)))
         d = d + 1
     }
     // 逐文件迁移（move_file 组合单点——读+写+删+双复核）+ **冲突三择**
@@ -1813,13 +1818,13 @@ pub fn move_dir_impl(path str, new_parent str, merge bool, strategy str) str {
     // 变化；skip/overwrite 改道 .trash 零数据丢失可回滚——trash_target
     // 共享单点复用）+ moves 平面收集随行（映射完整性不变式：成功径每
     // 迁移档恰一对；overwrite 双对）。
-    var moves_old List = []
-    var moves_new List = []
+    var moves_old List<str> = []
+    var moves_new List<str> = []
     var j int = 0
     while j < files.len() {
         // ⚠ D-20②：列表元素先拷局部变量再调方法。
         var rel str = files[j]
-        var rp = rel.split_once(p + "/")
+        var rp = util.split_once(rel, p + "/")
         var rest str = rel
         if rp.len() == 2 {
             rest = rp[1]
@@ -1889,13 +1894,13 @@ pub fn move_dir_impl(path str, new_parent str, merge bool, strategy str) str {
     while k > 0 {
         k = k - 1
         var sd2 str = subdirs[k]
-        File.remove_dir(resolve(sd2))
+        fs.remove_dir(resolve(sd2))
     }
-    File.remove_dir(full)
+    fs.remove_dir(full)
     if File.exists(full) {
         return ""
     }
-    if !File.is_dir(new_full) {
+    if !fs.is_dir(new_full) {
         return ""
     }
     // 返回 JSON 装配（PLAN-025——{dir, moves}；json_esc 转义复用 + `+`
@@ -1926,7 +1931,7 @@ pub fn move_dir_impl(path str, new_parent str, merge bool, strategy str) str {
 // 直通——"T" 字面量即落值）；"yyyy_MM_dd" 下划线分隔直通。
 
 /// 今日笔记本体（api.daily_note 实现；SD-1501）——三步（create_page
-/// 幂等口同构）：①stem = Date.format(Date.now(), "yyyy_MM_dd")（空 =
+/// 幂等口同构）：①stem = util.local_day_stem()（空 =
 /// Date 原语不可达 → ""）；②幂等守卫（已存在 → 返回现路径零变化——
 /// **旧日档/今日重入均不动**；write_body 复用会触发 updated_at 维护
 /// 面，建档通道不复用——首写模板直写同 create_page 纪律）；③模板落盘
@@ -1934,13 +1939,13 @@ pub fn move_dir_impl(path str, new_parent str, merge bool, strategy str) str {
 /// ——同值首写] + body `# yyyy-MM-dd\n\n`）+ exists 复核。返回工作区根
 /// 相对 path；"" = Date 不可达/落盘复核失败。
 pub fn daily_note_impl() str {
-    var now int = Date.now()
-    var stem str = Date.format(now, "yyyy_MM_dd")
+    var now str = util.local_stamp()
+    var stem str = util.local_day_stem()
     if stem == "" {
         return ""
     }
-    var day str = Date.format(now, "yyyy-MM-dd")
-    var stamp str = Date.format(now, "yyyy-MM-ddTHH:mm:ss")
+    var day str = util.local_day()
+    var stamp str = util.local_stamp()
     var safe str = stem + ".ad"
     var full str = resolve(safe)
     if File.exists(full) {
@@ -1986,8 +1991,8 @@ fn ascii_alnum_cp(cp int) bool {
 fn is_pure_ascii(s str) bool {
     var i int = 0
     var ok bool = true
-    while i < s.length {
-        var c int = s.char_at(i)
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
         if c < 1 {
             ok = false
         }
@@ -2000,17 +2005,17 @@ fn is_pure_ascii(s str) bool {
 }
 
 /// 串末字符码点（前向码点步进扫描——PLAN-017 T-04 执行期实勘定谳：
-/// str `.length` = **字符数**而 char_at 索引 = **字节**["X 与 x" 冒烟
-/// 实录 .length=5 / char_at(4)=0[mid-char] / char_at(6)=120——两原语
-/// 语义不一致，D-20③「.length 字节语义」按现工具链实测不成立，ledger
+/// str `.len()` = **字符数**而 char_at 索引 = **字节**["X 与 x" 冒烟
+/// 实录 .len()=5 / char_at(4)=0[mid-char] / char_at(6)=120——两原语
+/// 语义不一致，D-20③「.len() 字节语义」按现工具链实测不成立，ledger
 /// 记账]→ `char_at(length-1)` 在 CJK 混串落多字节中段恒 0 不阻断——
-/// 词边界左界首版即此败形。本件零 .length 依赖：逐字符前向步进[步长 =
+/// 词边界左界首版即此败形。本件零 .len() 依赖：逐字符前向步进[步长 =
 /// UTF-8 字节宽：码点 <128→1、<2048→2、<65536→3、else 4——char_at
 /// 恒返码点故步进恒落字符边界]，末次非零码点即末字符；空串 → 0。
 fn last_char_cp(s str) int {
     var i int = 0
     var last int = 0
-    var c int = s.char_at(0)
+    var c int = s.char_at(0).to_codepoint()
     while c != 0 {
         last = c
         if c < 128 {
@@ -2026,14 +2031,14 @@ fn last_char_cp(s str) int {
                 }
             }
         }
-        c = s.char_at(i)
+        c = s.char_at(i).to_codepoint()
     }
     return last
 }
 
 /// 出现处双侧词边界判定（PLAN-017 SD-1701）：left/right = split(stem)
 /// 段接缝两侧（出现处 k 在 left=parts[k] 与 right=parts[k+1] 之间）。
-/// 左邻 = left 末字符码点[last_char_cp——零 .length 依赖，ASCII 尾=
+/// 左邻 = left 末字符码点[last_char_cp——零 .len() 依赖，ASCII 尾=
 /// 码点、多字节尾=其码点>127 恒不阻断；字节安全，与计划 §2.2 ends_with
 /// 62 枚举同效、规避 length/slice 陷阱]；右邻 = right 首字符
 /// [char_at(0) 恒字符起点，空段→0 不阻断]。任一侧 ∈ 62 集 → false
@@ -2043,7 +2048,7 @@ fn boundary_ok(left str, right str) bool {
     if ascii_alnum_cp(lcp) {
         return false
     }
-    var rcp int = right.char_at(0)
+    var rcp int = right.char_at(0).to_codepoint()
     if ascii_alnum_cp(rcp) {
         return false
     }
@@ -2062,7 +2067,7 @@ fn boundary_ok(left str, right str) bool {
 /// 提及转换纯计算单点（PLAN-032 T-02 抽取——受检面 lifecycle.at 与原始面
 /// linkify_page_impl 共用同一转换；边界/已链接豁免语义原样）。返回双元素
 /// 表 [改写后 body, 改写处数十进制串]——消费面先拷局部再取（D-20②）。
-pub fn linkify_split(body str, stem str) List {
+pub fn linkify_split(body str, stem str) List<str> {
     var ascii bool = is_pure_ascii(stem)
     var count int = 0
     var segs = body.split("[[")
@@ -2093,7 +2098,7 @@ pub fn linkify_split(body str, stem str) List {
     while i < segs.len() {
         var seg str = segs[i]
         var seg_out str = seg
-        var pair = seg.split_once("]]")
+        var pair = util.split_once(seg, "]]")
         if pair.len() == 2 {
             var cand str = pair[0]
             var rest str = pair[1]
@@ -2123,7 +2128,7 @@ pub fn linkify_split(body str, stem str) List {
         out = out + "[[" + seg_out
         i = i + 1
     }
-    var out2 List = []
+    var out2 List<str> = []
     out2.push(out)
     out2.push(count.str())
     return out2
@@ -2138,7 +2143,7 @@ pub fn linkify_page_impl(path str, stem str) str {
         return ""
     }
     var body str = read_body(path)
-    var parts List = linkify_split(body, stem)
+    var parts List<str> = linkify_split(body, stem)
     var out str = parts[0]
     var cnt str = parts[1]
     if cnt != "0" {
@@ -2157,8 +2162,8 @@ pub fn linkify_page_impl(path str, stem str) str {
 
 /// 逗号分隔串 → 去重列表（trim 逐项；空项/纯空白丢弃；空串 → 空表）。
 /// 半角逗号唯一分隔（§10.3——值含逗号本体 v1 不支持，记账）。
-fn csv_split(s str) List {
-    var out List = []
+fn csv_split(s str) List<str> {
+    var out List<str> = []
     if s == "" {
         return out
     }
@@ -2188,7 +2193,7 @@ fn csv_split(s str) List {
 }
 
 /// 值列表 → "a,b" 逗号连接（page_meta 读面 value 形态——逐项重接）。
-fn csv_join(items List) str {
+fn csv_join(items List<str>) str {
     var out str = ""
     var i int = 0
     while i < items.len() {
@@ -2204,7 +2209,7 @@ fn csv_join(items List) str {
 
 /// 值列表 → 键 block 文本（增建路径用）："key:\n- x\n" 无缩进归一形态；
 /// cr = true → 行元素尾带 "\r"（CRLF 继承——split("\n") 空间内重接恒等）。
-fn fm_block_lines(key str, items List, cr bool) str {
+fn fm_block_lines(key str, items List<str>, cr bool) str {
     var out str = ""
     if items.len() == 0 {
         return out
@@ -2229,7 +2234,7 @@ fn fm_block_lines(key str, items List, cr bool) str {
 /// 继承行尾）；未命中 → 尾追（fm 段无闭合界符，追尾即闭合界符前语义）；
 /// items 空 → 只删不插（删键）。非目标行逐字节直通（split/join 同分隔
 /// 符恒等——行元素含 CRLF 文件残留 "\r" 原样保留）。
-fn fm_set_block(fm str, key str, items List, cr bool) str {
+fn fm_set_block(fm str, key str, items List<str>, cr bool) str {
     var lines = fm.split("\n")
     var khead str = key + ":"
     var crs str = ""
@@ -2400,23 +2405,23 @@ pub fn page_meta_json(path str) str {
     var title_v str = page_fm_value(fm, "title")
     var tags = page_fm_list(fm, "tags")
     var aliases = page_fm_list(fm, "aliases")
-    var sb StringBuilder = StringBuilder.new(256)
+    var sb str = ""
     if title_v != "" {
-        sb.append("{\"key\":\"title\",\"value\":\"" + json_esc(title_v) + "\"}")
+        sb = sb + "{\"key\":\"title\",\"value\":\"" + json_esc(title_v) + "\"}"
     }
     if tags.len() > 0 {
         if sb.len() > 0 {
-            sb.append(",")
+            sb = sb + ","
         }
-        sb.append("{\"key\":\"tags\",\"value\":\"" + json_esc(csv_join(tags)) + "\"}")
+        sb = sb + "{\"key\":\"tags\",\"value\":\"" + json_esc(csv_join(tags)) + "\"}"
     }
     if aliases.len() > 0 {
         if sb.len() > 0 {
-            sb.append(",")
+            sb = sb + ","
         }
-        sb.append("{\"key\":\"aliases\",\"value\":\"" + json_esc(csv_join(aliases)) + "\"}")
+        sb = sb + "{\"key\":\"aliases\",\"value\":\"" + json_esc(csv_join(aliases)) + "\"}"
     }
-    return "[" + sb.build() + "]"
+    return "[" + sb + "]"
 }
 
 /// 页面元数据受控写（api.set_page_meta 实现；五步）：
@@ -2594,8 +2599,8 @@ fn frontmatter_of(text str) str {
 ///   `- x` 与 `  - x` trim 归一——语料实勘两种并在）；非列表行（次键/
 ///   空行）即止（首个 key: 键整体收工——frontmatter 映射唯一键约定）；
 /// ③同页重复项去重（while 查重——D-11 禁 .find 闭包）。
-fn page_fm_list(fm str, key str) List {
-    var out List = []
+fn page_fm_list(fm str, key str) List<str> {
+    var out List<str> = []
     var lines = fm.split("\n")
     var collecting bool = false
     var done bool = false
@@ -2608,7 +2613,7 @@ fn page_fm_list(fm str, key str) List {
             var line str = raw.trim()
             if collecting {
                 if line.starts_with("-") {
-                    var ip = line.split_once("-")
+                    var ip = util.split_once(line, "-")
                     if ip.len() == 2 {
                         var item str = ip[1].trim()
                         if item != "" {
@@ -2640,7 +2645,7 @@ fn page_fm_list(fm str, key str) List {
                 }
                 if !nested {
                     if line.starts_with(khead) {
-                        var vp = line.split_once(khead)
+                        var vp = util.split_once(line, khead)
                         if vp.len() == 2 {
                             var val str = vp[1].trim()
                             if val == "" {
@@ -2658,7 +2663,7 @@ fn page_fm_list(fm str, key str) List {
     return out
 }
 
-fn page_tags(fm str) List {
+fn page_tags(fm str) List<str> {
     return page_fm_list(fm, "tags")
 }
 
@@ -2687,7 +2692,7 @@ fn page_fm_value(fm str, key str) str {
         }
         if !nested {
             if line.starts_with(khead) {
-                var vp = line.split_once(":")
+                var vp = util.split_once(line, ":")
                 if vp.len() == 2 {
                     var v str = vp[1].trim()
                     if v.len() >= 2 {
@@ -2706,7 +2711,7 @@ fn page_fm_value(fm str, key str) str {
     return ""
 }
 
-fn page_aliases(fm str) List {
+fn page_aliases(fm str) List<str> {
     return page_fm_list(fm, "aliases")
 }
 
@@ -2720,7 +2725,7 @@ fn is_digits(s str) bool {
         return false
     }
     var t str = s
-    var ds List = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    var ds List<str> = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
     var i int = 0
     while i < ds.len() {
         // ⚠ D-20②：列表元素先拷局部变量再调方法。
@@ -2741,20 +2746,20 @@ fn is_digits(s str) bool {
 /// ②前一段（segs[i-1]）尾字符 == "{"（块锚 `{#block-id}`——ends_with
 ///   判，语料 `{#block-project-a}` 实勘边界）；
 /// ③token（段首至首个空白/} 前缀）纯数字（split(" ")/("\n")/("\t")/
-///   ("}")/("\r") 首段链取——禁 .length 定长，D-20③）；
+///   ("}")/("\r") 首段链取——禁 .len() 定长，D-20③）；
 /// ④前导空白语义（**T-01 执行期校正**——语料实勘 `\[\[Tasks#block-
 ///   project-a\]\]` 转义链接锚面：Obsidian 行内 tag 须行首/空白前导，
 ///   `X#y` 连续文本非 tag）——prev 非空且尾字符 ∉ {空格/换行/制表/回
-///   车} → 忽略（ends_with 链判，禁 .length 取尾）；prev 空 = body 首
+///   车} → 忽略（ends_with 链判，禁 .len() 取尾）；prev 空 = body 首
 ///   位直通。
 /// 合格 token 非空未入集 → push（while 查重——D-11 禁 .find 闭包）。
 /// **代码域 v2 已闭账**（原 v1 注「code fence 内 #tag 会计入——fence
 /// 感知随 markdown 深解析批」）：入口 mask_code_regions 屏蔽后扫描，
 /// 行内 span/围栏内 #tag 不再计入（语料实勘零漂移——v1 时语料即无此
 /// 形态）；4 空格缩进代码块仍计入（v2 边界同 mask 口径在案）。
-fn page_inline_tags(body str) List {
+fn page_inline_tags(body str) List<str> {
     var masked str = mask_code_regions(body)
-    var out List = []
+    var out List<str> = []
     var segs = masked.split("#")
     var i int = 1
     while i < segs.len() {
@@ -2782,7 +2787,7 @@ fn page_inline_tags(body str) List {
             if !ignored {
                 if prev != "" {
                     // ④ 前导空白语义（行首/空白前导才成 tag——ends_with
-                    // 链判，禁 .length 取尾）。
+                    // 链判，禁 .len() 取尾）。
                     var preceded bool = false
                     if prev.ends_with(" ") {
                         preceded = true
@@ -2842,10 +2847,10 @@ fn page_inline_tags(body str) List {
 ///（page_tags）与 body 域（body_of——frontmatter 已剥，# 扫描面不涉 fm
 /// 值内的 # 字符）同源剖切（原两趟磁盘读——022 tags_json pass1 每页恰
 /// 调一次本函数，本批再砍其第二读）。
-fn page_tag_set(rel str) List {
+fn page_tag_set(rel str) List<str> {
     var text str = File.read_text(resolve(rel))
-    var out List = page_tags(frontmatter_of(text))
-    var itags List = page_inline_tags(body_of(text))
+    var out List<str> = page_tags(frontmatter_of(text))
+    var itags List<str> = page_inline_tags(body_of(text))
     var i int = 0
     while i < itags.len() {
         // ⚠ D-20②：列表元素先拷局部变量再调方法。
@@ -2883,15 +2888,14 @@ fn page_tag_set(rel str) List {
 ///（PLAN-018 SD-1801——`+` 重接 O(T²+P²)→O(n)，零语义变化）**。
 /// 契约形状/触发面零变化（PLAN-008 定文不变——仅逐页聚合源 +1）。
 pub fn tags_json(path str, depth int) str {
-    var pages List = collect_ad_pages(path, depth)
-    var tags List = []
-    var ptags_all List = []
+    var pages List<AdPage> = collect_ad_pages(path, depth)
+    var tags List<str> = []
+    var ptags_all List<List<str>> = []
     var i int = 0
     while i < pages.len() {
         var p = pages[i]
         var rel str = p.rel
-        var ptags List = page_tag_set(rel)
-        ptags_all.push(ptags)
+        var ptags List<str> = page_tag_set(rel)
         var k int = 0
         while k < ptags.len() {
             var tag str = ptags[k]
@@ -2909,44 +2913,44 @@ pub fn tags_json(path str, depth int) str {
             }
             k = k + 1
         }
+        ptags_all.push(ptags)
         i = i + 1
     }
-    var sb StringBuilder = StringBuilder.new(1024)
+    var sb str = ""
     var t int = 0
     while t < tags.len() {
         var tag2 str = tags[t]
-        var psb StringBuilder = StringBuilder.new(256)
+        var psb str = ""
         var i2 int = 0
         while i2 < pages.len() {
             var p2 = pages[i2]
             var rel2 str = p2.rel
             // ⚠ D-20②：pass2 数据源 = pass1 平行集（PLAN-022 单趟化——
             // 原 page_tag_set(rel2) 磁盘重读点清零）。
-            var ptags2 List = ptags_all[i2]
-            var has bool = false
+            var has_fm bool = false
             var k2 int = 0
-            while k2 < ptags2.len() {
-                var tk str = ptags2[k2]
+            while k2 < ptags_all[i2].len() {
+                var tk str = ptags_all[i2][k2]
                 if tk == tag2 {
-                    has = true
+                    has_fm = true
                 }
                 k2 = k2 + 1
             }
-            if has {
+            if has_fm {
                 if psb.len() > 0 {
-                    psb.append(",")
+                    psb = psb + ","
                 }
-                psb.append("\"" + json_esc(rel2) + "\"")
+                psb = psb + "\"" + json_esc(rel2) + "\""
             }
             i2 = i2 + 1
         }
         if sb.len() > 0 {
-            sb.append(",")
+            sb = sb + ","
         }
-        sb.append("{\"tag\":\"" + json_esc(tag2) + "\",\"paths\":[" + psb.build() + "]}")
+        sb = sb + "{\"tag\":\"" + json_esc(tag2) + "\",\"paths\":[" + psb + "]}"
         t = t + 1
     }
-    return "[" + sb.build() + "]"
+    return "[" + sb + "]"
 }
 
 // ===== 工作区状态持久层（PLAN-021 T-01；第十九切片 back 半——back 持久
@@ -2978,7 +2982,7 @@ pub fn recent_paths_get_impl() str {
 /// 威——容量 10 截断在 push_recent 单点）；**空串 = 清空语义**（写入空
 /// 文件——不删除文件，SD-2101 格式定文注记）。返回 true = 落盘复核过。
 pub fn recent_paths_set_impl(paths str) bool {
-    File.create_dir(resolve(".auto-jade"))
+    fs.create_dir(resolve(".auto-jade"))
     var full str = resolve(".auto-jade/recents.txt")
     File.write_text(full, paths)
     return File.exists(full)

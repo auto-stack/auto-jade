@@ -1,0 +1,182 @@
+/// 共享工具（041 迁移：ACE AGE 后端面兼容垫片）。
+/// 旧 VM 面原语 split_once/parse_int/fs.size/Date.* 在本面不存在，集中以
+/// 现有受支持原语等价实现，各模块 use util。
+
+/// 首现拆分（旧 split_once 语义）：无分隔符 → [s]；否则 [before, after]。
+pub fn split_once(s str, sep str) List<str> {
+    var parts = s.split(sep)
+    if parts.len() < 2 {
+        var one List<str> = []
+        one.push(s)
+        return one
+    }
+    var out List<str> = []
+    out.push(parts[0])
+    var rest str = ""
+    var i int = 1
+    while i < parts.len() {
+        if i > 1 {
+            rest = rest + sep
+        }
+        rest = rest + parts[i]
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+/// 整数字面解析（旧 parse_int）：非法 → 0。
+pub fn parse_int(s str) int {
+    var t str = s.trim()
+    if t == "" {
+        return 0
+    }
+    var neg bool = false
+    var body str = t
+    if t.starts_with("-") {
+        neg = true
+        body = t.slice(1, t.len())
+    }
+    var acc int = 0
+    var i int = 0
+    while i < body.len() {
+        var ch str = body.slice(i, i + 1)
+        var d int = -1
+        if ch == "0" { d = 0 }
+        if ch == "1" { d = 1 }
+        if ch == "2" { d = 2 }
+        if ch == "3" { d = 3 }
+        if ch == "4" { d = 4 }
+        if ch == "5" { d = 5 }
+        if ch == "6" { d = 6 }
+        if ch == "7" { d = 7 }
+        if ch == "8" { d = 8 }
+        if ch == "9" { d = 9 }
+        if d < 0 {
+            return 0
+        }
+        acc = acc * 10 + d
+        i = i + 1
+    }
+    if neg {
+        return -acc
+    }
+    return acc
+}
+
+/// 文件字节数（旧 fs.size → fs.metadata）；不可达 → -1。
+pub fn file_size(path str) int {
+    var v int = -1
+    try {
+        v = fs.metadata(path)
+    } catch (e) {
+        v = -1
+    }
+    return v
+}
+
+/// 本地时间戳（旧 Date.format(Date.now(), "yyyy-MM-ddTHH:mm:ss")）。
+pub fn local_stamp() str {
+    var out str = ""
+    try {
+        out = time.local_timestamp()
+    } catch (e) {
+        out = ""
+    }
+    return out
+}
+
+/// 日档 stem（yyyy_MM_dd，旧 Date.format(now, "yyyy_MM_dd")）。
+pub fn local_day_stem() str {
+    var ts str = local_stamp()
+    if ts.len() < 10 {
+        return ""
+    }
+    var y str = ts.slice(0, 4)
+    var m str = ts.slice(5, 7)
+    var d str = ts.slice(8, 10)
+    return y + "_" + m + "_" + d
+}
+
+/// 日期（yyyy-MM-dd）。
+pub fn local_day() str {
+    var ts str = local_stamp()
+    if ts.len() < 10 {
+        return ""
+    }
+    return ts.slice(0, 10)
+}
+
+/// 字符码点（ASCII 子集）：等价旧 ascii_alnum_cp 域。
+pub fn char_code_at(s str, i int) int {
+    if i < 0 {
+        return 0
+    }
+    if i >= s.len() {
+        return 0
+    }
+    var ch str = s.slice(i, i + 1)
+    if ch == "0" { return 48 }
+    if ch == "1" { return 49 }
+    if ch == "2" { return 50 }
+    if ch == "3" { return 51 }
+    if ch == "4" { return 52 }
+    if ch == "5" { return 53 }
+    if ch == "6" { return 54 }
+    if ch == "7" { return 55 }
+    if ch == "8" { return 56 }
+    if ch == "9" { return 57 }
+    if ch == "A" { return 65 }
+    if ch == "B" { return 66 }
+    if ch == "C" { return 67 }
+    if ch == "D" { return 68 }
+    if ch == "E" { return 69 }
+    if ch == "F" { return 70 }
+    if ch == "G" { return 71 }
+    if ch == "H" { return 72 }
+    if ch == "I" { return 73 }
+    if ch == "J" { return 74 }
+    if ch == "K" { return 75 }
+    if ch == "L" { return 76 }
+    if ch == "M" { return 77 }
+    if ch == "N" { return 78 }
+    if ch == "O" { return 79 }
+    if ch == "P" { return 80 }
+    if ch == "Q" { return 81 }
+    if ch == "R" { return 82 }
+    if ch == "S" { return 83 }
+    if ch == "T" { return 84 }
+    if ch == "U" { return 85 }
+    if ch == "V" { return 86 }
+    if ch == "W" { return 87 }
+    if ch == "X" { return 88 }
+    if ch == "Y" { return 89 }
+    if ch == "Z" { return 90 }
+    if ch == "a" { return 97 }
+    if ch == "b" { return 98 }
+    if ch == "c" { return 99 }
+    if ch == "d" { return 100 }
+    if ch == "e" { return 101 }
+    if ch == "f" { return 102 }
+    if ch == "g" { return 103 }
+    if ch == "h" { return 104 }
+    if ch == "i" { return 105 }
+    if ch == "j" { return 106 }
+    if ch == "k" { return 107 }
+    if ch == "l" { return 108 }
+    if ch == "m" { return 109 }
+    if ch == "n" { return 110 }
+    if ch == "o" { return 111 }
+    if ch == "p" { return 112 }
+    if ch == "q" { return 113 }
+    if ch == "r" { return 114 }
+    if ch == "s" { return 115 }
+    if ch == "t" { return 116 }
+    if ch == "u" { return 117 }
+    if ch == "v" { return 118 }
+    if ch == "w" { return 119 }
+    if ch == "x" { return 120 }
+    if ch == "y" { return 121 }
+    if ch == "z" { return 122 }
+    return 0
+}

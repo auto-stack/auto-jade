@@ -28,7 +28,7 @@
 //   文件保留原样入 bad[] 线索，不删不重建（AC-03）。结算读回复核通过
 //   后清理 ≤seq 检查点三件组（best-effort——残留被门双保险排除）。
 //
-// 原语纪律（T-01 定谳约束）：str.length/char_at = 字符语义（PLAN-055；
+// 原语纪律（T-01 定谳约束）：str.len()/char_at = 字符语义（PLAN-055；
 // 字节面走 fs.size）；substr = (start, LEN)；Hash.file_sha256 文件面
 // （Hash.sha256 str 面 Void 型坑出局）；Date.now() i32 截断——绝对
 // 毫秒不可用，展示戳走 Date.format，时延测量只用短窗差值；replace 替换
@@ -36,6 +36,7 @@
 // 面）——read_dir JSON 手工剥壳（记录名域受限 [a-z0-9_.]）。
 
 use wsys
+use util
 
 // ---- 基础面 ----
 
@@ -47,7 +48,7 @@ fn d_root() str {
 /// 左补零（seq 五位 / doc id 四位）
 fn d_pad(n int, width int) str {
     var s str = n.str()
-    while s.length < width {
+    while s.len() < width {
         s = "0" + s
     }
     return s
@@ -59,8 +60,8 @@ fn d_digits(s str) bool {
         return false
     }
     var i int = 0
-    while i < s.length {
-        var c int = s.char_at(i)
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
         if c < 48 {
             return false
         }
@@ -77,10 +78,10 @@ fn d_valid_id(id str) bool {
     if !id.starts_with("d") {
         return false
     }
-    if id.length < 5 {
+    if id.len() < 5 {
         return false
     }
-    return d_digits(id.substr(1, id.length - 1))
+    return d_digits(id.substr(1, id.len() - 1))
 }
 
 /// 来源路径卫：""（untitled）合法；否则工作区相对——换行/..盘符反斜杠
@@ -128,7 +129,7 @@ fn d_file_size(path str) int {
     var v int = -1
     var ok bool = true
     try {
-        v = fs.size(path)
+        v = fs.metadata(path)
     } catch (e) {
         ok = false
     }
@@ -143,7 +144,7 @@ fn d_now() str {
     var out str = ""
     var ok bool = true
     try {
-        out = Date.format(Date.now(), "yyyy-MM-dd HH:mm:ss")
+        out = util.local_stamp()
     } catch (e) {
         ok = false
     }
@@ -174,7 +175,7 @@ fn d_meta_get(text str, key str) str {
     while i < lines.len() {
         var ln str = lines[i]
         if ln.contains("=") {
-            var kv = ln.split_once("=")
+            var kv = util.split_once(ln, "=")
             if kv.len() == 2 {
                 var k str = kv[0]
                 if k == key {
@@ -190,8 +191,8 @@ fn d_meta_get(text str, key str) str {
 
 /// 目录条目清单（read_dir JSON ["a","b"] 手工剥壳——名字域受限无逗号
 /// 引号；目录缺失/异常 = 空清单不炸——空库 begin/list 不建目录）
-fn d_names(dir str) List {
-    var out List = []
+fn d_names(dir str) List<str> {
+    var out List<str> = []
     var raw str = ""
     var ok bool = true
     try {
@@ -202,10 +203,10 @@ fn d_names(dir str) List {
     if !ok {
         return out
     }
-    if raw.length < 2 {
+    if raw.len() < 2 {
         return out
     }
-    var inner str = raw.substr(1, raw.length - 2)
+    var inner str = raw.substr(1, raw.len() - 2)
     inner = inner.replace("\"", "")
     var parts = inner.split(",")
     var i int = 0
@@ -245,25 +246,25 @@ fn d_seq_of(n str) int {
     if !sufok {
         return -1
     }
-    if n.length != 11 {
+    if n.len() != 11 {
         return -1
     }
     var mid str = n.substr(1, 5)
     if !d_digits(mid) {
         return -1
     }
-    return mid.parse_int()
+    return util.parse_int(mid)
 }
 
 /// 文档 id 升序清单（is_dir 过滤 + 数字序冒泡——read_dir 序不定）
-fn d_dir_ids() List {
-    var out List = []
-    var names List = d_names(d_root())
+fn d_dir_ids() List<str> {
+    var out List<str> = []
+    var names List<str> = d_names(d_root())
     var i int = 0
     while i < names.len() {
         var n str = names[i]
         if d_valid_id(n) {
-            if File.is_dir(d_root() + "/" + n) {
+            if fs.is_dir(d_root() + "/" + n) {
                 out.push(n)
             }
         }
@@ -275,8 +276,8 @@ fn d_dir_ids() List {
         while m < out.len() - 1 - k {
             var a str = out[m]
             var b str = out[m + 1]
-            var an int = a.substr(1, a.length - 1).parse_int()
-            var bn int = b.substr(1, b.length - 1).parse_int()
+            var an int = util.parse_int(a.substr(1, a.len() - 1))
+            var bn int = util.parse_int(b.substr(1, b.len() - 1))
             if an > bn {
                 out[m] = b
                 out[m + 1] = a
@@ -292,7 +293,7 @@ fn d_dir_ids() List {
 /// seq 均占号：从不覆盖既有名 + 号序即史序）
 fn d_max_seq(ddir str) int {
     var maxn int = 0
-    var names List = d_names(ddir)
+    var names List<str> = d_names(ddir)
     var i int = 0
     while i < names.len() {
         var n str = names[i]
@@ -320,11 +321,11 @@ fn d_max_seq(ddir str) int {
 /// 跨进程单调实证（T-01：1→2→3，无新检查点不续增）。
 pub fn d_begin() str {
     var maxe int = 0
-    var ids List = d_dir_ids()
+    var ids List<str> = d_dir_ids()
     var i int = 0
     while i < ids.len() {
         var id str = ids[i]
-        var names List = d_names(d_root() + "/" + id)
+        var names List<str> = d_names(d_root() + "/" + id)
         var j int = 0
         while j < names.len() {
             var n str = names[j]
@@ -345,7 +346,7 @@ pub fn d_begin() str {
                 if mok {
                     var ev str = d_meta_get(mtext, "epoch")
                     if d_digits(ev) {
-                        var v int = ev.parse_int()
+                        var v int = util.parse_int(ev)
                         if v > maxe {
                             maxe = v
                         }
@@ -365,12 +366,12 @@ pub fn d_begin() str {
 pub fn d_alloc() str {
     var root str = d_root()
     var maxn int = 0
-    var names List = d_names(root)
+    var names List<str> = d_names(root)
     var i int = 0
     while i < names.len() {
         var n str = names[i]
         if d_valid_id(n) {
-            var v int = n.substr(1, n.length - 1).parse_int()
+            var v int = util.parse_int(n.substr(1, n.len() - 1))
             if v > maxn {
                 maxn = v
             }
@@ -381,15 +382,15 @@ pub fn d_alloc() str {
     var id str = "d" + d_pad(nid, 4)
     var ok bool = true
     try {
-        File.create_dir(root)
-        File.create_dir(root + "/" + id)
+        fs.create_dir(root)
+        fs.create_dir(root + "/" + id)
     } catch (e) {
         ok = false
     }
     if !ok {
         return ""
     }
-    if !File.is_dir(root + "/" + id) {
+    if !fs.is_dir(root + "/" + id) {
         return ""
     }
     return id
@@ -414,7 +415,7 @@ pub fn d_ckpt(id str, epoch int, erev int, path str, name str, body str, orig st
         return "err:erev"
     }
     var ddir str = d_root() + "/" + id
-    if !File.is_dir(ddir) {
+    if !fs.is_dir(ddir) {
         return "err:nodir"
     }
     var seqv int = d_max_seq(ddir) + 1
@@ -457,7 +458,7 @@ pub fn d_ckpt(id str, epoch int, erev int, path str, name str, body str, orig st
     }
     var meta str = "schema=1\ndoc=" + id + "\nevent=checkpoint\n"
     meta = meta + "epoch=" + epoch.str() + "\nerev=" + erev.str() + "\n"
-    meta = meta + "len=" + body.length.str() + "\nleno=" + orig.length.str() + "\n"
+    meta = meta + "len=" + body.len().str() + "\nleno=" + orig.len().str() + "\n"
     meta = meta + "slen=" + slen.str() + "\nsleno=" + sleno.str() + "\n"
     meta = meta + "sha=" + sha + "\nshao=" + shao + "\n"
     meta = meta + "path=" + path + "\nname=" + name + "\nat=" + d_now() + "\n"
@@ -474,7 +475,7 @@ pub fn d_ckpt(id str, epoch int, erev int, path str, name str, body str, orig st
     if d_meta_get(rm, "doc") != id {
         return "err:meta-verify"
     }
-    if d_meta_get(rm, "len") != body.length.str() {
+    if d_meta_get(rm, "len") != body.len().str() {
         return "err:meta-verify"
     }
     if d_meta_get(rm, "slen") != slen.str() {
@@ -514,7 +515,7 @@ pub fn d_settle(id str, seq int, event str, link_id str, erev int) str {
         }
     }
     var ddir str = d_root() + "/" + id
-    if !File.is_dir(ddir) {
+    if !fs.is_dir(ddir) {
         return "err:nodir"
     }
     var spath str = ddir + "/s" + d_pad(seq, 5) + ".meta"
@@ -538,7 +539,7 @@ pub fn d_settle(id str, seq int, event str, link_id str, erev int) str {
     if d_meta_get(rm, "settle_erev") != erev.str() {
         return "err:settle-verify"
     }
-    var names List = d_names(ddir)
+    var names List<str> = d_names(ddir)
     var i int = 0
     while i < names.len() {
         var n str = names[i]
@@ -547,7 +548,7 @@ pub fn d_settle(id str, seq int, event str, link_id str, erev int) str {
             if sq >= 0 {
                 if sq <= seq {
                     var f str = ddir + "/" + n
-                    File.delete(f)
+                    fs.delete(f)
                 }
             }
         }
@@ -584,7 +585,7 @@ fn d_validate(id str, mtext str, ddir str, seqv int) str {
     if !ok {
         return "body-unreadable"
     }
-    if body.length.str() != d_meta_get(mtext, "len") {
+    if body.len().str() != d_meta_get(mtext, "len") {
         return "len-mismatch"
     }
     var slens str = d_meta_get(mtext, "slen")
@@ -618,7 +619,7 @@ fn d_validate(id str, mtext str, ddir str, seqv int) str {
         if !ok2 {
             return "orig-unreadable"
         }
-        if orig.length.str() != leno {
+        if orig.len().str() != leno {
             return "leno-mismatch"
         }
         var slenos str = d_meta_get(mtext, "sleno")
@@ -642,7 +643,8 @@ fn d_validate(id str, mtext str, ddir str, seqv int) str {
 }
 
 /// bad 线索行装配（逗号分隔 JSON 行累加）
-fn d_push_bad(acc str, file str, err str) str {
+fn d_push_bad(acc_in str, file str, err str) str {
+    var acc str = acc_in
     var row str = "{\"file\":\"" + d_jesc(file) + "\",\"err\":\"" + d_jesc(err) + "\"}"
     if acc != "" {
         acc = acc + ","
@@ -652,7 +654,7 @@ fn d_push_bad(acc str, file str, err str) str {
 
 /// 预览截断（字符语义直切——展示域；正文完整性由三重校验保证）
 fn d_prev_cut(body str, want int) str {
-    if body.length <= want {
+    if body.len() <= want {
         return body
     }
     return body.substr(0, want)
@@ -661,18 +663,24 @@ fn d_prev_cut(body str, want int) str {
 /// 枚举扫描共享体（d_list/d_pending 组装源——单循环三产物）：逐目录
 /// 校验，settle_erev 门排除已结算域（迟到旧写入不复活），erev 最大有
 /// 效者为 pending；损坏/畸形入 bad 不删不重建；零写面（枚举不改盘）。
-pub fn d_scan() map {
+pub type DraftScan = {
+    pend: str
+    bads: str
+    epoch: int
+}
+
+pub fn d_scan() DraftScan {
     var root str = d_root()
-    var epochv int = d_begin().parse_int()
+    var epochv int = util.parse_int(d_begin())
     var pend str = ""
     var bads str = ""
-    var ids List = d_dir_ids()
+    var ids List<str> = d_dir_ids()
     var i int = 0
     while i < ids.len() {
         var id str = ids[i]
         var ddir str = root + "/" + id
         var settled_erev int = 0
-        var names List = d_names(ddir)
+        var names List<str> = d_names(ddir)
         var j int = 0
         while j < names.len() {
             var n str = names[j]
@@ -688,7 +696,7 @@ pub fn d_scan() map {
                     if mok {
                         var ev str = d_meta_get(mtext, "settle_erev")
                         if d_digits(ev) {
-                            var v int = ev.parse_int()
+                            var v int = util.parse_int(ev)
                             if v > settled_erev {
                                 settled_erev = v
                             }
@@ -724,7 +732,7 @@ pub fn d_scan() map {
                             var chk str = d_validate(id, mtext, ddir, seqv)
                             if chk == "ok" {
                                 var erevs str = d_meta_get(mtext, "erev")
-                                var erev int = erevs.parse_int()
+                                var erev int = util.parse_int(erevs)
                                 if erev > settled_erev {
                                     if erev > best_erev {
                                         best_erev = erev
@@ -762,14 +770,14 @@ pub fn d_scan() map {
         }
         i = i + 1
     }
-    return { pend: pend, bads: bads, epoch: epochv }
+    return DraftScan { pend: pend, bads: bads, epoch: epochv }
 }
 
 /// 恢复清单（draft_list）：{"epoch":E,"pending":[…],"bad":[…]}——协议
 /// 完整面（测试/诊断消费；front 消费走 d_pending 顶层数组——D-20④
 /// 健康形状 + D-20⑤ call-arg to_value 纪律）。
 pub fn d_list() str {
-    var s map = d_scan()
+    var s DraftScan = d_scan()
     var ep int = s.epoch
     var es str = "{\"epoch\":" + ep.str()
     es = es + ",\"pending\":[" + s.pend + "],\"bad\":[" + s.bads + "]}"
@@ -779,7 +787,7 @@ pub fn d_list() str {
 /// 待恢复行集（draft_pending）：顶层数组 [{doc,seq,erev,epoch,path,
 /// name,at,len,preview}]——front App RecoverReload 消费面。
 pub fn d_pending() str {
-    var s map = d_scan()
+    var s DraftScan = d_scan()
     return "[" + s.pend + "]"
 }
 
@@ -815,7 +823,7 @@ pub fn d_read(id str, seq int) str {
     if !ok {
         return ""
     }
-    if body.length.str() != d_meta_get(mtext, "len") {
+    if body.len().str() != d_meta_get(mtext, "len") {
         return ""
     }
     var slens str = d_meta_get(mtext, "slen")
@@ -872,7 +880,7 @@ pub fn d_read_orig(id str, seq int) str {
     if leno == "" {
         return orig
     }
-    if orig.length.str() != leno {
+    if orig.len().str() != leno {
         return ""
     }
     var slenos str = d_meta_get(mtext, "sleno")

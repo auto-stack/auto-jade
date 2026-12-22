@@ -15,13 +15,6 @@ title_zh: "玉简编辑"
 window: "1100x750"
 front_port: 4181
 
-// PLAN-081 §10 默认裁定 #3：stylekit 跨仓相对路径 dep（auto-edit 家族栈
-// 形态；主检出目录 auto-jade（原 jade-edit，PLAN-040 D-1）与
-// auto-edit/auto-lang/auto-down 同居 D:/autostack）。
-dep stylekit {
-    path: "../auto-edit/specs/stylekit"
-}
-
 // bps 蓝图池（filetree：tree_util/tree_icon；L1 零副本，PLAN-002 同族形态）。
 dep bps {
     path: "../auto-lang/packages/blueprints"
