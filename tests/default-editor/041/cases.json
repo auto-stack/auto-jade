@@ -1,0 +1,18 @@
+{
+  "plan": "041",
+  "cases": [
+    {
+      "id": "041-v03-selector",
+      "plan": "041",
+      "repo": "auto-jade",
+      "case": "V-03 selector ownership, negatives, desktop grouping, no implicit full suite",
+      "track": "headless",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/041/selector-contract.test.mjs"],
+      "expected_assertions": 17,
+      "result_file": "tests/default-editor/041/.results/041-v03-selector.json"
+    }
+  ]
+}

@@ -25,3 +25,6 @@ playwright-report/
 # bench 运行日志（环境指纹留档，可再生）
 tools/bench/logs/
 e2e/.runtime/
+
+# auto-jade runtime caches
+.auto/
