@@ -1,14 +1,11 @@
 // back/api.at — auto-jade 后端契约（PLAN-001 T-02；自有源，取代 PLAN-081
 // 的 GENERATED 契约副本——contract-sync 漂移门随之退役，T-05）。
 //
-// 形态照 auto-edit PLAN-003 交付（013-todo 先例）：
-//   vm merged（默认）      use back.api = 进程内 CALL 直调，无 HTTP；
-//   vm split（--no-merge）front VM 经 HTTP 调本契约（AutoVM HTTP 服务，
-//                          run_file 本文件 + 整模块 use 扁平化——具名导入
-//                          不在扁平面，故契约内走 `use wsys` 整模块限定
-//                          调用）；
-//   vue 轨                ts_adapter 据此生成 HTTP client（vite 代理
-//                          /api → AUTO_HTTP_PORT，`auto run --server vm`）。
+// 形态（PLAN-041 起 api: "rust"——两条轨道共用同一份 a2r 生成 Rust 后端）：
+//   AV 轨（merged）        use back.api = 进程内 CALL 直调，无 HTTP；
+//   Vue 轨 / 后端 serve    生成 Rust axum HTTP 服务 + ts_adapter HTTP client
+//                          （vite 代理 /api → AUTO_HTTP_PORT）；旧 AutoVM
+//                          入口已退役。
 //
 // 路由前缀 /api；GET 带参走 query string。返回面全部标量（str/int/bool）
 // ——规避 a2ts 已知缺口（List<T>/JsonAny/通配路由，PLAN-081 T-06 D-4）：
@@ -21,8 +18,8 @@
 // frontmatter」的绕法随边界内移而退役）。updated_at 补写属功能池后续批，
 // v0 frontmatter 逐字保留。
 //
-// ⚠ pac 纪律：不写 api: 字段——服务引擎（AutoVM HTTP / a2r rust）留运行期
-// --server 切换，默认 AutoVM + merged 直调（api:"rust" 会杀 merged）。
+// ⚠ pac 纪律：pac.at 声明 api: "rust"（AV merged 与 Vue/axum 共用同一
+// a2r 生成后端）；本文件与实现同仓提交。
 // 实现模块名 wsys（非 fs/ws）：与内建 fs 对象同名会在限定调用处遮蔽冲突
 // （auto-edit T-03 实勘同款）。
 

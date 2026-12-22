@@ -335,8 +335,8 @@
 | av 轨（原生） | `auto run -r av`（ACE/AV 桌面，merged Rust 后端） |
 | vue 轨 | `auto run -r vue`（Vite dev + 生成 Rust axum 后端） |
 | vue 轨 | `auto build -r vue`（生成 Vue3+Vite 工程） |
-| deps | bps = auto-lang blueprints（filetree）；stylekit = auto-edit specs |
-| 后端 | 自有 `src/back`（Auto 写：api.at 契约 + wsys.at 实现；merged=进程内直调 / split·vue=HTTP / `--server` 运行期切引擎——PLAN-001 换基，supersede 外部 exe 复用） |
+| deps | bps = auto-lang blueprints（filetree）；themes = vendor/themes 固定快照；auto-down 引擎包（Vue 轨） |
+| 后端 | 自有 `src/back`（Auto 写：api.at 契约 + wsys.at 实现；`api: "rust"`：AV 轨 merged=进程内直调，Vue 轨/后端独立 serve=生成 Rust axum HTTP——PLAN-001 换基，PLAN-041 起旧 VM 入口退役） |
 
 ## 运行矩阵
 
@@ -358,7 +358,7 @@ AUTO_JADE_WORKSPACE=<工作区> auto run -r av
 AUTO_JADE_WORKSPACE=<工作区> auto run -r vue
 
 # —— 后端独立 serve（不开窗——vue dev / 联调用）——
-node scripts/serve-back.mjs [--port 8211]     # auto service --server rust + 隔离 fixture + ws_root belt
+node scripts/serve-back.mjs [--port 8211]     # auto-ui-tool serve-back（a2r Rust 后端）+ 隔离 fixture + ws_root belt
 
 # —— Vue 生成/构建一键（裸 strict 生成 + 补件 + install + build）——
 pnpm build                          # = node scripts/regen-vue.mjs（补件链已随 671/646 退役）

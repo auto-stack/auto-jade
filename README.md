@@ -104,15 +104,17 @@ workspace/
 ```sh
 # 1) Auto CLI + auto-ui-tool (shared desktop target; build once)
 auto --version
-# auto = the CLI from auto-man; auto-ui-tool is discovered from auto-ui/target/debug
-# or set AUTO_UI_TOOL_BIN to its absolute path.
+# auto = the CLI from auto-man. auto-ui-tool is discovered by auto-man in this
+# order: AUTO_UI_TOOL_BIN -> sibling auto-ui/target/{debug,release} -> beside
+# the executable. On Linux aarch64 X11 dev hosts build it with x11 enabled:
+cargo build --manifest-path ../auto-ui/Cargo.toml -p auto-ui-tools --bin auto-ui-tool --features linux-x11
 
 # 2) AutoDown engine dist for the Vue path (Node.js + pnpm required)
 pnpm --dir ../auto-down/autodown/packages/engine install
 pnpm --dir ../auto-down/autodown/packages/engine build
 ```
 
-Start either track from the `auto-jade` root (the script copies the bundled sample workspace to an isolated directory when `--workspace` is omitted):
+Start either track from the `auto-jade` root (`--workspace` first, then `AUTO_JADE_WORKSPACE`; when neither is given the script copies the bundled sample workspace to an isolated directory):
 
 ```sh
 # Native AV window (ACE/AV desktop, in-process Rust backend)
@@ -122,7 +124,7 @@ AUTO_EXE=<path-to-auto> node scripts/start-editor.mjs --track av
 AUTO_EXE=<path-to-auto> node scripts/start-editor.mjs --track vue
 ```
 
-`AUTO_JADE_WORKSPACE` selects an existing workspace explicitly. The Vue interface needs its backend for reading, writing, search, and saving; a static copy of the generated interface does not provide those operations. `pnpm build` (via `scripts/regen-vue.mjs`) regenerates and builds the Vue project from source.
+`--workspace` or `AUTO_JADE_WORKSPACE` selects an existing workspace explicitly. The Vue interface needs its backend for reading, writing, search, and saving; a static copy of the generated interface does not provide those operations. `pnpm build` (via `scripts/regen-vue.mjs`) regenerates and builds the Vue project from source.
 
 The example uses a locally built debug toolchain. For a frozen release trial, use the toolchain and fingerprints specified by the release documentation.
 

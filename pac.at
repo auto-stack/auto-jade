@@ -1,13 +1,13 @@
-// pac.at — auto-jade（PLAN-081 单工程双轨首例）。
+// pac.at — auto-jade（PLAN-081 单工程双轨首例；PLAN-041 起运行面为 AV/Vue）。
 //
-// T-00 R-1 裁定 A'（docs/plans/081-t00-rulings.md）：
-//   render: ["vm","vue"] 单声明 + 双命令分工——
-//     vm 轨：  auto run -r vm   （运行期渲染覆盖，iced 原生窗）
-//     vue 轨：auto build -r vue（build 期覆盖，生成 Vue3+Vite 工程）
+// PLAN-041：render 声明保持 ["vm","vue"]（单源双轨），实际运行入口为
+//   AV 轨（原生）：auto run -r av  （ACE/AV 桌面，进程内 a2r 生成 Rust 后端）
+//   Vue 轨：       auto run -r vue （Vite dev + a2r 生成 Rust axum 后端）
+// 两条轨道共用 pac.at 的 api: "rust"（见文件末尾）。
 //   ⚠ 禁止裸 `auto build`：Multi 声明下选 vm 项走 C/ninja 转译路径。
 name: "auto-jade"
 version: "0.1.0"
-description: "auto-jade — AutoDown 编辑器（单工程双轨：vm 解释渲染 + vue 生成）"
+description: "auto-jade — AutoDown 编辑器（单工程双轨：AV 原生窗 + vue 生成）"
 scene: "ui"
 render: ["vm","vue"]
 title: "AutoJade"

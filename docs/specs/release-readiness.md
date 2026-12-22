@@ -48,19 +48,24 @@ auto-down 引擎包），不承诺独立安装包或单独静态 dist 可运行�
 ### 1.4 双端开发基线与定向测试（PLAN-041）
 
 - **工具链指纹**：`auto 0.1.0+v0.6-pre-1277-legacy-retire-74-ge9602e0`；
-  `auto-ui-tool` 由 auto-ui 工作树构建（Linux X11 需
-  `--features auto-ui-runtime/linux-x11`）；auto-jade `pac.at` 声明
-  `api: "rust"`，两端共用同一份 a2r 生成 Rust 后端。
-- **启动**：`node scripts/start-editor.mjs --track av|vue`（缺省复制第一方
-  样例工作区到隔离目录）；`node scripts/regen-vue.mjs` 重建 Vue；
-  `node scripts/serve-back.mjs` 起后端。
+  `auto-ui-tool` 由 auto-ui 工作树构建：
+  `cargo build -p auto-ui-tools --bin auto-ui-tool --features linux-x11`
+  （Linux X11 需显式启用 `linux-x11`；默认特性已含 `ace-vue`）。auto-man
+  按 `AUTO_UI_TOOL_BIN` → 同组 `auto-ui/target/{debug,release}` → 可执行文件
+  邻接目录顺序发现。auto-jade `pac.at` 声明 `api: "rust"`，两端共用同一份
+  a2r 生成 Rust 后端。
+- **启动**：`node scripts/start-editor.mjs --track av|vue`（`--workspace` >
+  `AUTO_JADE_WORKSPACE` > 复制第一方样例工作区到隔离目录）；
+  `node scripts/regen-vue.mjs` 重建 Vue；`node scripts/serve-back.mjs` 起后端。
 - **定向测试入口**：`node scripts/editor-check.mjs --plan NNN [--list |
   --desktop-only]`。清单 `tests/default-editor/NNN/cases.json` 记录 case、
   所属仓、轨道、命令、桌面需求、预期断言数与结果文件；跨号/空选/零断言/
   子进程失败均非零；`--list` 不启动子进程。与 `scripts/gate.mjs` 全量入口
   分离，不调用 vm_matrix/完整 e2e。
 - **分工**：本系列审核与合并前只跑本计划新增或修复的能力；完整功能套件
-  仅在 PLAN-057 T-05 执行。
+  仅在 PLAN-057 T-05 执行。原生窗口启动含后端生成与 cargo 构建（实测热启动
+  约 13.7s，超过新增用例 10 秒上限），属构建/集成验证道，不登记为日常
+  桌面用例；结果与原始日志单独在计划 §9 留证，不计入 `--plan` 无头运行。
 - **已实测边界（2026-12-23，Linux aarch64 X11）**：原生 AV 与 Vue 均能从
   隔离工作区启动并完成 `[[欢迎]]`→`[[写作示例]]` 导航；原生 AV 窗口使用
   X11；Wayland/Windows 未在本轮验证；AV 热启动约 13.7s（后端生成约 8.3s）。
@@ -145,11 +150,16 @@ auto-down 引擎包），不承诺独立安装包或单独静态 dist 可运行�
 
 ## 6. 验证与边界
 
-- 可重跑：`node tests/vm_matrix.mjs --arm merged`（主形态矩阵）；
-  `pnpm exec playwright test -c e2e/playwright.config.ts`（vue 轨套件——
-  批量运行存在先例在册的共享工作区/负载窗瞬态族，红色以逐套隔离复跑归
-  因，038 R2 同判）；`node tests/bench_release_150.mjs`（规模门）；
-  `node tests/draft_recovery_matrix.mjs`；probe 家族按各件 --phase 语义。
+- **定向入口（PLAN-041 起）**：`node scripts/editor-check.mjs --plan NNN`
+  （无头项）；`--desktop-only` 只选该案真机项。中间计划只跑本案新增或修复
+  的能力；完整功能套件仅在 PLAN-057 T-05 执行。
+- **历史全量入口（保留只读，不作中间计划放行门）**：
+  `node tests/vm_matrix.mjs --arm merged`（旧 VM 主形态矩阵——VM 入口已
+  退役，历史记录保留）；`pnpm exec playwright test -c
+  e2e/playwright.config.ts`（旧 Vue 全量套件）；`node
+  tests/bench_release_150.mjs`（规模门）；`node
+  tests/draft_recovery_matrix.mjs`；probe 家族按各件 --phase 语义。以上
+  由 PLAN-057 T-05 统一调度或按需迁移，不在中间计划调用。
 - 结果语义：预期缺能力案（unsupported/BLOCKED）按行在册即调查通过，不计
   为功能成功；计数按实录不预设；新红须归因（隔离复跑/基线对照）后处置，
   不无限重试。

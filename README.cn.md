@@ -85,7 +85,7 @@ AutoJade 是面向 AutoDown（`.ad`）文档和本地知识库的编辑器，将
 
 ## 从源码运行
 
-当前 **v0.1.0 是处于发布准备阶段的 Windows 源码试用里程碑**，需要匹配的 Auto 工具链和兄弟仓依赖，暂不提供独立安装包。最终候选与验证状态见[发布文档](docs/RELEASE.md)和[试用指南](docs/releases/v0.1.0-rc/trial-guide.md)。
+当前 **v0.1.0 是处于发布准备阶段的源码试用里程碑**，需要匹配的 Auto 工具链和兄弟仓依赖，暂不提供独立安装包。最终候选与验证状态见[发布文档](docs/RELEASE.md)和[试用指南](docs/releases/v0.1.0-rc/trial-guide.md)。
 
 将仓库放在如下相邻目录中：
 
@@ -93,7 +93,9 @@ AutoJade 是面向 AutoDown（`.ad`）文档和本地知识库的编辑器，将
 workspace/
 ├── auto-jade/   # AutoJade，本仓库
 ├── auto-lang/  # Auto 工具链与共享蓝图
-├── auto-edit/  # 共享样式组件
+├── auto-ui/    # UI 运行时与 auto-ui-tool
+├── auto-web/   # 生成后端 / web 宿主
+├── auto-man/   # Auto CLI
 └── auto-down/  # AutoDown 编辑器包
 ```
 
@@ -102,15 +104,17 @@ workspace/
 ```sh
 # 1) Auto CLI 与 auto-ui-tool（共享桌面 target，构建一次）
 auto --version
-# auto = auto-man 的 CLI；auto-ui-tool 从 auto-ui/target/debug 发现，
-# 或用 AUTO_UI_TOOL_BIN 指定绝对路径。
+# auto = auto-man 的 CLI。auto-ui-tool 按 auto-man 发现序查找：
+# AUTO_UI_TOOL_BIN → 同组 auto-ui/target/{debug,release} → 可执行文件邻接目录。
+# Linux aarch64 X11 开发机需显式启用 x11 feature 构建：
+cargo build --manifest-path ../auto-ui/Cargo.toml -p auto-ui-tools --bin auto-ui-tool --features linux-x11
 
 # 2) Vue 轨的 AutoDown 引擎产物（需要 Node.js + pnpm）
 pnpm --dir ../auto-down/autodown/packages/engine install
 pnpm --dir ../auto-down/autodown/packages/engine build
 ```
 
-在 `auto-jade` 根目录启动任一端（未给 `--workspace` 时会把第一方样例工作区复制到隔离目录）：
+在 `auto-jade` 根目录启动任一端（`--workspace` 优先，其次 `AUTO_JADE_WORKSPACE`；两者都未给时把第一方样例工作区复制到隔离目录）：
 
 ```sh
 # 原生 AV 窗口（ACE/AV 桌面，进程内 Rust 后端）
@@ -120,7 +124,7 @@ AUTO_EXE=<path-to-auto> node scripts/start-editor.mjs --track av
 AUTO_EXE=<path-to-auto> node scripts/start-editor.mjs --track vue
 ```
 
-显式设置 `AUTO_JADE_WORKSPACE` 可选择已有工作区。Vue 界面的读写、检索与保存依赖后端，单独托管生成后的静态界面不能提供这些操作。`pnpm build`（经 `scripts/regen-vue.mjs`）从源码重新生成并构建 Vue 工程。
+显式设置 `--workspace` 或 `AUTO_JADE_WORKSPACE` 可选择已有工作区。Vue 界面的读写、检索与保存依赖后端，单独托管生成后的静态界面不能提供这些操作。`pnpm build`（经 `scripts/regen-vue.mjs`）从源码重新生成并构建 Vue 工程。
 
 示例使用本地构建的 debug 工具链；冻结版试用应改用发布资料指定的工具链并核对指纹。
 

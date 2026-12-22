@@ -7,7 +7,8 @@
 // 原生轨 = `auto run -r av`（ACE/AV 本地 Iced 窗，merged Rust 后端）。
 // Vue 轨 = `auto run -r vue`（Vite 开发服务 + a2r 生成 Rust axum 后端）。
 // 两条轨道都由 pac.at 的 `api: "rust"` 选择同一份生成 Rust 后端。
-// 未给 --workspace 时复制第一方样例工作区到隔离目录（源零污染）。
+// 工作区优先级：--workspace > 调用方 AUTO_JADE_WORKSPACE > 复制第一方样例
+// 工作区到隔离目录（源零污染）。
 
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -29,7 +30,7 @@ const sep = args.indexOf('--')
 const extra = sep >= 0 ? args.slice(sep + 1) : []
 
 const SAMPLE = path.join(repoRoot, 'docs', 'releases', 'v0.1.0-rc', 'sample-workspace')
-let workspace = opt('--workspace')
+let workspace = opt('--workspace') ?? process.env.AUTO_JADE_WORKSPACE
 if (!workspace) {
   workspace = path.join(repoRoot, 'e2e', '.runtime', 'editor-workspace')
   if (!fs.existsSync(workspace)) {
