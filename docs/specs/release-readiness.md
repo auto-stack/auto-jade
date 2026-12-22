@@ -24,14 +24,34 @@
 
 | 形态 | 角色 | 完成门 |
 | --- | --- | --- |
-| `auto run -r vm`（merged） | 主交付形态 | 真 UI 基础输入／保存／重启读回 + vm_matrix merged 全绿 + 保护探针通过 |
-| `auto run -r vue --server vm`（集成形） | 现行第二交付形态 | 集成命令实走、基本编辑与保存通过；Vue 生成／构建和完整 e2e 通过 |
-| serve-back + vite（e2e harness） | 验证载体 | 与真实工作区集成路径分开留证；fixture 测试不代替发行启动 |
-| 原生 `--no-merge`（split） | 开发／补充诊断路径 | 记录实际结果即可，不要求以其证明上述两形态；不得把 HTTP 后端统称不支持 |
+| `auto run -r av`（原生 ACE/AV） | 主交付形态（PLAN-041 起） | 干净检出可启动本地 Iced 窗；进程内 Rust 后端（`api: "rust"`）读回隔离样例；真实控件事件到达 `src/front/app.at` |
+| `auto run -r vue`（集成形） | 第二交付形态（PLAN-041 起） | 生成 Vue 3 + Vite 并启动 Vite dev + a2r Rust axum 后端；浏览器真实点击走通后端与导航；`pnpm build` 绿 |
+| serve-back + vite（e2e harness） | 验证载体 | `auto-ui-tool serve-back` 起 a2r Rust 后端；与真实工作区集成路径分开留证；fixture 测试不代替发行启动 |
 | 单独 Vue dist 静态 serve | 非独立发行形态 | 仅构建与新鲜度验证；未验证 API 路由前不提供独立运行承诺 |
+| 旧 VM 入口（`-r vm` / `--server vm`） | 已退役 | 不作为验收或启动路径；历史记录只读保留 |
 
-发布资料必须说明需要工具链与兄弟仓依赖（auto-down 引擎包 / auto-edit
-stylekit 相对路径），不承诺独立安装包或单独静态 dist 可运行。
+发布资料必须说明需要工具链与兄弟仓依赖（auto-ui / auto-web / auto-man /
+auto-down 引擎包），不承诺独立安装包或单独静态 dist 可运行。
+
+### 1.4 双端开发基线与定向测试（PLAN-041）
+
+- **工具链指纹**：`auto 0.1.0+v0.6-pre-1277-legacy-retire-74-ge9602e0`；
+  `auto-ui-tool` 由 auto-ui 工作树构建（Linux X11 需
+  `--features auto-ui-runtime/linux-x11`）；auto-jade `pac.at` 声明
+  `api: "rust"`，两端共用同一份 a2r 生成 Rust 后端。
+- **启动**：`node scripts/start-editor.mjs --track av|vue`（缺省复制第一方
+  样例工作区到隔离目录）；`node scripts/regen-vue.mjs` 重建 Vue；
+  `node scripts/serve-back.mjs` 起后端。
+- **定向测试入口**：`node scripts/editor-check.mjs --plan NNN [--list |
+  --desktop-only]`。清单 `tests/default-editor/NNN/cases.json` 记录 case、
+  所属仓、轨道、命令、桌面需求、预期断言数与结果文件；跨号/空选/零断言/
+  子进程失败均非零；`--list` 不启动子进程。与 `scripts/gate.mjs` 全量入口
+  分离，不调用 vm_matrix/完整 e2e。
+- **分工**：本系列审核与合并前只跑本计划新增或修复的能力；完整功能套件
+  仅在 PLAN-057 T-05 执行。
+- **已实测边界（2026-12-23，Linux aarch64 X11）**：原生 AV 与 Vue 均能从
+  隔离工作区启动并完成 `[[欢迎]]`→`[[写作示例]]` 导航；原生 AV 窗口使用
+  X11；Wayland/Windows 未在本轮验证；AV 热启动约 13.7s（后端生成约 8.3s）。
 
 ### 1.3 收口状态分列
 

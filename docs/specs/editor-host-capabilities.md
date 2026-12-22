@@ -6,7 +6,12 @@
 
 ## 1. 当前能力与载体（SD-01）
 
-三载体：①原生 merged（`auto run -r vm`，进程内 CALL）②原生 split（`--no-merge`；auto-jade 应用 boot 阻断 F-24-2 在录，接口面与①同转换层判定继承；最小探针工程 boot 成功证阻断为 auto-jade 应用面）③Vue＋split 后端（serve-back + gen/front/vue）。判定分四态：已可消费／供给存在待接线／缺供给／受阻。
+> **PLAN-041 刷新（2026-12-23）**：当前开发基线为 ①原生 AV（`auto run -r av`，
+> ACE/AV 本地 Iced 窗 + 进程内生成 Rust 后端）与 ②Vue（`auto run -r vue`，
+> Vite dev + a2r 生成 Rust axum 后端）；旧 `-r vm` / `--server vm` 已退役。
+> 下表历史行中的 VM 载体记录保留为历史证据；AV/Vue 实测边界见 §1.5。
+
+三载体：①原生 AV（`auto run -r av`，`api: "rust"` 进程内 Rust 后端）②原生 split（`--no-merge`；auto-jade 应用 boot 阻断 F-24-2 在录，接口面与①同转换层判定继承）③Vue＋split 后端（`auto run -r vue` 或 serve-back + gen/front/vue）。判定分四态：已可消费／供给存在待接线／缺供给／受阻。
 
 ### 1.1 保存（save）
 
@@ -48,6 +53,17 @@
 | caret 行列 | **缺供给**：双轨无 caret 偏移读出字段（oncursor 仅 code_editor 壳）；块聚焦≠caret、开页≠定位 | vue.rs base_event_to_dom 注 + probe |
 | 选区快照 | **缺供给**：双轨无宿主选区读出原语（vue DOM 选区=浏览器面；editor_drag 为 MCP 合成通道非读出面） | probe/转换层 |
 | reveal 调用 | **缺供给**：无块/锚定位原语；scroll_sync offset 写入通道在册（PLAN-043，像素滚动非块定位） | probe + aura_view_builder |
+
+### 1.5 AV 与 Vue 实测边界（PLAN-041）
+
+| 面 | 事实 | 证据 |
+| --- | --- | --- |
+| AV `autodown_editor` 控件挂载 | **已可消费**：受检包面将 `autodown_editor` 投影为 `View::AutodownEditor`，`content` 取求值后的文档正文，`oninput` 以 `EditorText` 送实际文档全文 | `auto-ui` `ace_node_desktop/package_view.rs`、`ace_package_bridge.rs`；PLAN-041 §9 |
+| AV 正文内链事件 | **已可消费**：`on "open-wiki-link"` 经 `EditorLink{target,anchor}` 到达 `app.at` `OpenWikiLink`，一次点击恰一次导航 | `evidence/av_t02.py`、`evidence/t02-03-after-link.png` |
+| Vue 正文内链事件 | **已可消费**：`AutoDownEditor` `@open-wiki-link` 双参直达 `OpenWikiLink`；点击后 `resolve_wiki_link`→`read_wiki`→`recent_paths_set` 各一次 | `evidence/vue_t02.mjs`、`evidence/vue-t02-link.png` |
+| 误触/非链接 | **已实测阴性**：原生普通文字点击与 Vue 普通文字点击均零导航、零 `/api` 事件 | 同上 |
+| 非法事件名 | **可诊断拒绝**：`on "open wiki-link"` 报 `source.age.view-key`（要求连字符分隔标识符） | `evidence/t02-counterexample3.log` |
+| 未覆盖 | 原生 split 链接消费、Wayland/Windows、IME/选区/caret 等仍按 §1.4/§3 分列；不因本轮 AV/Vue 证据外推 | — |
 
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
