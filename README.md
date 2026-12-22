@@ -85,7 +85,7 @@ Application file operations check the affected open documents and block when tho
 
 ## Run from source
 
-The current **v0.1.0 milestone is a Windows source trial in release preparation**. It needs a matching Auto toolchain and sibling repositories; there is no standalone installer yet. Final candidate details and verification remain in the [release documentation](docs/RELEASE.md) and [trial guide](docs/releases/v0.1.0-rc/trial-guide.md).
+The current **v0.1.0 milestone is a source trial in release preparation**. It needs a matching Auto toolchain and sibling repositories; there is no standalone installer yet. Final candidate details and verification remain in the [release documentation](docs/RELEASE.md) and [trial guide](docs/releases/v0.1.0-rc/trial-guide.md).
 
 Keep the repositories in this layout:
 
@@ -93,40 +93,38 @@ Keep the repositories in this layout:
 workspace/
 ├── auto-jade/   # AutoJade, this repository
 ├── auto-lang/  # Auto toolchain and shared blueprints
-├── auto-edit/  # Shared style components
+├── auto-ui/    # UI runtime and auto-ui-tool
+├── auto-web/   # Generated backend / web host
+├── auto-man/   # Auto CLI
 └── auto-down/  # AutoDown editor package
 ```
 
-For the Vue path, prepare Node.js, pnpm, and the AutoDown engine build. The build script checks engine freshness. From the `auto-jade` root, set your actual toolchain and engine paths, then build:
+`pac.at` selects `api: "rust"` so both native AV and Vue use the same a2r-generated Rust backend. From a clean checkout, build the toolchain and prepare the engine before starting:
 
-```powershell
-$env:AUTO_EXE = (Resolve-Path '..\auto-lang\target\debug\auto.exe').Path
-$env:AUTO_JADE_ENGINE_ROOT = (Resolve-Path '..\auto-down\autodown\packages\engine').Path
-& $env:AUTO_EXE --version
-pnpm install
-pnpm build
+```sh
+# 1) Auto CLI + auto-ui-tool (shared desktop target; build once)
+auto --version
+# auto = the CLI from auto-man; auto-ui-tool is discovered from auto-ui/target/debug
+# or set AUTO_UI_TOOL_BIN to its absolute path.
+
+# 2) AutoDown engine dist for the Vue path (Node.js + pnpm required)
+pnpm --dir ../auto-down/autodown/packages/engine install
+pnpm --dir ../auto-down/autodown/packages/engine build
 ```
+
+Start either track from the `auto-jade` root (the script copies the bundled sample workspace to an isolated directory when `--workspace` is omitted):
+
+```sh
+# Native AV window (ACE/AV desktop, in-process Rust backend)
+AUTO_EXE=<path-to-auto> node scripts/start-editor.mjs --track av
+
+# Vue browser interface (Vite dev server + generated Rust axum backend)
+AUTO_EXE=<path-to-auto> node scripts/start-editor.mjs --track vue
+```
+
+`AUTO_JADE_WORKSPACE` selects an existing workspace explicitly. The Vue interface needs its backend for reading, writing, search, and saving; a static copy of the generated interface does not provide those operations. `pnpm build` (via `scripts/regen-vue.mjs`) regenerates and builds the Vue project from source.
 
 The example uses a locally built debug toolchain. For a frozen release trial, use the toolchain and fingerprints specified by the release documentation.
-
-Copy the bundled manual to a new directory and select it as the workspace:
-
-```powershell
-$taskWiki = Join-Path $env:USERPROFILE ('auto-jade-manual-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))
-Copy-Item -LiteralPath '.\docs\releases\v0.1.0-rc\sample-workspace' -Destination $taskWiki -Recurse
-$env:AUTO_JADE_WORKSPACE = $taskWiki
-
-# Native desktop window
-& $env:AUTO_EXE run -r vm --theme dark
-```
-
-Alternatively, run the browser interface with its application backend:
-
-```powershell
-& $env:AUTO_EXE run -r vue --server vm -B 8211 -F 4443
-```
-
-Open <http://127.0.0.1:4443>. Set `AUTO_JADE_WORKSPACE` explicitly for either form. The Vue interface needs its backend for reading, writing, search, and saving; a static copy of the generated interface does not provide those operations.
 
 ## Current scope and direction
 

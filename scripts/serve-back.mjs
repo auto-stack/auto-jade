@@ -1,28 +1,42 @@
 #!/usr/bin/env node
-// serve-back.mjs — PLAN-001 T-04：AutoVM 后端独立 serve（vue e2e / 联调
-// 用）——run-back.mjs（外部 Rust exe 消费，PLAN-081 配方）的换基替代。
+// serve-back.mjs — 应用后端独立 serve（vue e2e / 联调用；PLAN-041 换基）。
 //
-// 形态：spawn `auto run --server vm -B <port>`（同进程 AutoVM HTTP 后端，
-// 不开窗——T-00 ① 勘定配方）+ fixture 隔离拷贝（源零污染）+ ws_root belt。
-// 旧 exe 旁陈年 config 压 env 的事故类别在 Auto back 无 config 文件 =
-// 结构性消失；belt 保留为 AUTO_JADE_WORKSPACE 未生效的 fail-fast。
+// 形态：spawn `auto-ui-tool serve-back <api.at> <port>`（a2r 生成 Rust axum
+// 后端，不开窗；VM 入口已退役）+ fixture 隔离拷贝（源零污染）+ ws_root
+// belt（AUTO_JADE_WORKSPACE 未生效即 fail-fast）。
 //
 // CLI：node scripts/serve-back.mjs [--port 8211] [--workspace <path>]
 //（--workspace = 库 API workspace 参的 CLI 形态——多会话并行时私有
 // 工作区，免默认 e2e/.runtime/workspace 互踩；缺省路径零变化。）
 // 库：import { serveBackend } from './serve-back.mjs'
 
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const AUTO_EXE = process.env.AUTO_EXE ?? 'D:/autostack/auto-lang/target/debug/auto.exe'
-const FIXTURE_SOURCE = process.env.AUTO_JADE_FIXTURE ?? 'D:/autostack/auto-down/tmp/wiki-demo'
+const AUTO_UI_TOOL =
+  process.env.AUTO_UI_TOOL_BIN ??
+  path.resolve(repoRoot, '..', 'auto-ui', 'target', 'debug', 'auto-ui-tool')
+const FIXTURE_SOURCE =
+  process.env.AUTO_JADE_FIXTURE ?? path.resolve(repoRoot, '..', 'auto-down', 'tmp', 'wiki-demo')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const normPath = (p) => p.replace(/^\\\\\?\\/, '').replace(/\\/g, '/').toLowerCase()
+
+function killTree(child) {
+  if (!child || child.exitCode !== null) return
+  if (process.platform === 'win32') {
+    try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {
+      try { child.kill() } catch {}
+    }
+  } else {
+    try { process.kill(-child.pid, 'SIGTERM') } catch {
+      try { child.kill('SIGTERM') } catch {}
+    }
+  }
+}
 
 export async function serveBackend({ port = 8211, workspace } = {}) {
   // workspace 覆盖（PLAN-033 probe_name_search 分臂隔离——缺省路径零变化：
@@ -33,10 +47,12 @@ export async function serveBackend({ port = 8211, workspace } = {}) {
   fs.mkdirSync(path.dirname(ws), { recursive: true })
   fs.cpSync(FIXTURE_SOURCE, ws, { recursive: true })
 
-  const child = spawn(AUTO_EXE, ['run', '--server', 'vm', '-B', String(port)], {
+  const apiAt = path.join(repoRoot, 'src', 'back', 'api.at')
+  const child = spawn(AUTO_UI_TOOL, ['serve-back', apiAt, String(port)], {
     cwd: repoRoot,
-    env: { ...process.env, AUTO_JADE_WORKSPACE: ws },
+    env: { ...process.env, AUTO_JADE_WORKSPACE: ws, AUTO_HTTP_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
   })
   let out = ''
   child.stdout.on('data', (d) => (out += d))
@@ -51,7 +67,7 @@ export async function serveBackend({ port = 8211, workspace } = {}) {
       if (res.ok) break
     } catch {}
     if (Date.now() > deadline) {
-      try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
+      killTree(child)
       throw new Error(`[serve-back] not reachable on ${url} in 30s\n${out.slice(-2000)}`)
     }
     await sleep(400)
@@ -62,7 +78,7 @@ export async function serveBackend({ port = 8211, workspace } = {}) {
   const belt = await fetch(`${url}/api/ws_root`)
   const beltText = JSON.parse(await belt.text())
   if (!normPath(beltText).includes(normPath(ws))) {
-    try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
+    killTree(child)
     throw new Error(`[serve-back] ws_root mismatch: got "${beltText}" want prefix "${ws}"（AUTO_JADE_WORKSPACE 未生效？）`)
   }
 
@@ -72,7 +88,7 @@ export async function serveBackend({ port = 8211, workspace } = {}) {
     child,
     log: () => out,
     stop: async () => {
-      try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
+      killTree(child)
       await sleep(400)
     },
   }
@@ -85,7 +101,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(i >= 0 ? args[i + 1] : 8211)
   const wi = args.indexOf('--workspace')
   const back = await serveBackend({ port, workspace: wi >= 0 ? args[wi + 1] : undefined })
-  console.log(`[serve-back] AutoVM backend up: ${back.url}/api/ws_root -> ok`)
+  console.log(`[serve-back] Rust backend up: ${back.url}/api/ws_root -> ok`)
   console.log(`[serve-back] workspace: ${back.workspace}`)
   console.log('[serve-back] Ctrl+C to stop')
   back.child.on('exit', (code) => {

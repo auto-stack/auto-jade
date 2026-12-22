@@ -97,36 +97,32 @@ workspace/
 └── auto-down/  # AutoDown 编辑器包
 ```
 
-Vue 形态需要 Node.js、pnpm 和已构建的 AutoDown 引擎，构建脚本会检查引擎产物是否新鲜。在 `auto-jade` 根目录设置实际工具链和引擎路径后构建：
+`pac.at` 已选择 `api: "rust"`：原生 AV 与 Vue 共用同一份 a2r 生成的 Rust 后端。干净检出先准备工具链与引擎：
 
-```powershell
-$env:AUTO_EXE = (Resolve-Path '..\auto-lang\target\debug\auto.exe').Path
-$env:AUTO_JADE_ENGINE_ROOT = (Resolve-Path '..\auto-down\autodown\packages\engine').Path
-& $env:AUTO_EXE --version
-pnpm install
-pnpm build
+```sh
+# 1) Auto CLI 与 auto-ui-tool（共享桌面 target，构建一次）
+auto --version
+# auto = auto-man 的 CLI；auto-ui-tool 从 auto-ui/target/debug 发现，
+# 或用 AUTO_UI_TOOL_BIN 指定绝对路径。
+
+# 2) Vue 轨的 AutoDown 引擎产物（需要 Node.js + pnpm）
+pnpm --dir ../auto-down/autodown/packages/engine install
+pnpm --dir ../auto-down/autodown/packages/engine build
 ```
+
+在 `auto-jade` 根目录启动任一端（未给 `--workspace` 时会把第一方样例工作区复制到隔离目录）：
+
+```sh
+# 原生 AV 窗口（ACE/AV 桌面，进程内 Rust 后端）
+AUTO_EXE=<path-to-auto> node scripts/start-editor.mjs --track av
+
+# Vue 浏览器界面（Vite 开发服务 + 生成 Rust axum 后端）
+AUTO_EXE=<path-to-auto> node scripts/start-editor.mjs --track vue
+```
+
+显式设置 `AUTO_JADE_WORKSPACE` 可选择已有工作区。Vue 界面的读写、检索与保存依赖后端，单独托管生成后的静态界面不能提供这些操作。`pnpm build`（经 `scripts/regen-vue.mjs`）从源码重新生成并构建 Vue 工程。
 
 示例使用本地构建的 debug 工具链；冻结版试用应改用发布资料指定的工具链并核对指纹。
-
-复制手册到新目录，并显式选为工作区：
-
-```powershell
-$taskWiki = Join-Path $env:USERPROFILE ('auto-jade-manual-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))
-Copy-Item -LiteralPath '.\docs\releases\v0.1.0-rc\sample-workspace' -Destination $taskWiki -Recurse
-$env:AUTO_JADE_WORKSPACE = $taskWiki
-
-# 原生桌面窗口
-& $env:AUTO_EXE run -r vm --theme dark
-```
-
-也可以启动浏览器界面与配套应用后端：
-
-```powershell
-& $env:AUTO_EXE run -r vue --server vm -B 8211 -F 4443
-```
-
-打开 <http://127.0.0.1:4443>。两种形态都应显式设置 `AUTO_JADE_WORKSPACE`。Vue 界面的读写、检索与保存依赖后端，单独托管生成后的静态界面不能提供这些操作。
 
 ## 当前范围与后续方向
 

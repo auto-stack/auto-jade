@@ -332,7 +332,8 @@
 | 面 | 形态 |
 | --- | --- |
 | 单源 | AutoUI widget/store DSL（`.at`；038/449 store 形态、013 组件纪律） |
-| vm 轨 | `auto run -r vm`（auto-lang exe，解释渲染 iced） |
+| av 轨（原生） | `auto run -r av`（ACE/AV 桌面，merged Rust 后端） |
+| vue 轨 | `auto run -r vue`（Vite dev + 生成 Rust axum 后端） |
 | vue 轨 | `auto build -r vue`（生成 Vue3+Vite 工程） |
 | deps | bps = auto-lang blueprints（filetree）；stylekit = auto-edit specs |
 | 后端 | 自有 `src/back`（Auto 写：api.at 契约 + wsys.at 实现；merged=进程内直调 / split·vue=HTTP / `--server` 运行期切引擎——PLAN-001 换基，supersede 外部 exe 复用） |
@@ -350,20 +351,23 @@ parity-ledger D-21 v20（build 段 `SCHEMA_DRIFT_GENERATE_AT=1` 生成
 工作区根：`AUTO_JADE_WORKSPACE` env（缺席 = AUTO_PROJECT_DIR = 工程目录）。
 
 ```sh
-# —— vm 轨（默认 merged：back 进程内直调，零后端进程零端口）——
-AUTO_JADE_WORKSPACE=<工作区> auto run -r vm
+# —— 原生 AV 轨（ACE/AV 桌面，进程内生成 Rust 后端）——
+AUTO_JADE_WORKSPACE=<工作区> auto run -r av
 
-# —— vm 轨 split（AutoVM HTTP 后端 + 前端窗，HTTP 往返）——
-AUTO_JADE_WORKSPACE=<工作区> auto run -r vm --no-merge
+# —— Vue 轨（Vite dev + 生成 Rust axum 后端）——
+AUTO_JADE_WORKSPACE=<工作区> auto run -r vue
 
 # —— 后端独立 serve（不开窗——vue dev / 联调用）——
-node scripts/serve-back.mjs [--port 8211]     # auto run --server vm + 隔离 fixture + ws_root belt
+node scripts/serve-back.mjs [--port 8211]     # auto service --server rust + 隔离 fixture + ws_root belt
 
-# —— vue 轨（裸 strict 生成+三残余补件+install+build 一键；dev 需代理指向后端）——
+# —— Vue 生成/构建一键（裸 strict 生成 + 补件 + install + build）——
 pnpm build                          # = node scripts/regen-vue.mjs（补件链已随 671/646 退役）
-AUTO_HTTP_PORT=8211 AUTO_FRONT_PORT=4181 pnpm --dir gen/front/vue dev
 
-# —— 门（双轨一致性：vm 双臂矩阵 + vue build/e2e）——
+# —— 一键启动（复制样例工作区到隔离目录）——
+node scripts/start-editor.mjs --track av
+node scripts/start-editor.mjs --track vue
+
+# —— 门（历史全量入口；PLAN-041 起按计划定向测试见 scripts/editor-check.mjs）——
 node scripts/gate.mjs
 
 # —— 测量套件（L0 代理：启动分解/首开冷热/换档/大文档/内存；SD-205）——

@@ -44,11 +44,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const AUTO_EXE = process.env.AUTO_EXE ?? 'D:/autostack/auto-lang/target/debug/auto.exe'
-const ENGINE_DIST_GUARD =
-  process.env.AUTO_JADE_ENGINE_ROOT
-    ? path.join(process.env.AUTO_JADE_ENGINE_ROOT, 'scripts', 'assert-dist-fresh.mjs')
-    : 'D:/autostack/auto-down/autodown/packages/engine/scripts/assert-dist-fresh.mjs'
+const AUTO_EXE = process.env.AUTO_EXE ?? 'auto'
+const ENGINE_ROOT =
+  process.env.AUTO_JADE_ENGINE_ROOT ??
+  path.resolve(repoRoot, '..', 'auto-down', 'autodown', 'packages', 'engine')
+const ENGINE_DIST_GUARD = path.join(ENGINE_ROOT, 'scripts', 'assert-dist-fresh.mjs')
 const vueDir = path.join(repoRoot, 'gen', 'front', 'vue')
 const apiTs = path.join(vueDir, 'src', 'lib', 'api.ts')
 
@@ -185,6 +185,6 @@ if (fs.existsSync(ENGINE_DIST_GUARD)) {
 }
 
 // ④ install + build（vue-tsc 0 错 + vite build 绿）
-run('pnpm', ['install'], { cwd: vueDir, shell: true })
-run('pnpm', ['build'], { cwd: vueDir, shell: true })
+run('pnpm', ['install'], { cwd: vueDir, shell: process.platform === 'win32' })
+run('pnpm', ['build'], { cwd: vueDir, shell: process.platform === 'win32' })
 console.log('[regen-vue] OK: vue 面裸 strict 重建 + build 绿（补件链随 671/646/682 退役，残余垫片族 + splice 两件）')
