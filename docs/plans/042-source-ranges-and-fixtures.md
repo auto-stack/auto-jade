@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-042
-status: drafting
+status: execution_done
 feature_name: 定义两种格式的原文范围与保真样本
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
-current_step: 0
+updated_at: 2026-12-23T05:50:00Z
+plan_revision: 2
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-041]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -36,8 +36,8 @@ touched_goals:
 | 仓库 | 交付责任 |
 | --- | --- |
 | auto-jade | 把 14 页样例、本仓 `README.md`、`README.cn.md` 和定向样本制成可重放的只读副本，写明每次预期编辑所在的字节区间。 |
-| auto-down | 主改 `auto/parser/{block_model,markdown_parser,ial}.at` 及生成流程，扩展行内标记、目标与原文映射，验证 Rust 和 TS 消费结果。 |
-| auto-ui | 验证 `autodown_editor/core.rs` 和源码控件用真实光标选择同一原文片段，明确字符索引转换点。 |
+| auto-down | 主改 `auto/parser` 及生成流程，扩展行内标记、目标与原文映射，验证 Rust 和 TS 消费结果。**r2**：落在新增的单源模块 `auto/parser/source_map.at`（见 §5 实施修订）；`block_model/markdown_parser.at` 未改，`ial.rs` 按源重新产出。 |
+| auto-ui | 验证 `autodown_editor/core.rs` 和源码控件用真实光标选择同一原文片段，明确字符索引转换点。**r2**：以 `autodown_editor/core.rs` 内的单测落地（§9）。 |
 | auto-lang | 若 Auto 转 TS/Rust 的索引或字符串运算确有分歧，提供最小生成用例并修正对应生成路径。正常时只固定工具版本。 |
 
 ## 3. 技术栈
@@ -61,6 +61,13 @@ auto-down 088 只归因出版模板耗时。这里限定 `autodown/packages/engi
 - SD-01 · `docs/specs/editor-host-capabilities.md` · 补足原文位置、版本、不可定位状态与宿主消费约束。对应 AC-01、AC-02、AC-03。
 
 交付时据实更新架构中的已支持范围与路线表本行，保留未验证限制。
+
+**r2 实施修订（2026-12-23，work，范围内等价修正）**
+
+1. **坐标层落在新增单源模块** `auto/parser/source_map.at`（`parseSourceMap` / `applySourcePatches` / `invertPatches` / `sourceVersion` / `unitOffsetOfByte`），同一轮 `gen.mjs --source-map-only` 产出 `src/parser/source-map.ts` 与 `rust/src/source_map.rs`。块树仍是规范化视图，行内标记与目标以「原文语法段」（`md_link` / `md_image` / `wiki_link` / `code` / `escape` / `unknown`）报告，区块行取自真实解析器并经 `sourceRows` 反向映射。
+2. **不改 `block_model.at` / `markdown_parser.at`**：它们依赖的旧 `a2ts`/`a2r` 发射器已从 auto-lang master 删除（PLAN‑1315），现行 `auto` CLI 在 Linux 上拒绝 `trans … ts`，这两个模块在本机无法重新产出；仅在能同时产出两端的前提下改动它们。`rust/src/ial.rs` 缺 `ial.at` 于 2026‑12‑02 新增的 `sourceRows`（当时只重生成了 TS），本计划按源重新产出。
+3. **跨端分歧**（最小生成用例见 §9，交 auto-lang）：`.trim()` 对 U+FEFF 的处理两端不同；`for c in s` 的循环变量经 `.to(str)` 在 a2r 上发射为 Debug 形式。坐标层以可移植写法绕开，并在引擎 README 登记。
+4. **测试布局**：auto-jade `tests/default-editor/042/`（夹具、独立预期、5 个无头用例）；auto-down `tests/default-editor/042/`（由同一预期派生的引擎语料，TS `src/parser/__tests__/source-map-042*.test.ts`、Rust `rust/tests/source_map_042.rs` 同跑）。
 
 ## 6. 测试设计
 
@@ -88,9 +95,9 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `codex/jade-042-source-ranges-and-fixtures`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-042/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-down 在 `tests/default-editor/042/` 固化独立预期和原始输入，登记哈希及期望表。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down 从 `auto/parser` 生成两端结果，auto-ui 对接坐标转换，分歧由 auto-lang 以最小输入定位。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在范围应用入口加入拒绝及反向还原断言，记录两端实际切片。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-down 在 `tests/default-editor/042/` 固化独立预期和原始输入，登记哈希及期望表。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down 从 `auto/parser` 生成两端结果，auto-ui 对接坐标转换，分歧由 auto-lang 以最小输入定位。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在范围应用入口加入拒绝及反向还原断言，记录两端实际切片。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
@@ -101,3 +108,60 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 ## 10. 待澄清事项
 
 无待定产品决策。若实际平台能力与上述约定不符，由牵头仓记录最小复现与解锁条件，保留未验状态。
+
+- 2026-12-23T05:50:00Z · `stage: work` · PLAN-042 r2 · `outcome: pass` · `execution_done` ·
+  worktrees `/home/zpm/.codex/worktrees/jade-042/<repo>` · branch
+  `codex/jade-042-source-ranges-and-fixtures` · commits: auto-jade `62b15a7` (T-01
+  fixtures + independent expectations), `b69ecf1` (5 scoped cases), `5f4db8e` (SD-01
+  spec); auto-down `4e0b046` (source_map.at → TS + Rust, tests, bridge), `1ab305b`
+  (single-pass byte walks, BOM-neutral block rows, ial.rs regenerated), `3432d57`
+  (docs); auto-ui `79fc35b4` (real-cursor test). auto-lang unchanged `59b4e8259`
+  (dependency sibling only). Bases: auto-jade main `38bed0b`, auto-down master
+  `48cd962`, auto-ui master `278837b4`.
+  **Toolchain**: the current `auto` CLI cannot regenerate the engine (legacy
+  a2ts/a2r deleted in auto-lang, PLAN-1315; `trans … ts` is Windows-only). The
+  emissions were produced with `auto-lang-core@a4b98e854` (2026-12-02) behind a
+  scratch wrapper — recipe and sources in `plan-artifacts/plan-042/tools/legacy-trans/`.
+  Reproduction check on untouched modules: ial / block_model / serializer TS raw
+  byte-identical; markdown_parser differs in 25 lines of emitter formatting only.
+  **T-01 / V-01 / AC-01**: `tests/default-editor/042/` — 20 directed inputs,
+  READMEs pinned at `db45539` (hash == git blob), the 14 pages and the 13-page
+  `body_of` baseline; `expectations.json` derived from literal byte anchors /
+  plain regex (never the engine). `042-v01-fixtures` 1610/1610 (0.074 s).
+  `042-v01-parity` 2227/2227 (1.130 s): 50 inputs, TS (engine `./parser` exit under
+  vitest) and Rust (`autodown-core` bridge) answers byte-identical; links equal the
+  expectations both ways; measures reported separately — directed 344, page 726,
+  readme 496, body 654 assertions.
+  **T-02 / V-02 / AC-02**: `042-v02-roundtrip` 113/113 (0.920 s) — the second
+  same-name link after BOM/YAML/CRLF/CJK/emoji is selected, the first untouched;
+  fence, indented code, inline code, escapes and `[[[` yield no link; every page
+  and body round-trips byte for byte and revision. auto-ui
+  `plan042_real_cursors_select_the_same_source_fragment` (1 passed, 0.67 s;
+  `cargo test -p auto-ui-runtime --features autodown --lib plan042`, Linux aarch64;
+  evidence `plan-artifacts/plan-042/evidence/auto-ui-plan042-test.log`): the
+  rich-text core's live selection and the source control's real Shift+Right keys
+  select the fragment the engine names; conversion points recorded in the test and
+  in `editor-host-capabilities` §1.6. Engine legs: TS `source-map-042.test.ts`
+  104/104 (0.907 s), Rust `source-map-042 check` 20 cases / 458 + 17 assertions.
+  **T-03 / V-03 / AC-03**: `042-v03-reject` 233/233 (2.140 s) — 15 reject batches
+  (stale revision, out of range, cut into emoji, BOM region, overlap, a legal edit
+  mixed with an invalid one) refused as a whole with reasons, file and revision
+  unchanged; 6 accept batches change only their ranges and invert back;
+  `042-engine-corpus` 19/19 (0.792 s). Selector: `node scripts/editor-check.mjs
+  --plan 042` 5/5, 5.09 s wall, every new case ≤ 2.4 s. Regression of the
+  regenerated `ial.rs`: `autodown-core` crate `cargo test` 10/10 binaries ok
+  (0.46 s, includes the parse parity golden).
+  **Findings for other owners**: (1) pre-existing drift — `rust/src/ial.rs` lacked
+  `sourceRows` (fixed here by regeneration); (2) a2r/a2ts divergences with minimal
+  cases in `plan-artifacts/plan-042/evidence/divergences/` — `.trim()` vs U+FEFF,
+  `for c in s` + `.to(str)` → `format!("{:?}", c)`; (3) the legacy parser's
+  `scanLink` closes a label at the first `]`, so `[![alt](img)](url)` parses as a
+  truncated link (the source map reports the outer link per CommonMark; unchanged
+  here); (4) auto-lang has no living legacy emitter to fix — routed to the ACE
+  A2R lane owner.
+  **Limits**: host (`src/front`, `src/back`) does not consume the source map yet
+  (043 onward); real-window cursor wiring, IME, Wayland/Windows unverified;
+  regeneration of the engine now needs the recorded legacy toolchain; block kinds
+  for a BOM file are the parser's reading without the BOM.
+  **Pending**: T-04 independent review, T-05 merge / archive / roadmap.
+
