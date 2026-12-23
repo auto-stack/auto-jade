@@ -44,7 +44,7 @@ touched_goals:
 
 ## 3. 技术栈
 
-Auto Store、AutoUI CodeEditor、Vue、AutoDown 解析与渲染。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+Auto Store、AutoUI CodeEditor、Vue、AutoDown 解析与渲染。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../../ARCHITECTURE.md#default-editor-design)核对。
 
 ## 4. 需求分析与背景调查
 
