@@ -1,13 +1,14 @@
 ---
 plan_id: PLAN-043
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 交付源码编辑和只读预览
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-23T07:30:00Z
+updated_at: 2026-12-23T10:00:00Z
 plan_revision: 1
-current_step: 4
-total_steps: 4
+current_step: 5
+total_steps: 5
 depends_on: [PLAN-042]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade 牵头。** 输入、撤销和预览切换仅影响用户指定的原文。
 
-前置为 [042](archived/042-source-ranges-and-fixtures.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-043)移交。
+前置为 [042](042-source-ranges-and-fixtures.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-043)移交。
 
 ## 1. 目标
 
@@ -94,11 +95,11 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-lang 接通 CodeEditor 和 Vue 源码事件，auto-jade 补空文、撤销、编码与行尾保护。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在 `app.at` 连接只读渲染，加入旧结果淘汰和禁写断言。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-22 · `stage: new` · PLAN-043 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [042](archived/042-source-ranges-and-fixtures.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 2026-12-22 · `stage: new` · PLAN-043 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [042](042-source-ranges-and-fixtures.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 
@@ -147,6 +148,8 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
   **无关的主检出改动（未触碰，告知 owner）**：auto-ui 主检出有 77 个文件的未提交改动；auto-lang 主检出 `Cargo.lock` 未提交。
 
-- 2026-12-23T08:30:00Z · `stage: review` · PLAN-043 r1 · `outcome: pass` · `review_scope: final` · `next: merge`（T-05）。独立终审（与实现分离的评审上下文）在 auto-jade `0025527` / auto-ui `e9d9443b` 上完成，两树干净；正式评审 [PLAN-043-review.md](../../reviews/PLAN-043-review.md)（文档提交 `d929c12`）。评审自行重跑无头 7/7，并做了两组反例（LF 规范化会让逐字节检查点判据失败；`write_wiki` 一次即被零写请求判据捕获）。无阻断缺陷；三项非阻断观察：O-1 回执数字口径（本条已更正：AV 准备约 17 s/案，AV 本体 4.5–8.7 s）；O-2 `SrcToggle` 处理器沿用基线已有的无枚举处理器形态；O-3 任何读不出的非空文件都显示“不是 UTF-8 文本”的原因（偏只读一侧）。
+- 2026-12-23T08:30:00Z · `stage: review` · PLAN-043 r1 · `outcome: pass` · `review_scope: final` · `next: merge`（T-05）。独立终审（与实现分离的评审上下文）在 auto-jade `0025527` / auto-ui `e9d9443b` 上完成，两树干净；正式评审 [PLAN-043-review.md](../reviews/PLAN-043-review.md)（文档提交 `d929c12`）。评审自行重跑无头 7/7，并做了两组反例（LF 规范化会让逐字节检查点判据失败；`write_wiki` 一次即被零写请求判据捕获）。无阻断缺陷；三项非阻断观察：O-1 回执数字口径（本条已更正：AV 准备约 17 s/案，AV 本体 4.5–8.7 s）；O-2 `SrcToggle` 处理器沿用基线已有的无枚举处理器形态；O-3 任何读不出的非空文件都显示“不是 UTF-8 文本”的原因（偏只读一侧）。
 
 - 2026-12-23T09:40:00Z · `stage: merge` · PLAN-043 r1 · checkpoints `prepared` / `landed` · 进行中。auto-ui `master` 已被另一会话变基（`61ba000e` 不再在 master 上，041/042 的等价补丁已在）：仅把本案三个提交变基到 `6f58e89a`，`git range-diff` 三项全为 `=`。变基使证据失效，已在新依赖面上重取：auto-ui-tool 重建（sha256 前缀 `c702de05eda2096d`）、原生测试二进制、后端、Vue 生成（vue-tsc 通过）；`node scripts/editor-check.mjs --plan 043` 7/7、`--desktop-only` 22/22，日志在 `plan-artifacts/plan-043/evidence/editor-check-043-{headless,desktop}.log`。兄弟检出随主检出对齐：auto-parser `c0136aa`（新增依赖）、auto-lang `b41a10923`、auto-down `c4c9e89`。
+
+- 2026-12-23T10:00:00Z · `stage: merge` · PLAN-043 r1 · checkpoints `landed` / `canonical_verified` / `archived` · `outcome: pass`。落地：auto-jade `main` `194c241..1d3180b`（fast-forward，主检出干净）；auto-ui `master` `6f58e89a..41c61091`（fast-forward 取自工作树；auto-ui 主检出停在 `spark-desktop-parity` 的自有未提交工作上，未触碰）。规范 SD-01（editor-safety §4）与 SD-02（editor-host-capabilities §1.7）已随 `8826223` 落在 main；本提交更新路线表本行、ARCHITECTURE 已支持范围、DEBTS 与登记表。
