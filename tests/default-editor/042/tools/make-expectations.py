@@ -199,6 +199,10 @@ def lit(data: bytes, s: str) -> int:
 def row(d: bytes, literal: str, last: bool = False) -> list:
     """A whole source row (found by its literal text) as one code segment."""
     i = d.rfind(literal.encode()) if last else d.find(literal.encode())
+    if i > 0 and d[i - 1:i] != b"\n":
+        i = d.find(b"\n" + literal.encode()) + 1
+        if i == 0:
+            raise SystemExit(f"row not found at a row start: {literal!r}")
     if i < 0:
         raise SystemExit(f"row not found: {literal!r}")
     return ["code", i, i + len(literal.encode()), 0, 0, ""]
@@ -267,6 +271,9 @@ DIR = {
     "23-list-fence.ad": lambda d: {"segments": [row(d, "  ```md"), row(d, "  [not](a)"), row(d, "  ```", last=True)], "edits": [sub(d, "item", "ENTRY", "list item text outside the nested fence")]},
     "24-list-indented-code.ad": lambda d: {"segments": [row(d, "      [not](a)")], "edits": [sub(d, "item", "ENTRY", "list item text outside the indented code")]},
     "25-bom-unknown-ext.ad": lambda d: {"bomBytes": 3, "segments": [["unknown", 0, len("\ufeff$unknown(x: 1)".encode()), 0, 0, ""], L(d, "[l](u)")], "edits": [sub(d, "[l](u)", "[k](w)", "link after a BOM-prefixed unknown extension row")]},
+    "26-list-fence-rel2.ad": lambda d: {"segments": [row(d, "    ```md"), row(d, "    [not](a)"), row(d, "    ```", last=True)], "edits": [sub(d, "item", "ENTRY", "list item text outside the fence")]},
+    "27-quote-fence.ad": lambda d: {"segments": [row(d, "> ```md"), row(d, "> [not](a)"), row(d, "> ```", last=True)], "edits": [sub(d, "md", "text", "fence info string inside a quote")]},
+    "28-nested-list-fence.ad": lambda d: {"segments": [row(d, "    ```md"), row(d, "    [not](a)"), row(d, "    ```", last=True)], "edits": [sub(d, "- b", "- B", "nested list item outside the fence")]},
 }
 
 

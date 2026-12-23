@@ -633,6 +633,123 @@
      "before": "[l](u)"
     }
    ]
+  },
+  "26-list-fence-rel2.ad": {
+   "bytes": 38,
+   "sha256": "9d5c775d8d178ab363dfd082f5c825651bc9aba9d3608376d6ff7e4b1c0c9304",
+   "segments": [
+    [
+     "code",
+     7,
+     16,
+     0,
+     0,
+     ""
+    ],
+    [
+     "code",
+     17,
+     29,
+     0,
+     0,
+     ""
+    ],
+    [
+     "code",
+     30,
+     37,
+     0,
+     0,
+     ""
+    ]
+   ],
+   "edits": [
+    {
+     "name": "list item text outside the fence",
+     "start": 2,
+     "end": 6,
+     "text": "ENTRY",
+     "before": "item"
+    }
+   ]
+  },
+  "27-quote-fence.ad": {
+   "bytes": 25,
+   "sha256": "5b13956cd8171905e3e92dfeebcd8e5440834603f908332f2f70198177cd2354",
+   "segments": [
+    [
+     "code",
+     0,
+     7,
+     0,
+     0,
+     ""
+    ],
+    [
+     "code",
+     8,
+     18,
+     0,
+     0,
+     ""
+    ],
+    [
+     "code",
+     19,
+     24,
+     0,
+     0,
+     ""
+    ]
+   ],
+   "edits": [
+    {
+     "name": "fence info string inside a quote",
+     "start": 5,
+     "end": 7,
+     "text": "text",
+     "before": "md"
+    }
+   ]
+  },
+  "28-nested-list-fence.ad": {
+   "bytes": 41,
+   "sha256": "c2e14af9430a155f6ad8cf3de69cdce4f601561e4bedfbd36563ab138022d320",
+   "segments": [
+    [
+     "code",
+     10,
+     19,
+     0,
+     0,
+     ""
+    ],
+    [
+     "code",
+     20,
+     32,
+     0,
+     0,
+     ""
+    ],
+    [
+     "code",
+     33,
+     40,
+     0,
+     0,
+     ""
+    ]
+   ],
+   "edits": [
+    {
+     "name": "nested list item outside the fence",
+     "start": 6,
+     "end": 9,
+     "text": "- B",
+     "before": "- b"
+    }
+   ]
   }
  },
  "pages": {

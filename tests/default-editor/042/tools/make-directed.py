@@ -60,6 +60,11 @@ FILES = [
     ("24-list-indented-code.ad", b"- item\n      [not](a)\n"),
     # 25 BOM + unknown extension on the first row, then a real link
     ("25-bom-unknown-ext.ad", BOM + b"$unknown(x: 1)\n[l](u)\n"),
+    # 26-28 fences the review found unguarded (F-02R): a fence 2 columns past a
+    # list item's content column, a nested list, and a blockquote
+    ("26-list-fence-rel2.ad", b"- item\n    ```md\n    [not](a)\n    ```\n"),
+    ("27-quote-fence.ad", b"> ```md\n> [not](a)\n> ```\n"),
+    ("28-nested-list-fence.ad", "- a\n  - b\n    ```md\n    [not](a)\n    ```\n".encode()),
 ]
 
 

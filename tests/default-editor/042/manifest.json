@@ -100,6 +100,18 @@
   "25-bom-unknown-ext.ad": {
    "bytes": 25,
    "sha256": "8901d2df70d62cf4786e38907592711d7a287966ba97e09e57ffb912f60ac8f6"
+  },
+  "26-list-fence-rel2.ad": {
+   "bytes": 38,
+   "sha256": "9d5c775d8d178ab363dfd082f5c825651bc9aba9d3608376d6ff7e4b1c0c9304"
+  },
+  "27-quote-fence.ad": {
+   "bytes": 25,
+   "sha256": "5b13956cd8171905e3e92dfeebcd8e5440834603f908332f2f70198177cd2354"
+  },
+  "28-nested-list-fence.ad": {
+   "bytes": 41,
+   "sha256": "c2e14af9430a155f6ad8cf3de69cdce4f601561e4bedfbd36563ab138022d320"
   }
  },
  "readmes": {

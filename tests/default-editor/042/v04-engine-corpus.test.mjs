@@ -29,8 +29,8 @@ r.eq(report.numFailedTests, 0, 'no failed test')
 r.eq(report.numPendingTests, 0, 'no skipped test (a skipped case is not a pass)')
 r.eq(report.numTodoTests, 0, 'no todo test')
 r.eq(report.numPassedTests, report.numTotalTests, 'every selected test passed')
-// 124 corpus tests (25 cases × … + the conversion and version checks) + 1 bridge test
-r.check(report.numPassedTests >= 125, `all corpus tests ran (${report.numPassedTests})`, `only ${report.numPassedTests}`)
+// 131 corpus tests (28 cases × … + the conversion and version checks) + 1 bridge test
+r.check(report.numPassedTests >= 132, `all corpus tests ran (${report.numPassedTests})`, `only ${report.numPassedTests}`)
 // each directed input has its own describe block
 const names = (report.testResults ?? []).flatMap((t) => (t.assertionResults ?? []).map((a) => a.fullName))
 for (const c of ['01-empty.ad', '03-bom-yaml-crlf-two-links.ad', '15-emoji-pair.ad', '20-tabs-brackets.ad']) {
@@ -47,7 +47,7 @@ r.eq(rs.status, 0, `rust bridge check exit status (${rs.stderr?.slice(0, 300)})`
 const m = /(\d+) cases, (\d+) corpus \+ (\d+) conversion assertions/.exec(rs.stdout ?? '')
 r.check(!!m, 'rust bridge reports its counts', rs.stdout)
 if (m) {
-  r.eq(Number(m[1]), 25, 'rust: 25 corpus cases')
+  r.eq(Number(m[1]), 28, 'rust: 28 corpus cases')
   r.check(Number(m[2]) >= 400, `rust: corpus assertions (${m[2]})`)
   r.eq(Number(m[3]), 17, 'rust: 17 conversion assertions')
 }

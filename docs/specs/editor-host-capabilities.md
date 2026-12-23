@@ -77,7 +77,7 @@
 | 不可信范围 | **已供给**：旧修订、越界、切进码点、BOM 区、重叠——**整批拒绝**并列出原因，文件与修订不变；合法编辑与非法编辑混批时不部分生效。`invertPatches` 逐字节还原 | `v03-reject.test.mjs`（15 拒绝批 / 6 接受批） |
 | 不可定位状态 | **已供给（防御位）**：`parseSourceMap` 返回 `locatable` 与 `errors`；行映射不一致时 `locatable=false`，调用者须切到源码。当前解析器的行映射与输出逐行同步，该分支不可达，只作未来变更的保险 | 代码审读（`source_map.at` `parseSourceMap`）；无语料可触发 |
 | 索引转换点 | **唯一转换点**：`unitOffsetOfByte(text, byteOffset)` 返回宿主索引（TS 为 UTF‑16 单元，Rust 为标量）。Rust 目标上它与 `str::is_char_boundary` 在每个偏移一致 | `042-engine-corpus`；auto-ui `autodown_editor/core.rs` 的 `plan042_real_cursors_select_the_same_source_fragment` |
-| 两种口径 | 14 页完整样例（保留 YAML）与评估时的去头正文（14 篇，13 篇非空）分别通过；评估记录的「只改一个字」失败（原生 0/13、Vue 1/13）是编辑内核回写路径的问题，由 [043](../plans/043-source-editor-and-preview.md) 起以本坐标层替换 | `v01-parity`（directed 436 / page 726 / readme 496 / body 654 断言） |
+| 两种口径 | 14 页完整样例（保留 YAML）与评估时的去头正文（14 篇，13 篇非空）分别通过；评估记录的「只改一个字」失败（原生 0/13、Vue 1/13）是编辑内核回写路径的问题，由 [043](../plans/043-source-editor-and-preview.md) 起以本坐标层替换 | `v01-parity`（directed 493 / page 726 / readme 496 / body 654 断言） |
 | 未覆盖 | 宿主（`src/front`、`src/back`）**尚未消费**本层：保存链仍以编辑器发出的全文为准；真实窗口内的光标/选区接线、IME、Wayland/Windows 未验 | 见 §3 |
 
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
