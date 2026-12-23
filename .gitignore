@@ -31,3 +31,7 @@ e2e/.runtime/
 
 # PLAN-042：定向用例的跨端请求/应答暂存（可再生）
 tests/default-editor/042/.work/
+
+# PLAN-043：定向用例的结果、截图与隔离工作区（可再生）
+tests/default-editor/043/.results/
+tests/default-editor/043/.runtime/

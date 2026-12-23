@@ -1,0 +1,458 @@
+{
+  "plan": "043",
+  "cases": [
+    {
+      "id": "043-v01-shell",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the real Vue CodeEditor control: every 042 sample, X before the first heading, empty document typed directly, undo by bytes; BOM/CRLF kept; caret and history kept when the host re-sends the same value",
+      "track": "vue control (generated shell over CodeMirror, headless)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-shell.test.mjs"
+      ],
+      "expected_assertions": 1100,
+      "result_file": "tests/default-editor/043/.results/043-v01-shell.json"
+    },
+    {
+      "id": "043-v02-shell",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-02 / AC-02 — the Vue control: new lines inherit the adjacent line ending (LF with no sample), pasted block takes the adjacent ending, read-only refuses input, no replacement character",
+      "track": "vue control",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v02-shell.test.mjs"
+      ],
+      "expected_assertions": 2000,
+      "result_file": "tests/default-editor/043/.results/043-v02-shell.json"
+    },
+    {
+      "id": "043-v01-store",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the host: whole-source buffer, dirty by bytes, single edits, undo clean again, revision per edit",
+      "track": "vue host (generated EditorStore + API client, in-memory workspace)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-store.test.mjs"
+      ],
+      "expected_assertions": 850,
+      "result_file": "tests/default-editor/043/.results/043-v01-store.json"
+    },
+    {
+      "id": "043-v02-store",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-02 / AC-02 — the host: CRLF new line, undecodable file read-only with a reason, Save closed (PLAN-044), zero write requests",
+      "track": "vue host",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v02-store.test.mjs"
+      ],
+      "expected_assertions": 60,
+      "result_file": "tests/default-editor/043/.results/043-v02-store.json"
+    },
+    {
+      "id": "043-v03-store",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-03 / AC-03 — the host: preview ticket (document + revision), late and foreign receipts dropped, injected failure returns to source with a retry hint, Ctrl+E round trip, zero write requests",
+      "track": "vue host",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v03-store.test.mjs"
+      ],
+      "expected_assertions": 50,
+      "result_file": "tests/default-editor/043/.results/043-v03-store.json"
+    },
+    {
+      "id": "043-v01-native",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01..03 / AC-01..03 — the native editor core: typed byte only, Enter inherits the adjacent ending, copy/paste carry real endings, same-value re-push keeps caret and history, read-only leaves bytes alone; Ctrl+letter shortcut lookup",
+      "track": "native core (auto-ui-runtime unit tests, prebuilt binary)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-native.test.mjs"
+      ],
+      "expected_assertions": 15,
+      "result_file": "tests/default-editor/043/.results/043-v01-native.json"
+    },
+    {
+      "id": "043-v02-backend",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-02 / AC-02 — read_source/source_state over HTTP: whole source byte-exact for every sample, undecodable/empty/missing states",
+      "track": "generated Rust backend (prebuilt binary)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v02-backend.test.mjs"
+      ],
+      "expected_assertions": 90,
+      "result_file": "tests/default-editor/043/.results/043-v02-backend.json"
+    },
+    {
+      "id": "043-v01-av-1",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "0"
+      ],
+      "expected_assertions": 65,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-1.json"
+    },
+    {
+      "id": "043-v01-av-2",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "1"
+      ],
+      "expected_assertions": 65,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-2.json"
+    },
+    {
+      "id": "043-v01-av-3",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "2"
+      ],
+      "expected_assertions": 65,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-3.json"
+    },
+    {
+      "id": "043-v01-av-4",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "3"
+      ],
+      "expected_assertions": 65,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-4.json"
+    },
+    {
+      "id": "043-v01-av-5",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "4"
+      ],
+      "expected_assertions": 65,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-5.json"
+    },
+    {
+      "id": "043-v01-av-6",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "5"
+      ],
+      "expected_assertions": 39,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-6.json"
+    },
+    {
+      "id": "043-v01-av-7",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "6"
+      ],
+      "expected_assertions": 39,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-7.json"
+    },
+    {
+      "id": "043-v01-av-8",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "7"
+      ],
+      "expected_assertions": 39,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-8.json"
+    },
+    {
+      "id": "043-v01-av-9",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "8"
+      ],
+      "expected_assertions": 39,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-9.json"
+    },
+    {
+      "id": "043-v01-av-10",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "9"
+      ],
+      "expected_assertions": 39,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-10.json"
+    },
+    {
+      "id": "043-v01-av-11",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "10"
+      ],
+      "expected_assertions": 39,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-11.json"
+    },
+    {
+      "id": "043-v01-av-12",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-av.test.mjs",
+        "11"
+      ],
+      "expected_assertions": 13,
+      "result_file": "tests/default-editor/043/.results/043-v01-av-12.json"
+    },
+    {
+      "id": "043-v02-av",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-02 / AC-02 — the native window: Enter in a CRLF file keeps CRLF, empty document uses LF, a non-UTF-8 file is read-only (keys and Ctrl+S leave no trace)",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v02-av.test.mjs"
+      ],
+      "expected_assertions": 22,
+      "result_file": "tests/default-editor/043/.results/043-v02-av.json"
+    },
+    {
+      "id": "043-v03-av",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-03 / AC-03 — the native window: edit, Ctrl+E preview, typing and Save from the preview refused, switch to B and back, history intact after the round trip",
+      "track": "av desktop (XTest real keys, Xvfb)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v03-av.test.mjs"
+      ],
+      "expected_assertions": 22,
+      "result_file": "tests/default-editor/043/.results/043-v03-av.json"
+    },
+    {
+      "id": "043-v01-vue-1",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+      "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-vue.test.mjs",
+        "0"
+      ],
+      "expected_assertions": 60,
+      "result_file": "tests/default-editor/043/.results/043-v01-vue-1.json"
+    },
+    {
+      "id": "043-v01-vue-2",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+      "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-vue.test.mjs",
+        "1"
+      ],
+      "expected_assertions": 60,
+      "result_file": "tests/default-editor/043/.results/043-v01-vue-2.json"
+    },
+    {
+      "id": "043-v01-vue-3",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+      "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-vue.test.mjs",
+        "2"
+      ],
+      "expected_assertions": 60,
+      "result_file": "tests/default-editor/043/.results/043-v01-vue-3.json"
+    },
+    {
+      "id": "043-v01-vue-4",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+      "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-vue.test.mjs",
+        "3"
+      ],
+      "expected_assertions": 60,
+      "result_file": "tests/default-editor/043/.results/043-v01-vue-4.json"
+    },
+    {
+      "id": "043-v01-vue-5",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+      "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-vue.test.mjs",
+        "4"
+      ],
+      "expected_assertions": 60,
+      "result_file": "tests/default-editor/043/.results/043-v01-vue-5.json"
+    },
+    {
+      "id": "043-v01-vue-6",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+      "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v01-vue.test.mjs",
+        "5"
+      ],
+      "expected_assertions": 32,
+      "result_file": "tests/default-editor/043/.results/043-v01-vue-6.json"
+    },
+    {
+      "id": "043-v02-vue",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-02 / AC-02 — the Vue app: Enter in a CRLF file keeps CRLF, empty document uses LF, a non-UTF-8 file shows its reason and is not editable, zero draft records",
+      "track": "vue desktop (headless Chromium)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v02-vue.test.mjs"
+      ],
+      "expected_assertions": 16,
+      "result_file": "tests/default-editor/043/.results/043-v02-vue.json"
+    },
+    {
+      "id": "043-v03-vue",
+      "plan": "043",
+      "repo": "auto-jade",
+      "case": "V-03 / AC-03 — the Vue app: edit, Ctrl+E preview (rendered snapshot, control hidden), typing and Save refused, Ctrl+E back, undo, B holds only B",
+      "track": "vue desktop (headless Chromium)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/043/v03-vue.test.mjs"
+      ],
+      "expected_assertions": 11,
+      "result_file": "tests/default-editor/043/.results/043-v03-vue.json"
+    }
+  ]
+}
