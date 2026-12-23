@@ -1,13 +1,13 @@
 ---
 plan_id: PLAN-043
-status: drafting
+status: execution_done
 feature_name: 交付源码编辑和只读预览
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-22T08:17:46Z
+updated_at: 2026-12-23T07:30:00Z
 plan_revision: 1
-current_step: 0
-total_steps: 5
+current_step: 3
+total_steps: 3
 depends_on: [PLAN-042]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
@@ -68,7 +68,7 @@ Auto Store、AutoUI CodeEditor、Vue、AutoDown 解析与渲染。文中路径�
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/043/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 043` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 043 --desktop-only` 串行核验 V-01 的单次原生真键与 V-03 的模式切换。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+沿用 041 拟建选择器。work 在 `tests/default-editor/043/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 043` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 043 --desktop-only` 串行核验 V-01 的单次原生真键与 V-03 的模式切换。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证已执行，结果见 §9（work）。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -90,9 +90,9 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `codex/jade-043-source-editor-and-preview`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-043/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `read_body` 旁新增原文读取与 Store 快照，用 042 样本确定输入和判脏边界。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-lang 接通 CodeEditor 和 Vue 源码事件，auto-jade 补空文、撤销、编码与行尾保护。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在 `app.at` 连接只读渲染，加入旧结果淘汰和禁写断言。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `read_body` 旁新增原文读取与 Store 快照，用 042 样本确定输入和判脏边界。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-lang 接通 CodeEditor 和 Vue 源码事件，auto-jade 补空文、撤销、编码与行尾保护。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在 `app.at` 连接只读渲染，加入旧结果淘汰和禁写断言。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
@@ -103,3 +103,48 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 ## 10. 待澄清事项
 
 无待定产品决策。若实际平台能力与上述约定不符，由牵头仓记录最小复现与解锁条件，保留未验状态。
+
+- 2026-12-23 · `stage: work` · PLAN-043 r1 · `outcome: done` · `next: review`（T-04）。
+
+  **工作树与提交**（分支均为 `codex/jade-043-source-editor-and-preview`，根 `/home/zpm/.codex/worktrees/jade-043/`）
+
+  | 仓 | 基点 | 候选提交 | 改动 |
+  | --- | --- | --- | --- |
+  | auto-jade | `194c241`（main） | `be18907` feat · `4518e21` test · `8826223` docs · `bdc40c1`、`d75c4ce` test（原生启动重试、预览栏等待） | `src/back/{api,wsys}.at`、`src/front/{editor_store,app}.at`、`tests/default-editor/043/`、`docs/specs/{editor-safety,editor-host-capabilities}.md` |
+  | auto-ui | `61ba000e` | `818971bb` feat（原生 core + 包路径）· `98cc2f78` feat（Vue 壳 + 生成器 + schema）· `e9d9443b` fix（Ctrl+字母快捷键查表） | `code_editor/core/mod.rs`、`ace_node_desktop{.rs,/package_view.rs}`、`auto-ui-tools/src/vue.rs`、`vue/shadcn_attrs.rs`、`schema/aura.at` |
+  | auto-down | `339ee56` | 无改动 | 核验：`StreamingRenderer.vue` 只发 `bookselect`，无文本回传；本仓不绑定 |
+  | auto-lang | `756ff3bc4` | 无改动 | 核验：文档身份、修订、事件载荷经 VM 帧属性原样保留（`key`/`readonly`/`show`/`content`），无绑定缺口 |
+  | auto-web | `f5ea253` | 无改动（同组兄弟检出，仅供 cargo 路径解析） | — |
+
+  **主机设计决定**（§2 的落地口径）：tab 缓冲 `body` = 完整原文，`original_body` = 已保存原文，脏 = 逐字节不等；前端一律读 `read_source`（原 `read_wiki` 读取点全部替换，含重载读盘）；预览 = 只读 `autodown` 视图消费快照 `preview_src`，实例按 `key#rev` 绑定；新增消息 `SrcEdit(str)`、`SrcMode(str)`、`SrcToggle`、`PreviewFail(str,int,str)`、`PreviewShown(str,int)`；`Ctrl+E` 为往返切换（与菜单、编辑区按钮同一入口）。
+
+  **执行期发现与修复**
+
+  - auto-ui：原生窗口的 Ctrl+字母动作快捷键自 PLAN-1118 起全部不派发——键盘订阅给出 `Ctrl+E`，动作表为 `Ctrl+e`。真键用例首跑即暴露（`Ctrl+E` 无效，预览未进入）。修复 `ui/ace_node_desktop.rs::lookup_shortcut`（精确匹配后按规范化形式匹配），附单元测试。
+  - auto-jade：`Ctrl+E` 原为单向“进预览”，回到源码没有快捷键——改为 store `SrcToggle` 往返。
+  - auto-ui（Vue 壳）：三处由真实 CodeMirror 事务用例暴露——宿主原值回推只在“最后一次宿主值”比较（改为未确认规则）、updateListener 把外部替换再次写回行尾表、`insertNewlineAndIndent` 把 BOM 当缩进（自定义 Enter 命令）。
+  - auto-ui（原生 core）：粘贴不在撤销栈上（包成单个变更组）。
+
+  **测试命令与结果**（环境：aarch64 Linux，`auto 0.1.0+v0.6-pre-1277-legacy-retire-74-ge9602e0`，node 24.24.0，cargo/rustc 1.100.1，Python 3.12.3，Playwright 1.63.0 + Chromium 1243，Xvfb `:99`；auto-ui-tool 由 auto-ui 工作树以 `--features linux-x11` 构建，sha256 前缀 `f250f35a4e736e27`）
+
+  - 准备（源绑定，不计入用例时间）：`tools/prepare-native.sh`（`cargo test -p auto-ui-runtime --features ace-bridge --lib plan043_ --no-run`）、`tools/prepare-backend.mjs`、`node scripts/regen-vue.mjs`（vue-tsc + vite build 通过）。
+  - `node scripts/editor-check.mjs --plan 043` → 7/7 案通过（v01-shell 1188、v02-shell 2164、v01-store 927、v02-store 76、v03-store 61、v01-native 17、v02-backend 103 条断言，全部通过）
+  - `node scripts/editor-check.mjs --plan 043 --desktop-only` → 22/22 案通过（v01-av 12 批共 640、v02-av 29、v03-av 30、v01-vue 6 批 498、v02-vue 21、v03-vue 14 条断言）
+  - 用例本体耗时（结果 JSON 的 `wallMs`）：无头 ≤0.5 s（后端案 0.1 s）；桌面 AV 每案 86–8696 ms、Vue 每案 3–9 s；准备 AV 启动 ≈10 s/案、Vue 启动 ≈0.4 s/案。负载 10 的机器上个别 AV 案到 12 s（同一案在空载时 8.6 s）。
+  - 证据：`/home/zpm/autostack/plan-artifacts/plan-043/evidence/`（`editor-check-043-{headless,desktop}.log`、`results/*.json`、`build-*.log`、`regen-vue-9.log`、`native-ace-bridge-plan043.log`）。截图在 `tests/default-editor/043/.results/shots/`（可再生）。
+
+  **期望与实测**：AC-01 44 份样本 × 两端，键入 X 后缓冲 = 原文拼接预期字节，撤销后宿主结算草稿；AC-02 CRLF 新行保持 CRLF、空文 LF、非 UTF-8 只读且键入/Ctrl+S 零记录；AC-03 预览内键入与 Save 不到宿主、切页无串写、往返后撤销仍有效、迟到/失败回执由宿主用例覆盖。全部实测一致。
+
+  **未覆盖与限制（如实保留，不记为通过）**
+
+  - 预览渲染器不回报错误位置：`PreviewFail`/`PreviewShown` 目前没有生产者，票据协议只经宿主用例验证。
+  - 文件树不打开 `.md`（PLAN-046）：桌面用例把样本以 `.ad` 名放进隔离工作区。
+  - 混合行尾文件中“合并行”的撤销恢复相邻行尾而非被删的那个；原生 vi 模式 Enter 仍 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收。
+  - 从编辑器点击双链导航随富文本编辑器移除（预览只发 `bookselect`）。
+  - CodeMirror 把快速连击并为一个历史组（Vue 轨多次键入可能一次撤销）；DOM 中孤立 `CR` 显示为换行、BOM 显示为点——逐字节判据以宿主检查点为准。
+  - 保存、退出存盘在 PLAN-044 前关闭（计数拒绝），本计划不验证落盘。
+  - 桌面用例的启动与工具链构建是准备步骤，不在 10 s 预算内；AV 真键用例要求独占一个 X 显示上唯一的 AutoJade 窗口。
+
+  **无关的主检出改动（未触碰，告知 owner）**：auto-ui 主检出有 77 个文件的未提交改动；auto-lang 主检出 `Cargo.lock` 未提交。
+
+  **待后续阶段**：T-04 独立评审（AC-04）；T-05 合并时更新 ARCHITECTURE 已支持范围与路线表本行、归档（AC-05）。
