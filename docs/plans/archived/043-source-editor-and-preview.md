@@ -5,7 +5,7 @@ completion_kind: delivered
 feature_name: 交付源码编辑和只读预览
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-23T10:00:00Z
+updated_at: 2026-12-23T10:30:00Z
 plan_revision: 1
 current_step: 5
 total_steps: 5
@@ -153,3 +153,5 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - 2026-12-23T09:40:00Z · `stage: merge` · PLAN-043 r1 · checkpoints `prepared` / `landed` · 进行中。auto-ui `master` 已被另一会话变基（`61ba000e` 不再在 master 上，041/042 的等价补丁已在）：仅把本案三个提交变基到 `6f58e89a`，`git range-diff` 三项全为 `=`。变基使证据失效，已在新依赖面上重取：auto-ui-tool 重建（sha256 前缀 `c702de05eda2096d`）、原生测试二进制、后端、Vue 生成（vue-tsc 通过）；`node scripts/editor-check.mjs --plan 043` 7/7、`--desktop-only` 22/22，日志在 `plan-artifacts/plan-043/evidence/editor-check-043-{headless,desktop}.log`。兄弟检出随主检出对齐：auto-parser `c0136aa`（新增依赖）、auto-lang `b41a10923`、auto-down `c4c9e89`。
 
 - 2026-12-23T10:00:00Z · `stage: merge` · PLAN-043 r1 · checkpoints `landed` / `canonical_verified` / `archived` · `outcome: pass`。落地：auto-jade `main` `194c241..1d3180b`（fast-forward，主检出干净）；auto-ui `master` `6f58e89a..41c61091`（fast-forward 取自工作树；auto-ui 主检出停在 `spark-desktop-parity` 的自有未提交工作上，未触碰）。规范 SD-01（editor-safety §4）与 SD-02（editor-host-capabilities §1.7）已随 `8826223` 落在 main；本提交更新路线表本行、ARCHITECTURE 已支持范围、DEBTS 与登记表。
+
+- 2026-12-23T10:30:00Z · `stage: merge` · PLAN-043 r1 · checkpoint `cleaned` · `outcome: pass`。归档提交 `1ba56b3`（路线表 043 → archived/delivered、“下一项 044”、`docs/README.md`、ARCHITECTURE 已支持范围与未交付项、登记表 v48 SD-4301/4302、DEBTS D-043-1..7、044 的前置链接），链接重定位 `6102b9f`/`236d722`，债务 `0211889`。落地核验：`main` 的 `src`/`tests`/`scripts` 与取证的 `1d3180b` 逐文件相同（之后仅文档提交）。主检出直接复跑 `node scripts/editor-check.mjs --plan 043` 为 1/7：该检出缺准备物（`deps/bps` 包、引擎 dist、生成后端），且 auto-ui 主检出停在 `spark-desktop-parity`，用例按设计具名失败（退出码 1/3），未重建主检出；全量 7/7 + 22/22 的证据取自同一代码的工作树（见上一条）。清理：所有工作树尖端均为默认分支祖先（auto-jade `main`、auto-ui `master`），树干净；`/home/zpm/.codex/worktrees/jade-043`（auto-jade、auto-ui、auto-lang、auto-down、auto-web、auto-parser 六个检出）与已合并分支删除。scratch `plan-artifacts/plan-043` 由约 16 GB 降到 7.6 MB，保留 `evidence/`、`tools/`、`env.sh`、`run-av.sh`、`ws-src`，登记表已更新为 cleaned。未触碰并需 owner 关注：auto-ui 主检出的 77 个文件未提交改动、auto-lang 主检出的 `Cargo.lock`；另一会话 13:32 把 auto-ui `master` 变基到 `22d5f414`，`9d24709b`（launcher-006）此后不在 master 上。
