@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-042
-status: execution_done
+status: reviewed
 feature_name: 定义两种格式的原文范围与保真样本
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-23T11:10:00Z
+updated_at: 2026-12-23T11:40:00Z
 plan_revision: 4
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-041]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -98,7 +98,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-down 在 `tests/default-editor/042/` 固化独立预期和原始输入，登记哈希及期望表。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down 从 `auto/parser` 生成两端结果，auto-ui 对接坐标转换，分歧由 auto-lang 以最小输入定位。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在范围应用入口加入拒绝及反向还原断言，记录两端实际切片。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
@@ -239,3 +239,19 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   Engine: TS 136/136, Rust `source-map-042 check` 28 cases / 628 + 17
   assertions, crate `cargo test` 10/10 binaries. **Pending**: T-04 re-review,
   T-05 merge.
+
+- 2026-12-23T11:40:00Z · `stage: review` · PLAN-042 r4 · `outcome: pass` ·
+  `review_scope: final` · the same independent reviewer at auto-jade `da4fa65`,
+  auto-down `767f978`, auto-ui `79fc35b4`, all clean. F-02R closed: the four
+  round-2 shapes (list fence at +2, nested list, ordered list, blockquote) now
+  hide the link; 16 fresh adversarial probes and 22 answers byte-identical.
+  Regenerated twins byte-identical in a fresh /tmp copy with the legacy
+  toolchain; inputs 26–28 byte-identical across repos and their
+  expectations re-derived identically. Reviewer's own runs: selector 5/5
+  (5.247 s wall, max case 2.34 s), TS 136/136, Rust crate 19 tests / 10
+  binaries 0 failed, auto-ui 1 passed (0.68 s). Residuals accepted as limits
+  (cross-end consistent, outside the §1.6 claim): R1 a fence in a blockquote
+  nested in a list, R2 a two-level quote (`> >`) — the link inside is still
+  reported; recorded in DEBTS.md for 057. No reports directory exists in this
+  repository; closeout evidence stays in this section (as for 041).
+  **Pending**: T-05 merge.
