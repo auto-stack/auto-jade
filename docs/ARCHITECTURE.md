@@ -70,6 +70,8 @@ pac.at 单声明 `render: ["vm","vue"]` + **双命令分工**：
 | vm | `auto run -r vm` | CLI `--render` 运行期覆盖；解释渲染 iced 窗；MCP 经 `AUTOUI_MCP_PORT` env 开放（自动化通道） |
 | vue | `auto build -r vue` | build 期同款覆盖；生成 `gen/front/vue` Vue3+Vite 工程 |
 
+**PLAN-042 起原文位置层（2026-12-23）**：auto-down 的 `auto/parser/source_map.at` 单源生成 TS 与 Rust 两端，供给整份文件 UTF‑8 字节半开区间的语法段、内容版本和整批拒绝的补丁应用与反演；两端在同一批输入上应答逐字节相同。宿主尚未消费该层，接线从 043 开始；契约见 [editor-host-capabilities](specs/editor-host-capabilities.md) §1.6。
+
 **PLAN-041 起运行基线（2026-12-23）**：`pac.at` 声明 `api: "rust"`；实际运行入口为原生 AV（`auto run -r av`，ACE/AV 桌面 + 进程内 a2r 生成 Rust 后端）与 Vue（`auto run -r vue`，Vite dev + a2r 生成 Rust axum 后端），旧 `-r vm` / `--server vm` 入口退役。按计划号定向测试入口为 `node scripts/editor-check.mjs --plan NNN`；详见 [release-readiness](specs/release-readiness.md) §1.4 与 [editor-host-capabilities](specs/editor-host-capabilities.md) §1.5。
 
 - **围栏**：禁止裸 `auto build`——Multi 声明下选 vm 项走 C/ninja 转译

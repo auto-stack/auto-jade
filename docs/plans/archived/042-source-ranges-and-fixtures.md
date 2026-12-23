@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-042
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 定义两种格式的原文范围与保真样本
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-23T11:40:00Z
+updated_at: 2026-12-23T12:00:00Z
 plan_revision: 4
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-041]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -23,7 +24,7 @@ touched_goals:
 
 **auto-down 牵头。** Rust 与 TS 在同一份原文上定位同一段内容，无法定位时拒绝回写。
 
-前置为 [041](archived/041-editor-runtime-and-scoped-checks.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-042)移交。
+前置为 [041](041-editor-runtime-and-scoped-checks.md) 的交付回执。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-042)移交。
 
 ## 1. 目标
 
@@ -42,13 +43,13 @@ touched_goals:
 
 ## 3. 技术栈
 
-Auto 解析源、Rust、TypeScript、Vitest、二进制夹具。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+Auto 解析源、Rust、TypeScript、Vitest、二进制夹具。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../../ARCHITECTURE.md#default-editor-design)核对。
 
 ## 4. 需求分析与背景调查
 
 `auto/parser/block_model.at` 已有 `SourceRange`，`src/parser/source-ranges.ts` 的 `locateBlockRows` 处理块行。块行号不足以定位同一行的两个同名链接。已有序列化测试允许样式归一化。
 
-auto-down 088 只归因出版模板耗时。这里限定 `autodown/packages/engine` 解析与源位置。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-042)及[editor-host-capabilities](../specs/editor-host-capabilities.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+auto-down 088 只归因出版模板耗时。这里限定 `autodown/packages/engine` 解析与源位置。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-042)及[editor-host-capabilities](../../specs/editor-host-capabilities.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
 
 ## 5. 详细设计
 
@@ -71,7 +72,7 @@ auto-down 088 只归因出版模板耗时。这里限定 `autodown/packages/engi
 
 ## 6. 测试设计
 
-**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](../057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
 沿用 041 拟建选择器。work 在 `tests/default-editor/042/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 042` 仅跑无头项。本案用无头浏览器或离屏控件完成，无需占用用户桌面。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
@@ -99,11 +100,11 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down 从 `auto/parser` 生成两端结果，auto-ui 对接坐标转换，分歧由 auto-lang 以最小输入定位。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在范围应用入口加入拒绝及反向还原断言，记录两端实际切片。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-22 · `stage: new` · PLAN-042 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [041](archived/041-editor-runtime-and-scoped-checks.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 2026-12-22 · `stage: new` · PLAN-042 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [041](041-editor-runtime-and-scoped-checks.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 
@@ -254,4 +255,23 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   nested in a list, R2 a two-level quote (`> >`) — the link inside is still
   reported; recorded in DEBTS.md for 057. No reports directory exists in this
   repository; closeout evidence stays in this section (as for 041).
-  **Pending**: T-05 merge.
+
+- 2026-12-23T11:50:00Z · `stage: merge` · PLAN-042 r4 · checkpoints
+  `prepared` / `landed` / `canonical_verified`. Reviewed heads auto-jade
+  `1723598` (docs-only descendant of the reviewed `da4fa65`: the review
+  receipt), auto-down `767f978` + docs-only `339ee56` (README sentence made
+  precise for R1/R2; no code), auto-ui `79fc35b4`. auto-ui master had moved
+  (`9d24709b`, launcher-006): rebased in the worktree → `61ba000e`,
+  `git range-diff` `=`, its test re-run after the rebase 1 passed (0.68 s).
+  Landed fast-forward: auto-jade `main` `38bed0b..1723598`, auto-down
+  `master` `48cd962..339ee56`, auto-ui `master` `9d24709b..61ba000e` (ref
+  updated by fetch into master; the auto-ui main checkout stays on
+  `spark-desktop-parity` with its own uncommitted work, untouched). Landed
+  verification on the auto-jade main checkout: `node scripts/editor-check.mjs
+  --plan 042` 5/5 (1684 / 2376 / 113 / 233 / 19). Preparation note: the
+  auto-down main checkout has no `node_modules` and no bridge binary, so the
+  first run failed closed (`vitest missing … run pnpm install`) 1/5; the
+  recorded run points `AUTODOWN_ENGINE_DIR` at the prepared engine worktree,
+  whose tree is identical to auto-down `master`. Log:
+  `plan-artifacts/plan-042/evidence/landed-main-selector.log`. Batch
+  regression: deferred to PLAN-057 per the series rule.

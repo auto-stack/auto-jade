@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 输入、撤销和预览切换仅影响用户指定的原文。
 
-前置为 [042](042-source-ranges-and-fixtures.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-043)移交。
+前置为 [042](archived/042-source-ranges-and-fixtures.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-043)移交。
 
 ## 1. 目标
 
@@ -98,7 +98,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
-- 2026-12-22 · `stage: new` · PLAN-043 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [042](042-source-ranges-and-fixtures.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 2026-12-22 · `stage: new` · PLAN-043 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [042](archived/042-source-ranges-and-fixtures.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 

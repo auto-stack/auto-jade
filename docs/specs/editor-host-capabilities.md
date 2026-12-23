@@ -72,7 +72,7 @@
 | 面 | 事实 | 证据 |
 | --- | --- | --- |
 | 坐标 | **已供给**：所有偏移为整份 UTF‑8 文件的字节偏移（首字节为 0），区间半开 `[start, end)`；BOM 计入偏移但不可落入编辑区；CRLF 按实存宽度计 | `tests/default-editor/042/v01-parity.test.mjs`（55 份输入两端应答逐字节相同） |
-| 语法段 | **已供给**：`md_link` / `md_image` / `wiki_link`（带 target 及其字节区间）、`code`（行内、围栏、缩进、mermaid、math）、`escape`、`unknown`（YAML 头、表格属性行、未知 `$ext(` 行）。代码（含列表项内嵌套的围栏与缩进代码）与转义内不产生可改写链接 | `v02-roundtrip.test.mjs`、定向输入 23/24 |
+| 语法段 | **已供给**：`md_link` / `md_image` / `wiki_link`（带 target 及其字节区间）、`code`（行内、围栏、缩进、mermaid、math）、`escape`、`unknown`（YAML 头、表格属性行、未知 `$ext(` 行）。代码（含列表项内嵌套的围栏与缩进代码）与转义内不产生可改写链接 | `v02-roundtrip.test.mjs`、定向输入 23/24/26/27/28 |
 | 版本 | **已供给**：每份文档带内容版本（字节长度＋两个码点多项式哈希），补丁携带其所基于的版本 | `v03-reject.test.mjs` |
 | 不可信范围 | **已供给**：旧修订、越界、切进码点、BOM 区、重叠——**整批拒绝**并列出原因，文件与修订不变；合法编辑与非法编辑混批时不部分生效。`invertPatches` 逐字节还原 | `v03-reject.test.mjs`（15 拒绝批 / 6 接受批） |
 | 不可定位状态 | **已供给（防御位）**：`parseSourceMap` 返回 `locatable` 与 `errors`；行映射不一致时 `locatable=false`，调用者须切到源码。当前解析器的行映射与输出逐行同步，该分支不可达，只作未来变更的保险 | 代码审读（`source_map.at` `parseSourceMap`）；无语料可触发 |

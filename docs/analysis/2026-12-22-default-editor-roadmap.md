@@ -2,7 +2,7 @@
 
 2026-12-22 · [可用性评估](2026-12-22-default-editor-readiness.md) · [设计与兼容边界](../ARCHITECTURE.md#default-editor-design)
 
-**041 已归档交付（[041 归档档](../plans/archived/041-editor-runtime-and-scoped-checks.md)）；下一项为 [042 的 T-01](../plans/042-source-ranges-and-fixtures.md)。** 原生 AV 与 Vue 启动路径及按计划号定向测试入口已恢复；其余 16 份计划为 `drafting`，实现和验收未开始，保留现有默认程序。
+**041、042 已归档交付（[041 归档档](../plans/archived/041-editor-runtime-and-scoped-checks.md)、[042 归档档](../plans/archived/042-source-ranges-and-fixtures.md)）；下一项为 [043 的 T-01](../plans/043-source-editor-and-preview.md)。** 原生 AV 与 Vue 启动路径及按计划号定向测试入口已恢复；其余 16 份计划为 `drafting`，实现和验收未开始，保留现有默认程序。
 
 **全系列共用一条测试规则。** 开发、审核前、合并前只测本计划新增或修复的能力。完整功能测试套件统一放到 [057 的 T-05](../plans/057-final-regression-and-bugfix.md#final-suite)。审核与合并核对同一候选的证据，不另开全量测试窗口。
 
@@ -28,7 +28,7 @@
 | 计划 | 前置 | 牵头仓 | 交付判据 |
 | --- | --- | --- | --- |
 | <a id="plan-041"></a>[041 恢复原生与 Vue 启动，分离定向测试入口](../plans/archived/041-editor-runtime-and-scoped-checks.md) ✅ archived/delivered | 无 | auto-jade | 干净检出可启动两端，按计划号只能选中本案测试。 |
-| <a id="plan-042"></a>[042 定义两种格式的原文范围与保真样本](../plans/042-source-ranges-and-fixtures.md) | 041 | auto-down | Rust 与 TS 在同一份原文上定位同一段内容，无法定位时拒绝回写。 |
+| <a id="plan-042"></a>[042 定义两种格式的原文范围与保真样本](../plans/archived/042-source-ranges-and-fixtures.md) ✅ archived/delivered | 041 | auto-down | Rust 与 TS 在同一份原文上定位同一段内容，无法定位时拒绝回写。 |
 | <a id="plan-043"></a>[043 交付源码编辑和只读预览](../plans/043-source-editor-and-preview.md) | 042 | auto-jade | 输入、撤销和预览切换仅影响用户指定的原文。 |
 | <a id="plan-044"></a>[044 实现版本检查、原子保存和外改冲突处理](../plans/044-versioned-atomic-save.md) | 043 | auto-jade、auto-lang | 保存成功可重开，冲突和失败不会静默覆盖、截断或谎报成功。 |
 | <a id="plan-045"></a>[045 消除标签竞态，按已保存修订结算草稿](../plans/045-tab-save-and-draft-recovery.md) | 044 | auto-jade | 并发打开不重复，迟到回执不串页，重启可恢复最新已确认草稿。 |
