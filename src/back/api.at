@@ -23,7 +23,7 @@
 // 实现模块名 wsys（非 fs/ws）：与内建 fs 对象同名会在限定调用处遮蔽冲突
 // （auto-edit T-03 实勘同款）。
 
-use wsys: create_dir_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
+use wsys: create_dir_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
 use drafts: d_alloc, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl
 
@@ -51,6 +51,26 @@ pub fn tree(path str, depth int) str {
 #[api(method = "POST", path = "/api/read_wiki")]
 pub fn read_wiki(path str) str {
     return read_body(path)
+}
+
+/// 读文档**完整原文**（PLAN-043 T-01）：BOM、frontmatter、每行自己的行尾与
+/// 末尾空行原样直通，不剥 frontmatter——`read_wiki` 是它的正文剖切面，
+/// 仍供索引、链接与磁盘到磁盘的改写使用。只读。
+/// 文件不是合法 UTF-8 时 `File.read_text` 静默回空串，调用方必须先问
+/// `source_state`：只有 "ok" 时这里的返回值才是文件内容。
+/// POST /api/read_source
+#[api(method = "POST", path = "/api/read_source")]
+pub fn read_source(path str) str {
+    return source_text(path)
+}
+
+/// 原文可读状态（PLAN-043 T-01）：`ok`（可载入，含 0 字节空文）/
+/// `not-found` / `undecodable`（非空却读不出文本 = 不是 UTF-8，或不可读）。
+/// 宿主据此把文档显式置为只读并说明原因，绝不把空串当作文件内容。
+/// POST /api/source_state
+#[api(method = "POST", path = "/api/source_state")]
+pub fn source_state(path str) str {
+    return source_state_of(path)
 }
 
 /// 写 wiki 文档（back 侧保留磁盘 frontmatter 原文 + 拼入新 body；无

@@ -15,7 +15,7 @@
 //     双轨合法消费面——PLAN-081 T-06 结论沿用：合并根状态裸读仅 vm
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
-use back.api: read_wiki, write_wiki, exists, env_str, draft_begin, draft_alloc, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
+use back.api: read_source, source_state, write_wiki, exists, env_str, draft_begin, draft_alloc, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
 
 // ".ad" 后缀剥离（tab 标题 = path 末段去扩展）。⚠ split 法（T-03 实勘）：
 // length+slice 在 CJK heap 串上字节/字符错位（.length 字节语义）——
@@ -318,6 +318,24 @@ store EditorStore {
         // 裁定）。vue 轨 Escape/X 经 v-model 直写本字段（无 msg 派发，
         // 030 reload 弹层同型）——在途拾取由 App 关态门 + 世代兜住。----
         var quick_open bool = false
+        // —— 源码模式与只读预览（PLAN-043）。缓冲 = 完整原文（tab.body，
+        // BOM/frontmatter/行尾逐字节），original_body = 读入或最后确认的
+        // 原文，脏标 = 两者字节不等。active_rev = 活动文档修订（每次被接
+        // 受的原文变更 +1；预览票据按 key+rev 识别，迟到回执据此丢弃）；
+        // active_ro = 只读原因（"" = 可编辑）。preview_* 为预览票据与快照
+        // ——预览只读快照，不触碰 tab.body、历史与磁盘。----
+        var active_rev int = 0
+        var active_ro str = ""
+        var src_show bool = true
+        var preview bool = false
+        var preview_key str = ""
+        var preview_rev int = -1
+        var preview_src str = ""
+        var preview_state str = ""
+        var preview_error str = ""
+        var preview_dropped int = 0
+        var edits_refused int = 0
+        var writes_refused int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -347,6 +365,7 @@ store EditorStore {
         WsWarn(str),
         NavCommit(int, int, str, str, str, str, str), NavNote(str),
         LcGate(str), LcDrift(str), LcResolve(str), LcBlockCancel,
+        SrcEdit(str), SrcMode(str), PreviewFail(str, int, str), PreviewShown(str, int),
     }
 
     on {
@@ -364,6 +383,12 @@ store EditorStore {
             .active_dirty = .tabs[i].dirty
             .active_uid = .tabs[i].tab_uid
             .sel_gen = .sel_gen + 1
+            // PLAN-043：修订与只读原因随活动页投影；预览票据属于离开的文档，
+            // 切页即退出预览（票据不跨文档复活）。
+            .active_rev = .tabs[i].src_rev
+            .active_ro = .tabs[i].src_ro
+            .preview = false
+            .src_show = true
         }
 
         // ---- Open({path})：已开 tab 激活；否则 exists 守卫 + 读盘新 tab ----
@@ -379,10 +404,22 @@ store EditorStore {
             }
             if found < 0 {
                 if exists(path).wait {
+                    // PLAN-043：读完整原文。先问可读状态——非 UTF-8 文件读回
+                    // 的是空串而非内容，必须显式只读并说明原因，不得当作空文档。
                     var body str = ""
                     var ok bool = true
+                    var ro str = ""
                     try {
-                        body = read_wiki(path).wait
+                        var st str = source_state(path).wait
+                        if st == "ok" {
+                            body = read_source(path).wait
+                        } else {
+                            if st == "undecodable" {
+                                ro = "文件不是 UTF-8 文本，无法解码——以只读打开，内容未载入"
+                            } else {
+                                ok = false
+                            }
+                        }
                     } catch (e) {
                         ok = false
                     }
@@ -394,6 +431,8 @@ store EditorStore {
                             title: strip_ad(path),
                             body: body,
                             original_body: body,
+                            src_rev: 0,
+                            src_ro: ro,
                             dirty: false,
                             doc_id: "",
                             draft_erev: 0,
@@ -444,17 +483,32 @@ store EditorStore {
                 i = i + 1
             }
             if j >= 0 {
+                // PLAN-043：缓冲是完整原文，脏标按字节与已保存原文比较。只读
+                // 文档（无法解码）拒收一切文本——控件本就只读，这里是第二道门：
+                // 投影保持已载入的字节，计入 edits_refused。
+                var shown str = text
                 var changed bool = false
                 if .tabs[j].body != text {
-                    .tabs[j].body = text
-                    .tabs[j].dirty = .tabs[j].body != .tabs[j].original_body
-                    .tabs[j].draft_erev = .tabs[j].draft_erev + 1
-                    .edits = .edits + 1
-                    changed = true
+                    if .tabs[j].src_ro != "" {
+                        shown = .tabs[j].body
+                        .edits_refused = .edits_refused + 1
+                        console_log("edit-refused: read-only " + .tabs[j].path)
+                    } else {
+                        .tabs[j].body = text
+                        .tabs[j].dirty = .tabs[j].body != .tabs[j].original_body
+                        .tabs[j].draft_erev = .tabs[j].draft_erev + 1
+                        .tabs[j].src_rev = .tabs[j].src_rev + 1
+                        .active_rev = .tabs[j].src_rev
+                        .edits = .edits + 1
+                        changed = true
+                    }
                 }
-                .active_body = text
+                .active_body = shown
                 .active_dirty = .tabs[j].dirty
                 if changed {
+                    // 文档修订已前进：在途预览快照过期，票据作废。
+                    .preview = false
+                    .src_show = true
                     if .tabs[j].dirty {
                         if .tabs[j].doc_id == "" {
                             if !.draft_allocating {
@@ -498,6 +552,91 @@ store EditorStore {
         // 输入永不丢）；回执只结算其对应修订——旧成功回执不得覆盖新
         // 状态。终态：saved（无更新输入）/ error（回执失败——保留待重
         // 试，下次 Edit 再排水）。守卫 32 圈防病理性循环。----
+        // ---- 源码控件入口（PLAN-043）：code_editor 每次文本变化送来完整
+        // 原文（含各行自己的行尾）。撤销由控件自己的历史完成，撤销后的文本
+        // 同样经此入口——脏标在此按字节重算，撤销回原文即干净。控件自身的
+        // Ctrl+Z 不是宿主消息：宿主不复制历史栈（editor-host-capabilities
+        // SD-02 第 3 条）。----
+        .SrcEdit(text) -> {
+            store.Edit(text)
+        }
+
+        // ---- 源码 ⇄ 只读预览（PLAN-043）。进预览 = 为活动文档开一张票据
+        //（key + 修订）并对原文拍快照；预览视图只读快照，不碰 tab.body、
+        // 不写盘、不动控件历史与光标（源码控件保持挂载，仅隐藏）。任何被
+        // 接受的原文变更或切页都使票据作废（Edit/TabActivate 清 preview）。
+        //----
+        .SrcMode(mode) -> {
+            if mode == "preview" {
+                if .tab >= 0 {
+                    if .active_key != "" {
+                        .preview_key = .active_key
+                        .preview_rev = .active_rev
+                        .preview_src = .active_body
+                        .preview_state = "render"
+                        .preview_error = ""
+                        .preview = true
+                        .src_show = false
+                    }
+                }
+            } else {
+                .preview = false
+                .src_show = true
+            }
+        }
+
+        // Ctrl+E 往返：在预览中按下即回源码，否则进预览。两次都不写盘、
+        // 不动控件历史与光标。
+        .SrcToggle() -> {
+            if .preview {
+                .preview = false
+                .src_show = true
+            } else {
+                .SrcMode("preview")
+            }
+        }
+
+        // ---- 预览回执（PLAN-043）：渲染器按 (key, rev) 回报。只有与当前
+        // 票据完全一致的回执才生效——迟到（文档已改/已切页/已重试）或不
+        // 属于本票据的回执一律丢弃并计数，绝不回写编辑缓冲。失败回执生效
+        // 时回到源码并给出可重试提示。----
+        .PreviewFail(key, rev, reason) -> {
+            if .preview {
+                if key == .preview_key {
+                    if rev == .preview_rev {
+                        .preview_state = "error"
+                        .preview_error = reason
+                        .preview = false
+                        .src_show = true
+                        .save_note = "预览失败：" + reason + "——已回到源码，可重试"
+                        console_log("preview-failed: " + key + ":" + rev.str())
+                    } else {
+                        .preview_dropped = .preview_dropped + 1
+                    }
+                } else {
+                    .preview_dropped = .preview_dropped + 1
+                }
+            } else {
+                .preview_dropped = .preview_dropped + 1
+            }
+        }
+
+        .PreviewShown(key, rev) -> {
+            if .preview {
+                if key == .preview_key {
+                    if rev == .preview_rev {
+                        .preview_state = "shown"
+                    } else {
+                        .preview_dropped = .preview_dropped + 1
+                    }
+                } else {
+                    .preview_dropped = .preview_dropped + 1
+                }
+            } else {
+                .preview_dropped = .preview_dropped + 1
+            }
+        }
+
         // 待恢复条数提示（App Init 单写口；DiscoverReload 行集变化后同刷）。
         .RecoverHint(n) -> {
             .recover_hint = n
@@ -689,6 +828,8 @@ store EditorStore {
                     title: dt + "（恢复副本）",
                     body: body,
                     original_body: "",
+                    src_rev: 0,
+                    src_ro: "",
                     dirty: body != "",
                     doc_id: "",
                     draft_erev: 0,
@@ -752,6 +893,16 @@ store EditorStore {
                         lc_gate_ok = false
                     }
                 }
+                // PLAN-043：保存接口在 044 接通。缓冲现在是完整原文，而
+                // write_wiki 按「保留磁盘 frontmatter + 拼正文」落盘——把原文
+                // 交给它会重复 frontmatter，且没有版本检查。044 前保存入口一律
+                // 关闭：零写请求，原文只留在缓冲与草稿检查点里。
+                if lc_gate_ok {
+                    lc_gate_ok = false
+                    .writes_refused = .writes_refused + 1
+                    .save_note = "保存尚未接通（PLAN-044）——修改只在缓冲与草稿中，未写入磁盘"
+                    console_log("save-closed: plan-044 " + .tabs[j].path)
+                }
                 if lc_gate_ok {
                 var save_doc str = .tabs[j].doc_id
                 var save_erev int = .tabs[j].draft_erev
@@ -774,7 +925,7 @@ store EditorStore {
                         var back str = ""
                         var okb bool = true
                         try {
-                            back = read_wiki(.tabs[j].path).wait
+                            back = read_source(.tabs[j].path).wait
                         } catch (e) {
                             okb = false
                         }
@@ -841,7 +992,7 @@ store EditorStore {
                     var body str = ""
                     var ok bool = true
                     try {
-                        body = read_wiki(.tabs[i].path).wait
+                        body = read_source(.tabs[i].path).wait
                     } catch (e) {
                         ok = false
                     }
@@ -960,7 +1111,7 @@ store EditorStore {
                     var body str = ""
                     var ok bool = true
                     try {
-                        body = read_wiki(.reload_target_path).wait
+                        body = read_source(.reload_target_path).wait
                     } catch (e) {
                         ok = false
                     }
@@ -1252,6 +1403,8 @@ store EditorStore {
                 title: "未命名",
                 body: "",
                 original_body: "",
+                src_rev: 0,
+                src_ro: "",
                 dirty: false,
                 doc_id: "",
                 draft_erev: 0,
@@ -1473,7 +1626,12 @@ store EditorStore {
         // 一致 → 保持应用+如实标记（部分成功档如实已存——AC-08）。全部
         // 当前修订保存成功才 VM 退出。----
         .QuitSaveClose -> {
-            var fail bool = false
+            // PLAN-043：保存并退出的写入口同样在 044 接通前关闭（理由同
+            // Save）。保持应用、不写盘、关闭确认弹层。
+            var fail bool = true
+            .writes_refused = .writes_refused + 1
+            .save_note = "保存尚未接通（PLAN-044）——保持应用，未写入磁盘"
+            console_log("quit-save: closed until plan-044")
             var ks = .quit_keys.split("\u0001")
             var i int = 0
             while i < ks.len() {
@@ -1527,7 +1685,7 @@ store EditorStore {
                             if saved {
                                 var back str = ""
                                 try {
-                                    back = read_wiki(.tabs[f].path).wait
+                                    back = read_source(.tabs[f].path).wait
                                 } catch (e) {
                                     okb = false
                                 }
@@ -1819,6 +1977,8 @@ store EditorStore {
                         title: strip_ad(path),
                         body: body2,
                         original_body: body2,
+                        src_rev: 0,
+                        src_ro: "",
                         dirty: false,
                         doc_id: "",
                         draft_erev: 0,
@@ -2225,7 +2385,7 @@ store EditorStore {
                                 var nb str = ""
                                 var nok bool = true
                                 try {
-                                    nb = read_wiki(.tabs[f].path).wait
+                                    nb = read_source(.tabs[f].path).wait
                                 } catch (e) {
                                     nok = false
                                 }

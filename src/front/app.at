@@ -34,7 +34,7 @@ use bps.navigation.filetree.tree_icon: TreeIcon
 // themes` 声明使包可解析，本 use 把包内 pub 主题收进收集链；无此行 themes
 // 树不注册，design.theme/follow 宿主候选都会在 C-11 未注册拒绝）。
 use themes.themes: Auto
-use back.api: tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_wiki, lc_plan_b, lc_commit_b, resolve_wiki_link
+use back.api: tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_source, lc_plan_b, lc_commit_b, resolve_wiki_link
 
 style warn_label = "text-[12px] text-amber-400 mr-1"
 
@@ -1248,18 +1248,6 @@ fn movedir_preview_text(nodes List, src str, dst str) str {
     return ""
 }
 
-/// 编辑器空文种子内容（PLAN-039 T-02；SD-04）：trim(active_body)=="" →
-/// "# " + title（create_page_impl 新建页模板同款标题行形态）。显示层
-/// 种子——store 正文保持 "" 直到真实输入经 oninput 落 .Edit：单一正文
-/// 权威、零磁盘污染（未编辑空文读回/保存保持原字节）；引擎
-/// lastEmittedMd 以初始文档播种（EngineEditor.vue），挂载期 select 零
-/// 发射——种子不产生脏标。清空全文（serialize 落空白）同判回归种子。
-fn editor_content_of(body str, title str) str {
-    if body.trim() == "" {
-        return "# " + title
-    }
-    return body
-}
 
 /// 回收站条目路径抽取（PLAN-019 T-02；恢复全部循环的元素安全通道——
 /// handler 内模型 List 直索引未证，call-arg 形过桥[.ft_nodes →
@@ -1281,6 +1269,16 @@ fn dir_conflict_of(nodes List, src str, dst str) bool {
     return movedir_preview_text(nodes, src, dst) != ""
 }
 
+/// PLAN-043：源码控件值 = 完整原文，逐字节直通（computed 单函数调用形态）。
+fn source_of(body str) str {
+    return body
+}
+
+/// PLAN-043：预览实例身份。
+fn preview_key_of(key str, rev int) str {
+    return key + "#" + rev.str()
+}
+
 widget App {
     msg {
         Init, FtToggle(str), OpenFile(str), Reload,
@@ -1295,6 +1293,7 @@ widget App {
         ActBacklinks, LinksRefresh, OpenLink(str),
         MentionsRefreshOf(str), LinkifyGo(str),
         OpenWikiLink(str, str),
+        SrcEdit(str), ActSrcMode, ActSrcBack, PreviewFail(str, int, str), PreviewShown(str, int),
         FindEdit(str), FindRun, ActFindFiles, ActFindText, FindPick(str),
         QuickEdit(str), QuickPick(str), QuickConfirm, QuickCancel,
         CreateClick(str), CreateGo, CreateCancel,
@@ -1533,12 +1532,12 @@ widget App {
         // 合并钮条件 bool（同源派生——T-03 实勘：vm 弹层 content 流
         // `if <computed str> != ""` 整子树丢弃首例；bool computed 判别面）。
         movedir_conflict => dir_conflict_of(.ft_nodes, .movedir_src, .movedir_dst)
-        // 编辑器空文种子内容（PLAN-039 T-02；SD-04——editor_content_of
-        // 纯函数委托，D-33② 单函数调用形态；title 取 path_stem[页名不带
-        // 目录前缀——active_title 为 strip_ad 形含目录，实测
-        // "wiki/空页"]；依赖 = active_body/active_path 逐键重算，
-        // deldir_files_preview 输入随打随算同成本族）。
-        editor_content => editor_content_of(.store.active_body, path_stem(.store.active_path))
+        // 源码控件值（PLAN-043）= 活动文档完整原文。经 computed **单向**绑定：
+        // 控件每次变化走 .SrcEdit → store.Edit 判脏，视图不直写 store 字段。
+        editor_source => source_of(.store.active_body)
+        // 预览实例身份 = 文档 key + 修订：修订前进即换实例，旧实例的迟到
+        // 渲染随实例卸载而作废。
+        preview_key => preview_key_of(.store.preview_key, .store.preview_rev)
     }
 
     // —— actions 声明块（Plan 451 三源绑定：shortcut / toolbar 占位合成 /
@@ -1611,6 +1610,9 @@ widget App {
         // 闲]；不挂 enabled——无状态依赖可挂，D-24③ 同判）。
         action (id: "view.find-orphans", handler: .ActFindOrphans, title: "孤页清单", shortcut: "Ctrl+Shift+O",
                 checked_if: ".store.find_open && .store.find_mode == \"orphans\"")
+        // 源码 ⇄ 只读预览（PLAN-043）：预览只读快照，Ctrl+E 往返不动历史与光标。
+        action (id: "view.preview", handler: .ActSrcMode, title: "只读预览", icon: "eye", shortcut: "Ctrl+E",
+                enabled_if: ".store.tab_count > 0")
         action (id: "view.switch-tab", handler: .ActSwitchTab,  title: "切换 Tab", shortcut: "Ctrl+D")
         action (id: "view.reload",    handler: .Reload,    title: "重载",  icon: "refresh-cw",
                 enabled_if: ".store.tab_count > 0")
@@ -1709,6 +1711,7 @@ widget App {
                             menubar-checkbox-item (title: "悬空清单", checked: .store.find_open && .store.find_mode == "wanted", shortcut: "Ctrl+Shift+D") { onclick: .ActFindWanted }
                             // 孤页清单（PLAN-020——「悬空清单」后，§2.4 键位/菜单面）
                             menubar-checkbox-item (title: "孤页清单", checked: .store.find_open && .store.find_mode == "orphans", shortcut: "Ctrl+Shift+O") { onclick: .ActFindOrphans }
+                            menubar-item (title: "只读预览", icon: "eye", shortcut: "Ctrl+E", enabled: .store.tab_count > 0) { onclick: .ActSrcMode }
                             menubar-item (title: "切换 Tab", shortcut: "Ctrl+D") { onclick: .ActSwitchTab }
                             menubar-item (title: "重载", icon: "refresh-cw", shortcut: "F5", enabled: .store.tab_count > 0) { onclick: .Reload }
                             menubar-item (title: "待恢复草稿", icon: "history") { onclick: .RecoverOpen }
@@ -1833,25 +1836,52 @@ widget App {
                     }
                     col (style: "h-px w-full bg-border shrink-0")
 
-                    // —— 编辑区（autodown_editor；key 变即重挂载读 content:）——
-                    // PLAN-036 T-03：正文内链完整事件名消费（on "open-wiki-link"
-                    // 双参 = target + 可选目标锚点；引擎 emit 名 kebab 形）。
-                    // PLAN-039 T-02（SD-04）：空文输入起点 = 显示层种子——
-                    // content 绑定 editor_content computed（trim(active_body)
-                    // =="" 时 "# " + 页名[path_stem]，新建页模板同款标题行
-                    // 形态），store 正文保持 "" 直到真实输入经 oninput 落
-                    // .Edit——单一正文权威、零磁盘污染（未编辑空文读回/保存
-                    // 保持原字节）；引擎 lastEmittedMd 以初始文档播种
-                    //（EngineEditor.vue），挂载期 select 零发射，种子不产生
-                    // 脏标。清空全文（serialize 落空白）同判回归种子起点。
-                    // style 追加 tailwind 任意变体隐藏引擎动作栏假 Save 钮
-                    //（emit('save') 无消费假入口——SD-03；上游 showActions
-                    // 非 prop 维持分列，宿主隐藏为宿主呈现修复）。
+                    // —— 编辑区（PLAN-043：源码模式）——
+                    // .md/.ad 缺省以源码控件编辑**完整原文**：BOM、frontmatter、
+                    // 每行自己的行尾与末尾空行逐字节保留；输入新增行继承相邻行
+                    // 风格；撤销由控件历史完成，撤销后的文本同样经 .SrcEdit 回
+                    // store 按字节重算脏标。控件值经 computed 单向绑定，变化只走
+                    // .SrcEdit（原生与 Vue 两端同形）。
+                    // 无法解码的文档显式只读：readonly 取 store 的只读原因，原因
+                    // 文字显示在上方。
+                    // 旧富文本编辑器（autodown_editor + oninput 整文回写）自本
+                    // 计划起不再挂载——它改写行内语法与首尾空白（评估实录 §一），
+                    // 富文本回写归 052。
                     if .store.tab_count > 0 {
-                        autodown_editor (key: .store.active_key, final: true, style: "flex-1 w-full [&_.autodown-editor-actions]:hidden") {
-                            content: .editor_content
-                            oninput: .Edit
-                            on "open-wiki-link": .OpenWikiLink
+                        if .store.active_ro != "" {
+                            row (style: "h-7 px-3 items-center shrink-0") {
+                                text .store.active_ro { style: warn_label }
+                            }
+                        }
+                        if .store.preview_state == "error" {
+                            row (style: "h-7 px-3 items-center gap-2 shrink-0") {
+                                text (.store.preview_error + "——已回到源码") { style: warn_label }
+                                button (variant: "text", style: "h-6 px-2 text-[12px]") {
+                                    text "重试预览" {}
+                                    onclick: .ActSrcMode
+                                }
+                            }
+                        }
+                        row (style: "h-7 px-3 items-center gap-2 shrink-0") {
+                            button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground") {
+                                text "预览（只读）Ctrl+E" {}
+                                onclick: .ActSrcMode
+                            }
+                            if .store.preview {
+                                button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground") {
+                                    text "返回源码" {}
+                                    onclick: .ActSrcBack
+                                }
+                            }
+                        }
+                        code_editor (key: .store.active_key, lang: "markdown", readonly: .store.active_ro != "", show: .store.src_show, style: "flex-1 w-full") {
+                            content: .editor_source
+                            oninput: .SrcEdit
+                        }
+                        // 只读预览（PLAN-043）：只消费进入预览时的原文快照，
+                        // 没有任何输入或保存通道；实例按 key#rev 绑定。
+                        if .store.preview {
+                            autodown (key: .preview_key, content: .store.preview_src, final: true, style: "flex-1 w-full") {}
                         }
                     }
                     if .store.tab_count == 0 {
@@ -2776,7 +2806,7 @@ widget App {
                                 var sbody str = ""
                                 var sok bool = true
                                 try {
-                                    sbody = read_wiki(pth).wait
+                                    sbody = read_source(pth).wait
                                 } catch (e4) {
                                     sok = false
                                 }
@@ -2895,14 +2925,23 @@ widget App {
             }
         }
 
-        // INPUT_TEXT 全文回写 → store Edit（投影在 store 内重算）。
+        // 旧富文本编辑器的整文回写入口（PLAN-043 关闭）：该编辑器不再挂载，
+        // 原文只经源码控件的 .SrcEdit 进入 store。保留消息以兼容旧派发方，
+        // 但不写缓冲——测试也不得借此绕过控件直接派发整文。
         .Edit(text) -> {
-            store.Edit(text)
+            console_log("edit-ignored: legacy whole-text entry is closed (plan-043)")
         }
 
         .TabActivate(i) -> { store.TabActivate(i) }
         // 手动重载用户口（PLAN-030——F5/菜单/工具栏三入口共口薄委托；
         // 受保护流在 store，内部业务同步仍走 store.Reload 原边界）。
+        // —— 源码模式与只读预览（PLAN-043）：App 只做薄委托，策略在 store。
+        .SrcEdit(text) -> { store.SrcEdit(text) }
+        // Ctrl+E / 菜单「只读预览」/ 编辑区按钮：同一入口，往返切换。
+        .ActSrcMode -> { store.SrcToggle() }
+        .ActSrcBack -> { store.SrcMode("source") }
+        .PreviewFail(key, rev, reason) -> { store.PreviewFail(key, rev, reason) }
+        .PreviewShown(key, rev) -> { store.PreviewShown(key, rev) }
         .Reload -> { store.RequestReload() }
         .ReloadCancel -> { store.ReloadCancel() }
         .ReloadDiscard -> { store.ReloadDiscard() }
@@ -3170,7 +3209,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -3315,7 +3354,7 @@ widget App {
                                     var body2 str = ""
                                     var dok bool = true
                                     try {
-                                        body2 = read_wiki(tp).wait
+                                        body2 = read_source(tp).wait
                                     } catch (e2) {
                                         dok = false
                                     }
@@ -3676,7 +3715,7 @@ widget App {
                                     var body2 str = ""
                                     var rok bool = true
                                     try {
-                                        body2 = read_wiki(path).wait
+                                        body2 = read_source(path).wait
                                     } catch (e2) {
                                         rok = false
                                     }
@@ -3799,7 +3838,7 @@ widget App {
                         var body2 str = ""
                         var dok bool = true
                         try {
-                            body2 = read_wiki(r).wait
+                            body2 = read_source(r).wait
                         } catch (e2) {
                             dok = false
                         }
@@ -3926,7 +3965,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -4044,7 +4083,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -4289,7 +4328,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -4390,7 +4429,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -4500,7 +4539,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -4649,7 +4688,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -4746,7 +4785,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -4829,7 +4868,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }
@@ -4930,7 +4969,7 @@ widget App {
                 var cbody str = ""
                 var cokr bool = true
                 try {
-                    cbody = read_wiki(p0).wait
+                    cbody = read_source(p0).wait
                 } catch (e10) {
                     cokr = false
                 }

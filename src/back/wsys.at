@@ -95,6 +95,31 @@ pub fn read_body(path str) str {
     return body_of(File.read_text(resolve(path)))
 }
 
+/// 读完整原文（PLAN-043 T-01）：不做任何剖切——BOM、frontmatter、CRLF、
+/// 末尾空行逐字节直通。`read_body` 的调用面（索引/链接/磁盘改写）不变。
+pub fn source_text(path str) str {
+    return File.read_text(resolve(path))
+}
+
+/// 原文可读状态（PLAN-043 T-01）。`File.read_text` = read_to_string 的
+/// unwrap_or_default：非 UTF-8 文件与 0 字节文件都回空串——旧保存链把前者
+/// 当成空文档，保存即清空文件。这里以字节数区分：元数据读不到 →
+/// not-found；0 字节 → ok；非空却读不出文本 → undecodable。
+pub fn source_state_of(path str) str {
+    var full str = resolve(path)
+    var size int = File.size(full)
+    if size < 0 {
+        return "not-found"
+    }
+    if size == 0 {
+        return "ok"
+    }
+    if File.read_text(full).len() == 0 {
+        return "undecodable"
+    }
+    return "ok"
+}
+
 /// 首行已确认为界符后的 body 提取（body_of/read_body 同通道）。
 fn body_after_open(text str) str {
     var p1 = util.split_once(text, "\n---\n")
