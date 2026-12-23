@@ -4,8 +4,8 @@ status: execution_done
 feature_name: 定义两种格式的原文范围与保真样本
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-23T10:55:00Z
-plan_revision: 3
+updated_at: 2026-12-23T11:10:00Z
+plan_revision: 4
 current_step: 3
 total_steps: 5
 depends_on: [PLAN-041]
@@ -210,3 +210,32 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   `042-engine-corpus` 19/19 (0.771 s). Engine: TS 124/124, Rust
   `source-map-042 check` 25 cases / 559 + 17 assertions, crate `cargo test`
   10/10 binaries. **Pending**: T-04 re-review, T-05 merge.
+
+- 2026-12-23T11:00:00Z · `stage: review` · PLAN-042 r3 · `outcome: needs_fix` ·
+  `review_scope: final` · same independent reviewer at auto-jade `1faca4d`,
+  auto-down `9a574fe`, auto-ui `79fc35b4`, all clean. F-01, F-03, F-04, F-05
+  closed / correctly handed off; 59/59 fuzz answers byte-identical; selector
+  5/5 (max 2.15 s). **F-02R (medium, residual of F-02)** — the fence tests
+  used the ABSOLUTE indent and never removed a blockquote marker, so four
+  CommonMark-valid shapes still reported a link inside code on both ends:
+  a fence 2–3 columns past a list item's content column (`- item\n    \`\`\`md…`),
+  the same in a nested list, in an ordered list (`10. item`), and any fence in
+  a blockquote (`> \`\`\`md`). The corpus could not see this class: the
+  independent fence regex also only strips column-0 fences (noted for 057).
+
+- 2026-12-23T11:10:00Z · `stage: work` · PLAN-042 r4 · `outcome: pass` ·
+  repair 2 (no new scope). auto-down `767f978`, auto-jade `ef460f6`; auto-ui
+  unchanged `79fc35b4` (its test re-run: 1 passed, 0.68 s). **F-02R**: a row
+  is read after one blockquote marker (`unquote`) and relative to the
+  container's content column — a fence opens and closes at most 3 columns
+  past it; README states the two safe-direction approximations (tab = 4
+  columns; `1.item` without a blank). Directed inputs 26–28 added with
+  byte-anchored expectations (list fence at +2, blockquote fence, nested list
+  fence); `cases.json` wording (F-04 residue). `node scripts/editor-check.mjs
+  --plan 042` 5/5 — `042-v01-fixtures` 1684/1684 (0.053 s), `042-v01-parity`
+  2376/2376 (1.104 s; directed 493, page 726, readme 496, body 654; 116
+  answers byte-identical), `042-v02-roundtrip` 113/113 (0.908 s),
+  `042-v03-reject` 233/233 (2.294 s), `042-engine-corpus` 19/19 (0.783 s).
+  Engine: TS 136/136, Rust `source-map-042 check` 28 cases / 628 + 17
+  assertions, crate `cargo test` 10/10 binaries. **Pending**: T-04 re-review,
+  T-05 merge.
