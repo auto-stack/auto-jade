@@ -19,6 +19,20 @@
 | D-039-4 | **probe 三件静默环境补跑**（readiness §8／validation §5 行动项）：环境事件失效族，基线对照（git stash 还原 038 同崩）已排除与本仓改动无涉 | 静默环境（无并行负载窗）复跑全案通过 | 本仓执行者 |
 | D-039-5 | **上游 auto.exe 挂起/abort 跟踪**：根因域=上游 iced/VM 事件循环（D-45② 族），已转 auto-lang（8ac54d8＋docs/upstream/2026-10-10-draft-settle-race-rootcause.md 交接件） | 上游修复版本落地后于最终候选重验（并入 D-039-1） | auto-lang |
 
+## PLAN-043 源码编辑与只读预览遗留（2026-12-23 merge 时沉淀）
+
+来源：[docs/plans/archived/043-source-editor-and-preview.md](plans/archived/043-source-editor-and-preview.md)（终审 pass @auto-jade `0025527` / auto-ui `e9d9443b`；落地 auto-jade `1d3180b`、auto-ui `41c61091`）。不影响已交付判据。
+
+| # | 项 | 现状 | 重入条件 | owner | 验证口径 |
+| --- | --- | --- | --- | --- | --- |
+| D-043-1 | 保存与退出存盘关闭 | Save、QuitSaveClose 只计数拒绝（`writes_refused`）；编辑只在缓冲与草稿检查点里 | PLAN-044 接通带版本保存 | auto-jade | 044 的保存用例；`writes_refused` 归零路径 |
+| D-043-2 | 预览无错误位置 | `PreviewFail`/`PreviewShown` 没有生产者，票据协议只经宿主用例验证 | auto-down 渲染器回报错误位置时 | auto-down → auto-jade | 注入失败的回执让宿主回到源码并给重试提示 |
+| D-043-3 | 文件树不打开 `.md` | 样本以 `.ad` 名验证；`.md` 行点击无动作 | PLAN-046 | auto-jade | 桌面用例改回原名 |
+| D-043-4 | 编辑器内双链导航移除 | 富文本编辑器不再挂载，预览只发 `bookselect`，本仓未绑定 | 预览导航接线时 | auto-jade | 预览内点击双链打开目标 |
+| D-043-5 | 行尾与撤销的近似 | 混合行尾文件“合并行”的撤销恢复相邻行尾；原生 vi 模式 Enter 仍 LF；Vue 轨快速连击并为一个历史组；DOM 中孤立 CR 显示为换行 | 出现真实文档命中 | auto-ui | `tests/default-editor/043` 的对应样本 |
+| D-043-6 | 读不出的文件统称“不是 UTF-8 文本” | 权限错误等也显示同一原因（偏只读一侧） | 出现非编码类读取失败 | auto-jade | `source_state` 区分状态 |
+| D-043-7 | 桌面用例的环境前提 | AV 真键用例要求 X 显示上唯一 AutoJade 窗口；工具二进制、后端、Vue 生成是显式准备；load 高时 AV 启动到 17 s | 057 平台矩阵 | auto-jade | `--desktop-only` 复跑 |
+
 ## PLAN-042 原文位置层遗留（2026-12-23 merge 时沉淀）
 
 来源：[docs/plans/archived/042-source-ranges-and-fixtures.md]（终审 pass
