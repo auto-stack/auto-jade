@@ -115,32 +115,37 @@ export async function ensureAv(setId, files) {
   fs.mkdirSync(path.join(ws, 'wiki'), { recursive: true })
   for (const f of files) fs.writeFileSync(path.join(ws, 'wiki', f.name), f.bytes)
   const log = path.join(RUNTIME, `av-${setId}.log`)
-  const fd = fs.openSync(log, 'w')
-  const child = spawn(process.env.AUTO, ['run', '-r', 'av'], {
-    cwd: REPO,
-    detached: true,
-    stdio: ['ignore', fd, fd],
-    env: { ...process.env, DISPLAY, AUTO_JADE_WORKSPACE: ws },
-  })
-  fs.closeSync(fd)
-  child.unref()
   const tail = () => fs.readFileSync(log, 'utf8').slice(-1500)
   let window = null
-  for (const till = Date.now() + 90000; Date.now() < till; ) {
-    if (child.exitCode !== null) break
-    window = windowId()
-    if (window) break
-    await sleep(250)
-  }
-  if (!window) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    killTree({ pid: child.pid })
-    killTree({ pid: child.pid })
-    console.error(`[043] preparation failed: the AV window did not open (log: ${path.relative(REPO, log)})`)
-    console.error(tail())
-    process.exit(3)
+  let child = null
+  for (let attempt = 1; attempt <= 2 && !window; attempt++) {
+    const fd = fs.openSync(log, 'w')
+    child = spawn(process.env.AUTO, ['run', '-r', 'av'], {
+      cwd: REPO,
+      detached: true,
+      stdio: ['ignore', fd, fd],
+      env: { ...process.env, DISPLAY, AUTO_JADE_WORKSPACE: ws },
+    })
+    fs.closeSync(fd)
+    child.unref()
+    for (const till = Date.now() + 90000; Date.now() < till; ) {
+      if (child.exitCode !== null) break
+      window = windowId()
+      if (window) break
+      await sleep(250)
+    }
+    if (!window) {
+      killTree({ pid: child.pid })
+      // Right after the backend was rebuilt (tools/prepare-backend.mjs) the
+      // first boot refuses with this message; the next one succeeds.
+      const rebuilt = tail().includes('assembly changed during the build')
+      if (!rebuilt || attempt === 2) {
+        console.error(`[043] preparation failed: the AV window did not open (log: ${path.relative(REPO, log)})`)
+        console.error(tail())
+        process.exit(3)
+      }
+      for (const till = Date.now() + 8000; Date.now() < till && windows().length; ) await sleep(200)
+    }
   }
   await sleep(2500) // first layout settle; the first clicks right after the window appears get lost
   // A window of a previous session that has not gone yet must not be mistaken
@@ -150,7 +155,6 @@ export async function ensureAv(setId, files) {
     try {
       process.kill(-child.pid, 'SIGTERM')
     } catch {}
-    killTree({ pid: child.pid })
     killTree({ pid: child.pid })
     console.error(`[043] preparation failed: ${now.length} AutoJade window(s) on DISPLAY=${DISPLAY}; close the others or wait for them to exit`)
     process.exit(3)
