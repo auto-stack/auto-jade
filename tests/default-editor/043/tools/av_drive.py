@@ -22,6 +22,8 @@ Step ops (all optional fields except `op`):
   shot    name                     screenshot of the window
   click   x, y
   pause   seconds                  just wait
+  markui  x, y, w, h               remember a screen region of the window
+  waitui  x, y, w, h               block until that region differs from the mark
 
 Any step may carry `name` (copied into the report) and `path`.
   file    path                     record the file bytes only
@@ -35,6 +37,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from Xlib import X  # noqa: E402
 from xinput import Window  # noqa: E402
 
 FOLDER_Y = 130      # the workspace's single folder row
@@ -112,9 +115,20 @@ def main():
     a = ap.parse_args()
     steps = json.load(open(a.steps))
     os.makedirs(a.shots, exist_ok=True)
-    w = Window(os.environ.get('DISPLAY', ':99'))
+    w_ = Window(os.environ.get('DISPLAY', ':99'))
+    w = w_
     report = {'steps': [], 'workspace': a.workspace}
     base = {}  # path → the record files present when the last step on it began
+    marks = {}  # (x, y, w, h) → mean colour of the region when marked
+
+    def region(x, y, w, h):
+        g = w_.w.get_geometry()
+        raw = w_.w.get_image(x, y, min(w, g.width - x), min(h, g.height - y), X.ZPixmap, 0xffffffff)
+        w_.flush()
+        data = bytes(raw.data)
+        n = w * h
+        return (sum(data[2::4]) / n, sum(data[1::4]) / n, sum(data[0::4]) / n)
+
 
     def begin(path):
         if path:
@@ -184,6 +198,19 @@ def main():
             rec['path'] = step['path']
         elif step['op'] == 'shot':
             rec['shot'] = w.shot(os.path.join(a.shots, step['name'] + '.png'))
+        elif step['op'] == 'markui':
+            marks[(step['x'], step['y'], step['w'], step['h'])] = region(step['x'], step['y'], step['w'], step['h'])
+        elif step['op'] == 'waitui':
+            # UI state has no host record (entering the preview writes none):
+            # wait until the marked region of the window changed.
+            key_ = (step['x'], step['y'], step['w'], step['h'])
+            before = marks[key_]
+            till = time.time() + step.get('timeout', 5.0)
+            after = region(*key_)
+            while time.time() < till and max(abs(a - b) for a, b in zip(before, after)) < 6:
+                time.sleep(0.05)
+                after = region(*key_)
+            rec['changed'] = max(abs(a - b) for a, b in zip(before, after)) >= 6
         elif step['op'] == 'pause':
             time.sleep(step['seconds'])
         elif step['op'] == 'click':

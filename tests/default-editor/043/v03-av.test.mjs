@@ -34,8 +34,11 @@ const steps = [
   { op: 'type', text: 'X', path: A, name: 'a-type' },
   { op: 'wait', path: A, name: 'a-typed' },
   { op: 'grab', path: A, name: 'a-typed-grab' },
-  // Preview (read-only snapshot), Save attempted from the preview.
+  // Preview (read-only snapshot), Save attempted from the preview. Entering
+  // writes no host record, so wait for the bar to show the "返回源码" button.
+  { op: 'markui', x: 405, y: 70, w: 90, h: 24, path: A, name: 'a-mark-preview' },
   { op: 'key', keys: ['e+ctrl'], path: A, name: 'a-preview' },
+  { op: 'waitui', x: 405, y: 70, w: 90, h: 24, path: A, name: 'a-preview-shown' },
   { op: 'shot', name: `${CASE}-a-preview` },
   { op: 'type', text: 'Q', path: A, name: 'a-type-in-preview' },
   { op: 'pause', seconds: 0.4, path: A, name: 'a-preview-pause' },
@@ -65,11 +68,13 @@ const steps = [
   // Edit again, toggle the preview both ways, then undo: the toggle kept the history.
   { op: 'type', text: 'Y', path: A, name: 'a-type-2' },
   { op: 'wait', path: A, name: 'a-typed-2' },
+  { op: 'markui', x: 405, y: 70, w: 90, h: 24, path: A, name: 'a-mark-preview-2' },
   { op: 'key', keys: ['e+ctrl'], path: A, name: 'a-preview-2' },
-  { op: 'pause', seconds: 0.3, path: A, name: 'a-preview-2-pause' },
+  { op: 'waitui', x: 405, y: 70, w: 90, h: 24, path: A, name: 'a-preview-2-shown' },
   { op: 'grab', path: A, name: 'a-preview-2-grab' },
+  { op: 'markui', x: 405, y: 70, w: 90, h: 24, path: A, name: 'a-mark-source-2' },
   { op: 'key', keys: ['e+ctrl'], path: A, name: 'a-source-2' },
-  { op: 'pause', seconds: 0.4, path: A, name: 'a-source-2-pause' },
+  { op: 'waitui', x: 405, y: 70, w: 90, h: 24, path: A, name: 'a-source-2-shown' },
   { op: 'shot', name: `${CASE}-a-back-to-source` },
   { op: 'grab', path: A, name: 'a-source-2-grab' },
   // A person clicks back into the editor before using it again.
@@ -89,6 +94,8 @@ try {
   r.eq(report.steps.length, steps.length, 'driver: every step ran')
   r.check(report.steps.filter((s) => s.op === 'open').every((s) => s.opened), 'driver: every document finished opening', JSON.stringify(report.steps.filter((s) => s.op === 'open').map((s) => s.opened)))
   // A edited.
+  r.eq(one('a-preview-shown')?.changed, true, 'A: the preview is on (the bar changed) before anything is typed')
+  r.eq(one('a-source-2-shown')?.changed, true, 'A: back in source (the bar changed) before the next key')
   r.eq(lastOrig(one('a-typed-grab')), A0, 'A: saved source as loaded')
   r.eq(lastBody(one('a-typed-grab')), A1, 'A: X typed at the start')
   r.eq(records('a-typed')[0]?.kind, 'checkpoint', 'A: one checkpoint for the edit')
