@@ -25,7 +25,7 @@ touched_goals:
 
 **auto-jade 牵头。** 输入、撤销和预览切换仅影响用户指定的原文。
 
-前置为 [042](042-source-ranges-and-fixtures.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-043)移交。
+前置为 [042](042-source-ranges-and-fixtures.md) 的交付回执。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-043)移交。
 
 ## 1. 目标
 
@@ -50,7 +50,7 @@ Auto Store、AutoUI CodeEditor、Vue、AutoDown 解析与渲染。文中路径�
 
 `src/back/wsys.at::read_body` 与 `src/front/editor_store.at` 的 `Edit(str)` 使用正文。原生 `emit_seg` 会丢行内语法，Vue 编辑会改写首尾空白。`ace_node_desktop/widgets/resources.rs` 有 `on_change: None` 路径。
 
-只交付源码编辑、撤销和预览，富文本回写等 052。044 前用隔离副本，禁止将新缓冲交给旧写接口。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-043)及[editor-safety](../specs/editor-safety.md)、[editor-host-capabilities](../specs/editor-host-capabilities.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+只交付源码编辑、撤销和预览，富文本回写等 052。044 前用隔离副本，禁止将新缓冲交给旧写接口。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-043)及[editor-safety](../../specs/editor-safety.md)、[editor-host-capabilities](../../specs/editor-host-capabilities.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
 
 ## 5. 详细设计
 
@@ -67,7 +67,7 @@ Auto Store、AutoUI CodeEditor、Vue、AutoDown 解析与渲染。文中路径�
 
 ## 6. 测试设计
 
-**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](../057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
 沿用 041 拟建选择器。work 在 `tests/default-editor/043/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 043` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 043 --desktop-only` 串行核验 V-01 的单次原生真键与 V-03 的模式切换。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证已执行，结果见 §9（work）。
 
@@ -148,7 +148,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
   **无关的主检出改动（未触碰，告知 owner）**：auto-ui 主检出有 77 个文件的未提交改动；auto-lang 主检出 `Cargo.lock` 未提交。
 
-- 2026-12-23T08:30:00Z · `stage: review` · PLAN-043 r1 · `outcome: pass` · `review_scope: final` · `next: merge`（T-05）。独立终审（与实现分离的评审上下文）在 auto-jade `0025527` / auto-ui `e9d9443b` 上完成，两树干净；正式评审 [PLAN-043-review.md](../reviews/PLAN-043-review.md)（文档提交 `d929c12`）。评审自行重跑无头 7/7，并做了两组反例（LF 规范化会让逐字节检查点判据失败；`write_wiki` 一次即被零写请求判据捕获）。无阻断缺陷；三项非阻断观察：O-1 回执数字口径（本条已更正：AV 准备约 17 s/案，AV 本体 4.5–8.7 s）；O-2 `SrcToggle` 处理器沿用基线已有的无枚举处理器形态；O-3 任何读不出的非空文件都显示“不是 UTF-8 文本”的原因（偏只读一侧）。
+- 2026-12-23T08:30:00Z · `stage: review` · PLAN-043 r1 · `outcome: pass` · `review_scope: final` · `next: merge`（T-05）。独立终审（与实现分离的评审上下文）在 auto-jade `0025527` / auto-ui `e9d9443b` 上完成，两树干净；正式评审 [PLAN-043-review.md](../../reviews/PLAN-043-review.md)（文档提交 `d929c12`）。评审自行重跑无头 7/7，并做了两组反例（LF 规范化会让逐字节检查点判据失败；`write_wiki` 一次即被零写请求判据捕获）。无阻断缺陷；三项非阻断观察：O-1 回执数字口径（本条已更正：AV 准备约 17 s/案，AV 本体 4.5–8.7 s）；O-2 `SrcToggle` 处理器沿用基线已有的无枚举处理器形态；O-3 任何读不出的非空文件都显示“不是 UTF-8 文本”的原因（偏只读一侧）。
 
 - 2026-12-23T09:40:00Z · `stage: merge` · PLAN-043 r1 · checkpoints `prepared` / `landed` · 进行中。auto-ui `master` 已被另一会话变基（`61ba000e` 不再在 master 上，041/042 的等价补丁已在）：仅把本案三个提交变基到 `6f58e89a`，`git range-diff` 三项全为 `=`。变基使证据失效，已在新依赖面上重取：auto-ui-tool 重建（sha256 前缀 `c702de05eda2096d`）、原生测试二进制、后端、Vue 生成（vue-tsc 通过）；`node scripts/editor-check.mjs --plan 043` 7/7、`--desktop-only` 22/22，日志在 `plan-artifacts/plan-043/evidence/editor-check-043-{headless,desktop}.log`。兄弟检出随主检出对齐：auto-parser `c0136aa`（新增依赖）、auto-lang `b41a10923`、auto-down `c4c9e89`。
 
