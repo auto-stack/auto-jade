@@ -275,3 +275,21 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   whose tree is identical to auto-down `master`. Log:
   `plan-artifacts/plan-042/evidence/landed-main-selector.log`. Batch
   regression: deferred to PLAN-057 per the series rule.
+
+- 2026-12-23T12:10:00Z · `stage: merge` · PLAN-042 r4 · checkpoints
+  `archived` / `cleaned` · `outcome: pass`. Archive commit auto-jade `6102051`:
+  plan moved here (`status: archived`, `completion_kind: delivered`, 5/5
+  steps), links re-based and checked, roadmap row 042 → archived/delivered
+  with "下一项 043", `docs/README.md` header, 043's links, ARCHITECTURE
+  note, parity-ledger v47 (SD-4201), DEBTS.md D-042-1..7, spec §1.6 evidence
+  column (inputs 26–28). Cleanup: every worktree tip verified an ancestor of
+  its default branch (auto-jade `main`, auto-down `master`, auto-ui `master`),
+  all trees clean; groups `/home/zpm/.codex/worktrees/jade-042` and
+  `jade-042-tool` removed with the merged branches (the auto-ui branch needed
+  `-D`: its default checkout is on `spark-desktop-parity`, which does not
+  contain master). Scratch `plan-artifacts/plan-042`: 68315 files /
+  40,262,808,264 bytes of disposable build output removed (0.63 s); kept 58
+  files / 1,757,410 bytes (logs, `evidence/`, `repro/`, generator scripts,
+  `tools/legacy-trans` source + `RECREATE.md`; binary sha256 `2e492685…`).
+  Retention registry updated (`status: cleaned`). Untouched: the auto-ui,
+  auto-lang and auto-web main checkouts with their own uncommitted work.
