@@ -196,6 +196,14 @@ def lit(data: bytes, s: str) -> int:
     return i
 
 
+def row(d: bytes, literal: str, last: bool = False) -> list:
+    """A whole source row (found by its literal text) as one code segment."""
+    i = d.rfind(literal.encode()) if last else d.find(literal.encode())
+    if i < 0:
+        raise SystemExit(f"row not found: {literal!r}")
+    return ["code", i, i + len(literal.encode()), 0, 0, ""]
+
+
 def sub(d: bytes, old: str, new: str, name: str) -> dict:
     """A replacement edit anchored on the literal bytes being replaced."""
     i = lit(d, old)
@@ -254,6 +262,11 @@ DIR = {
     "18-yaml-unclosed.ad": lambda d: {"segments": [L(d, "[l](u)")], "edits": [sub(d, "[l](u)", "[k](w)", "no front matter without a closing row")]},
     "19-setext.ad": lambda d: {"segments": [], "edits": [sub(d, "标题 setext", "Title", "setext title text")]},
     "20-tabs-brackets.ad": lambda d: {"segments": [], "edits": [sub(d, "[ref]", "[x]", "reference-style bracket is plain text")]},
+    "21-feff-row.ad": lambda d: {"segments": [L(d, "[b](c)")], "edits": [sub(d, "[b](c)", "[k](w)", "link on the row after a FEFF row")]},
+    "22-feff-wikilink.ad": lambda d: {"segments": [L(d, "[[\ufeff首页]]", "wiki_link", "\ufeff首页")], "edits": [sub(d, "首页", "写作示例", "wiki target after an embedded FEFF")]},
+    "23-list-fence.ad": lambda d: {"segments": [row(d, "  ```md"), row(d, "  [not](a)"), row(d, "  ```", last=True)], "edits": [sub(d, "item", "ENTRY", "list item text outside the nested fence")]},
+    "24-list-indented-code.ad": lambda d: {"segments": [row(d, "      [not](a)")], "edits": [sub(d, "item", "ENTRY", "list item text outside the indented code")]},
+    "25-bom-unknown-ext.ad": lambda d: {"bomBytes": 3, "segments": [["unknown", 0, len("\ufeff$unknown(x: 1)".encode()), 0, 0, ""], L(d, "[l](u)")], "edits": [sub(d, "[l](u)", "[k](w)", "link after a BOM-prefixed unknown extension row")]},
 }
 
 

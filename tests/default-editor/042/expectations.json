@@ -493,6 +493,146 @@
      "before": "[ref]"
     }
    ]
+  },
+  "21-feff-row.ad": {
+   "bytes": 13,
+   "sha256": "cf15cafde9356ca24b75995c8e9212e5c3bf903a23cda1f78f25e6099bdf3207",
+   "segments": [
+    [
+     "md_link",
+     6,
+     12,
+     10,
+     11,
+     "c"
+    ]
+   ],
+   "edits": [
+    {
+     "name": "link on the row after a FEFF row",
+     "start": 6,
+     "end": 12,
+     "text": "[k](w)",
+     "before": "[b](c)"
+    }
+   ]
+  },
+  "22-feff-wikilink.ad": {
+   "bytes": 14,
+   "sha256": "3b77e2f668133be561543aa8e1da6456572b5ebb6ddc656c4aec7e714e45ca00",
+   "segments": [
+    [
+     "wiki_link",
+     0,
+     13,
+     2,
+     11,
+     "﻿首页"
+    ]
+   ],
+   "edits": [
+    {
+     "name": "wiki target after an embedded FEFF",
+     "start": 5,
+     "end": 11,
+     "text": "写作示例",
+     "before": "首页"
+    }
+   ]
+  },
+  "23-list-fence.ad": {
+   "bytes": 32,
+   "sha256": "cfe36134a63fd58eb24e85e6b4aab7e3ac1ee152148ec830c33adff1bdf8edea",
+   "segments": [
+    [
+     "code",
+     7,
+     14,
+     0,
+     0,
+     ""
+    ],
+    [
+     "code",
+     15,
+     25,
+     0,
+     0,
+     ""
+    ],
+    [
+     "code",
+     26,
+     31,
+     0,
+     0,
+     ""
+    ]
+   ],
+   "edits": [
+    {
+     "name": "list item text outside the nested fence",
+     "start": 2,
+     "end": 6,
+     "text": "ENTRY",
+     "before": "item"
+    }
+   ]
+  },
+  "24-list-indented-code.ad": {
+   "bytes": 22,
+   "sha256": "ae6441e698f08bfa53f9ea00c424151b3f2eb02e0b139003d13583b6cb1b0a43",
+   "segments": [
+    [
+     "code",
+     7,
+     21,
+     0,
+     0,
+     ""
+    ]
+   ],
+   "edits": [
+    {
+     "name": "list item text outside the indented code",
+     "start": 2,
+     "end": 6,
+     "text": "ENTRY",
+     "before": "item"
+    }
+   ]
+  },
+  "25-bom-unknown-ext.ad": {
+   "bytes": 25,
+   "sha256": "8901d2df70d62cf4786e38907592711d7a287966ba97e09e57ffb912f60ac8f6",
+   "bomBytes": 3,
+   "segments": [
+    [
+     "unknown",
+     0,
+     17,
+     0,
+     0,
+     ""
+    ],
+    [
+     "md_link",
+     18,
+     24,
+     22,
+     23,
+     "u"
+    ]
+   ],
+   "edits": [
+    {
+     "name": "link after a BOM-prefixed unknown extension row",
+     "start": 18,
+     "end": 24,
+     "text": "[k](w)",
+     "before": "[l](u)"
+    }
+   ]
   }
  },
  "pages": {

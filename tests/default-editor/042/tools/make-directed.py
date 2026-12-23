@@ -52,6 +52,14 @@ FILES = [
     ("19-setext.ad", "标题 setext\n===\n\n段一  \n段二\n\n---\n\n尾段\n".encode()),
     # 20 tabs, reference-like bracket, autolink-ish angle form
     ("20-tabs-brackets.ad", b"-\t[ref][1]\n- <https://angle.example/p>\n\n[1]: https://ref.example/\n"),
+    # 21-22 U+FEFF away from offset 0 (review F-01): both targets must agree
+    ("21-feff-row.ad", "a\n\ufeff\n[b](c)\n".encode()),
+    ("22-feff-wikilink.ad", "[[\ufeff首页]]\n".encode()),
+    # 23-24 code nested in a list item (review F-02): fence / 6-space indent
+    ("23-list-fence.ad", b"- item\n  ```md\n  [not](a)\n  ```\n"),
+    ("24-list-indented-code.ad", b"- item\n      [not](a)\n"),
+    # 25 BOM + unknown extension on the first row, then a real link
+    ("25-bom-unknown-ext.ad", BOM + b"$unknown(x: 1)\n[l](u)\n"),
 ]
 
 

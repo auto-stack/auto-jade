@@ -80,6 +80,26 @@
   "20-tabs-brackets.ad": {
    "bytes": 66,
    "sha256": "f87d22da557184cc1d9944df74551aeb4c39f56eef19c8f33c772cce1203249a"
+  },
+  "21-feff-row.ad": {
+   "bytes": 13,
+   "sha256": "cf15cafde9356ca24b75995c8e9212e5c3bf903a23cda1f78f25e6099bdf3207"
+  },
+  "22-feff-wikilink.ad": {
+   "bytes": 14,
+   "sha256": "3b77e2f668133be561543aa8e1da6456572b5ebb6ddc656c4aec7e714e45ca00"
+  },
+  "23-list-fence.ad": {
+   "bytes": 32,
+   "sha256": "cfe36134a63fd58eb24e85e6b4aab7e3ac1ee152148ec830c33adff1bdf8edea"
+  },
+  "24-list-indented-code.ad": {
+   "bytes": 22,
+   "sha256": "ae6441e698f08bfa53f9ea00c424151b3f2eb02e0b139003d13583b6cb1b0a43"
+  },
+  "25-bom-unknown-ext.ad": {
+   "bytes": 25,
+   "sha256": "8901d2df70d62cf4786e38907592711d7a287966ba97e09e57ffb912f60ac8f6"
   }
  },
  "readmes": {

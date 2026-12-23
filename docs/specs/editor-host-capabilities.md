@@ -71,13 +71,13 @@
 
 | 面 | 事实 | 证据 |
 | --- | --- | --- |
-| 坐标 | **已供给**：所有偏移为整份 UTF‑8 文件的字节偏移（首字节为 0），区间半开 `[start, end)`；BOM 计入偏移但不可落入编辑区；CRLF 按实存宽度计 | `tests/default-editor/042/v01-parity.test.mjs`（50 份输入两端应答逐字节相同） |
-| 语法段 | **已供给**：`md_link` / `md_image` / `wiki_link`（带 target 及其字节区间）、`code`（行内、围栏、缩进、mermaid、math）、`escape`、`unknown`（YAML 头、表格属性行、未知 `$ext(` 行）。代码与转义内不产生可改写链接 | `v02-roundtrip.test.mjs` |
+| 坐标 | **已供给**：所有偏移为整份 UTF‑8 文件的字节偏移（首字节为 0），区间半开 `[start, end)`；BOM 计入偏移但不可落入编辑区；CRLF 按实存宽度计 | `tests/default-editor/042/v01-parity.test.mjs`（55 份输入两端应答逐字节相同） |
+| 语法段 | **已供给**：`md_link` / `md_image` / `wiki_link`（带 target 及其字节区间）、`code`（行内、围栏、缩进、mermaid、math）、`escape`、`unknown`（YAML 头、表格属性行、未知 `$ext(` 行）。代码（含列表项内嵌套的围栏与缩进代码）与转义内不产生可改写链接 | `v02-roundtrip.test.mjs`、定向输入 23/24 |
 | 版本 | **已供给**：每份文档带内容版本（字节长度＋两个码点多项式哈希），补丁携带其所基于的版本 | `v03-reject.test.mjs` |
 | 不可信范围 | **已供给**：旧修订、越界、切进码点、BOM 区、重叠——**整批拒绝**并列出原因，文件与修订不变；合法编辑与非法编辑混批时不部分生效。`invertPatches` 逐字节还原 | `v03-reject.test.mjs`（15 拒绝批 / 6 接受批） |
-| 不可定位状态 | **已供给**：`parseSourceMap` 返回 `locatable` 与 `errors`；行映射不一致时 `locatable=false`，调用者须切到源码 | 引擎语料（`042-engine-corpus`） |
+| 不可定位状态 | **已供给（防御位）**：`parseSourceMap` 返回 `locatable` 与 `errors`；行映射不一致时 `locatable=false`，调用者须切到源码。当前解析器的行映射与输出逐行同步，该分支不可达，只作未来变更的保险 | 代码审读（`source_map.at` `parseSourceMap`）；无语料可触发 |
 | 索引转换点 | **唯一转换点**：`unitOffsetOfByte(text, byteOffset)` 返回宿主索引（TS 为 UTF‑16 单元，Rust 为标量）。Rust 目标上它与 `str::is_char_boundary` 在每个偏移一致 | `042-engine-corpus`；auto-ui `autodown_editor/core.rs` 的 `plan042_real_cursors_select_the_same_source_fragment` |
-| 两种口径 | 14 页完整样例（保留 YAML）与评估时的 13 篇去头正文分别通过；评估记录的「只改一个字」失败（原生 0/13、Vue 1/13）是编辑内核回写路径的问题，由 [043](../plans/043-source-editor-and-preview.md) 起以本坐标层替换 | `v01-parity`（directed 344 / page 726 / readme 496 / body 654 断言） |
+| 两种口径 | 14 页完整样例（保留 YAML）与评估时的去头正文（14 篇，13 篇非空）分别通过；评估记录的「只改一个字」失败（原生 0/13、Vue 1/13）是编辑内核回写路径的问题，由 [043](../plans/043-source-editor-and-preview.md) 起以本坐标层替换 | `v01-parity`（directed 436 / page 726 / readme 496 / body 654 断言） |
 | 未覆盖 | 宿主（`src/front`、`src/back`）**尚未消费**本层：保存链仍以编辑器发出的全文为准；真实窗口内的光标/选区接线、IME、Wayland/Windows 未验 | 见 §3 |
 
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
@@ -88,7 +88,7 @@
 4. **链接身份**：链接事件 target 消费现行四级解析（link_index target_path 逐路径），title/alias 不成为路径身份；`OpenLink(path)` 是开档口——不得将未解析 title 拼 `.ad` 直开或重写磁盘；缺页走既有悬空确认面，外链/白名单规则独立裁决。
 5. **位置语义**：块聚焦≠caret 行列；开页≠定位成功；data-block-id 块域与 getBlockMap 为公开坐标域，caret/选区偏移单位与挂载世代稳定域在供给落地前不预设。
 6. **show_actions 边界（PLAN-039 刷新）**：A-2 真消费 prop 供给前，`:show-actions` 仍非行为开关（attr 透传）；宿主已按「宿主呈现修复」路线经编辑器根类 CSS 隐藏动作栏（editor-host-capabilities §1.1 ③行——不冒称上游组件供给，上游缺口分列维持）。控制动作栏与可靠接入两路线仍须上游供给真实验证后裁决；在 A-1 身份供给前 @save 消费接线维持禁止。
-7. **原文位置（PLAN-042）**：任何局部编辑的位置只能取自引擎 source map 的字节区间或其 `target` 区间，不得由规范化块文本的偏移反推原文位置；富文本内核的 `SelAnchor.offset` 是规范化块文本的 UTF‑8 字节，与原文无算术关系，只能按「块内同序＋同 label/target」与 source map 片段对应。
+7. **原文位置（PLAN-042）**：任何局部编辑的位置只能取自引擎 source map 的字节区间或其 `target` 区间（`invertPatches` 只接受 `applySourcePatches` 原序返回的 `applied`），不得由规范化块文本的偏移反推原文位置；富文本内核的 `SelAnchor.offset` 是规范化块文本的 UTF‑8 字节，与原文无算术关系，只能按「块内同序＋同 label/target」与 source map 片段对应。
 8. **版本与整批拒绝（PLAN-042）**：回写补丁必须携带读入时的内容版本，并整体交给 `applySourcePatches`；`ok=false` 时不得重试单条、不得部分落盘，文件与修订保持不变。`locatable=false` 时调用方须切换到源码编辑。
 9. **索引转换（PLAN-042）**：宿主索引与字节偏移之间只经 `unitOffsetOfByte`（TS→UTF‑16 单元，Rust→标量）转换；TS 与 Rust 的宿主索引不互认，跨端传递的只有字节偏移。
 

@@ -5,7 +5,7 @@
       "id": "042-v01-fixtures",
       "plan": "042",
       "repo": "auto-jade",
-      "case": "V-01 (a) / AC-01 — byte-exact fixture set: pinned hashes (READMEs at db45539, 14 pages, 13 bodies), >=15 directed inputs, expectations are verifiable code-point-aligned byte ranges",
+      "case": "V-01 (a) / AC-01 — byte-exact fixture set: pinned hashes (READMEs at db45539, 14 pages, 13 bodies), 25 directed inputs (incl. U+FEFF away from offset 0 and code nested in list items), expectations are verifiable code-point-aligned byte ranges",
       "track": "headless",
       "desktop": false,
       "cwd": ".",

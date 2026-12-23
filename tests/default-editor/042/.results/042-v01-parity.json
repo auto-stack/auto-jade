@@ -1,7 +1,7 @@
 {
  "case": "042-v01-parity",
  "plan": "042",
- "assertions": 2227,
- "passed": 2227,
+ "assertions": 2319,
+ "passed": 2319,
  "failures": []
 }

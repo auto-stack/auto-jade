@@ -36,7 +36,7 @@ for (const [rel, b] of Object.entries(m.bodyBaseline)) {
 }
 
 // --- shape of the set required by the plan
-r.eq(Object.keys(m.directed).length, 20, 'at least 15 directed inputs')
+r.eq(Object.keys(m.directed).length, 25, 'at least 15 directed inputs')
 r.check(Object.keys(m.directed).length >= 15, 'directed count >= 15')
 r.eq(Object.keys(m.pages).length, 14, '14 sample pages')
 const nonEmptyBodies = Object.values(m.bodyBaseline).filter((b) => b.bytes > 0)
