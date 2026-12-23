@@ -4,8 +4,8 @@ status: execution_done
 feature_name: 定义两种格式的原文范围与保真样本
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-23T05:50:00Z
-plan_revision: 2
+updated_at: 2026-12-23T10:55:00Z
+plan_revision: 3
 current_step: 3
 total_steps: 5
 depends_on: [PLAN-041]
@@ -62,7 +62,7 @@ auto-down 088 只归因出版模板耗时。这里限定 `autodown/packages/engi
 
 交付时据实更新架构中的已支持范围与路线表本行，保留未验证限制。
 
-**r2 实施修订（2026-12-23，work，范围内等价修正）**
+**r2 实施修订（2026-12-23，work，范围内等价修正；r3 为复审修复，见 §9）**
 
 1. **坐标层落在新增单源模块** `auto/parser/source_map.at`（`parseSourceMap` / `applySourcePatches` / `invertPatches` / `sourceVersion` / `unitOffsetOfByte`），同一轮 `gen.mjs --source-map-only` 产出 `src/parser/source-map.ts` 与 `rust/src/source_map.rs`。块树仍是规范化视图，行内标记与目标以「原文语法段」（`md_link` / `md_image` / `wiki_link` / `code` / `escape` / `unknown`）报告，区块行取自真实解析器并经 `sourceRows` 反向映射。
 2. **不改 `block_model.at` / `markdown_parser.at`**：它们依赖的旧 `a2ts`/`a2r` 发射器已从 auto-lang master 删除（PLAN‑1315），现行 `auto` CLI 在 Linux 上拒绝 `trans … ts`，这两个模块在本机无法重新产出；仅在能同时产出两端的前提下改动它们。`rust/src/ial.rs` 缺 `ial.at` 于 2026‑12‑02 新增的 `sourceRows`（当时只重生成了 TS），本计划按源重新产出。
@@ -165,3 +165,48 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   for a BOM file are the parser's reading without the BOM.
   **Pending**: T-04 independent review, T-05 merge / archive / roadmap.
 
+- 2026-12-23T10:30:00Z · `stage: review` · PLAN-042 r2 · `outcome: needs_fix` ·
+  `review_scope: final` · independent reviewer (separate context, read-only)
+  at auto-jade `85c9d1d`, auto-down `3432d57`, auto-ui `79fc35b4`, all clean.
+  Reproduced: selector 5/5 (max case 2.26 s), TS 104/104, Rust crate 10/10,
+  auto-ui 1 passed 0.68 s; expectations re-derived byte-identical; a /tmp
+  regeneration with the recorded legacy toolchain reproduced every 042
+  artifact byte for byte. AC-01/02/03 pass. Findings:
+  **F-02 (high)** — a fence or a 4+-column indented row inside a list item
+  was inline-scanned: `- item\n  \`\`\`md\n  [not](a)\n  \`\`\`\n` reported
+  `md_link 17..25` (both ends); falsified the unconditional "代码内不产生链接".
+  **F-01 (medium)** — `.trim()` on U+FEFF away from offset 0 split the ends
+  (`a\n\uFEFF\n[b](c)`: block rows differ; `[[\uFEFF首页]]`: target range
+  differs). **F-03 (low)** `locatable=false` unreachable; spec cited corpus
+  evidence that cannot exist. **F-04 (low)** counts ("13 bodies" is 14
+  entries, 13 non-empty) and a not-yet-existing archive path in a README.
+  **F-05 (medium, pre-existing, outside this plan's files)** — committed
+  `src/parser/block-model.ts` carries a hand-written plan-062 hunk absent from
+  `block_model.at` and the Rust twin; a full `gen.mjs` run would silently
+  revert it. Next: work repair, then re-review.
+
+- 2026-12-23T10:55:00Z · `stage: work` · PLAN-042 r3 · `outcome: pass` ·
+  repair of the T-04 r2 findings (no new scope). auto-down `9a574fe`,
+  auto-jade `386f6bd`; auto-ui unchanged `79fc35b4` (its test re-run against
+  the repaired crate: 1 passed, 0.68 s).
+  **F-02**: `parseSourceMap` tracks a fence row by row inside every block and
+  treats a row indented 4+ columns past its container's content column
+  (`containerIndent`) as indented code — neither is scanned for links.
+  **F-01**: no `.trim()` in the module (`trimAscii` / `isBlankCode`: space,
+  tab, CR, LF), and the block-row parser is fed the text with every U+FEFF
+  removed, so its own `.trim()` can no longer split the ends. Both fixes are
+  in the one Auto source and regenerated on both targets in one run.
+  **F-03/F-04**: spec §1.6 row reworded (defensive flag, no corpus can
+  trigger it); README notes the nesting rules and the `invertPatches`
+  precondition; counts fixed. **F-05**: not touched (pre-existing, not in
+  this plan's files); recorded here for the merge ledger and the auto-down
+  owner — folding plan-062 into `block_model.at` is the follow-up.
+  Evidence: directed inputs 21–25 added with byte-anchored expectations
+  (FEFF row, FEFF wikilink, list fence, list indented code, BOM + `$ext(`).
+  `node scripts/editor-check.mjs --plan 042` 5/5 — `042-v01-fixtures`
+  1660/1660 (0.040 s), `042-v01-parity` 2319/2319 (1.091 s; directed 436,
+  page 726, readme 496, body 654; 110 answers byte-identical across ends),
+  `042-v02-roundtrip` 113/113 (0.941 s), `042-v03-reject` 233/233 (2.253 s),
+  `042-engine-corpus` 19/19 (0.771 s). Engine: TS 124/124, Rust
+  `source-map-042 check` 25 cases / 559 + 17 assertions, crate `cargo test`
+  10/10 binaries. **Pending**: T-04 re-review, T-05 merge.
