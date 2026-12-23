@@ -80,6 +80,33 @@
 | 两种口径 | 14 页完整样例（保留 YAML）与评估时的去头正文（14 篇，13 篇非空）分别通过；评估记录的「只改一个字」失败（原生 0/13、Vue 1/13）是编辑内核回写路径的问题，由 [043](../plans/043-source-editor-and-preview.md) 起以本坐标层替换 | `v01-parity`（directed 493 / page 726 / readme 496 / body 654 断言） |
 | 未覆盖 | 宿主（`src/front`、`src/back`）**尚未消费**本层：保存链仍以编辑器发出的全文为准；真实窗口内的光标/选区接线、IME、Wayland/Windows 未验 | 见 §3 |
 
+### 1.7 源码输入与只读预览（PLAN-043 · SD-02）
+
+> 状态：**已交付**。`.md`/`.ad` 缺省进入源码模式；富文本编辑器不再挂载。
+> 实现与证据见 `tests/default-editor/043/README.md`。
+
+| 能力 | Vue 轨 | 原生（AV）轨 | 约束 |
+| --- | --- | --- | --- |
+| 源码控件 | `CodeEditor.vue`（CodeMirror 6）+ `sourceEol.ts` 行尾表 | iced `CodeEditor`（rope，按行保留真实行尾） | 控件提交**完整缓冲**（带真实行尾）；宿主按字节比较后只记录变更 |
+| `content` 单向绑定 | 有 `oninput` 时为 `:modelValue`（非 `v-model`）；宿主原值回推仅在控件未被用户改动时生效 | `code_editor_set_text` 按 `last_external` 去重 | 宿主回推不得重置编辑缓冲、光标与历史 |
+| `readonly` | 接受表达式（`:readonly="…"`） | 逐帧跟随属性 | 只读拒收输入；导航、选择、复制保留 |
+| `show` | `v-show`（实例保持挂载） | 为假时不构建控件，键控状态（core、历史、光标）留存在注册表 | 隐藏期间不收键入 |
+| 只读预览 | `StreamingRenderer :source="preview_src"`，无事件绑定 | `autodown` 视图消费快照 | 渲染器无文本回传通道（仅 `bookselect`，本仓不绑定）；预览不写盘、不动缓冲与历史 |
+| 切换入口 | `Ctrl+E` 往返、菜单「只读预览」、编辑区按钮（同一入口 `SrcToggle`） | 同 | 票据 =（文档 key，修订）；迟到或不属本票据的回执丢弃并计数；失败回到源码并给「重试预览」 |
+
+**已关闭的写入口**（PLAN-044 接通保存前）：`Save`、`QuitSaveClose`、预览内的任何
+保存、旧富文本整文回写 `App .Edit`（仅记日志）。关闭以计数留痕（`writes_refused`）。
+
+**PLAN-043 修复的上游缺口（auto-ui）**：原生窗口的 Ctrl+字母动作快捷键自 PLAN-1118 起
+全部失效——键盘订阅给出的键名为 `Ctrl+E`，动作表为 `Ctrl+e`；
+`ui/ace_node_desktop.rs::lookup_shortcut` 先精确匹配、再按动作表规范化形式匹配。
+
+**已知限制（未验证/未交付，如实保留）**：预览渲染器不回报错误位置（`PreviewFail`/
+`PreviewShown` 目前没有生产者，票据协议只经宿主用例验证）；从编辑器点击双链导航
+随富文本编辑器移除（预览只发 `bookselect`）；文件树不打开 `.md`（PLAN-046）；
+混合行尾文件中“合并行”的撤销恢复为相邻行尾而非被删除的那一个；原生 vi 模式下
+Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

@@ -80,3 +80,28 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
   vue 轨 = e2e/reload-safety.spec.ts 九段全弧（含 read_wiki 拦截迟到门）；
   存量回归 = vm_matrix merged 17/17 + pnpm test:e2e 2/2（rename 组①脏档
   复原弧已随新语义适配为确认+放弃路径）。
+
+## 4. 源码缓冲与编码保护（PLAN-043 · SD-01）
+
+> 状态：**已交付（源码编辑与只读预览）**；保存接口在 PLAN-044 接通，交付前 Save
+> 只计数拒绝（`writes_refused`），不写盘。权威实现：`src/front/editor_store.at`
+> （`Edit`/`SrcMode`/`SrcToggle`/`TabActivate`）、`src/back/wsys.at`
+> （`source_text`/`source_state_of`）。验证：`tests/default-editor/043/`。
+
+1. **缓冲即完整原文**：`read_source` 返回整份文件字节（BOM、YAML、原始换行、
+   末尾空行）；tab 的 `body` 与 `original_body` 都是完整原文。脏标按字节比较
+   （`body != original_body`），撤销回到已保存字节即干净——不做任何规范化。
+2. **解码保护**：`source_state` 为 `undecodable`（非 UTF-8）的文件以只读打开，
+   缓冲为空并给出原因（`src_ro`，显示于编辑区上方）；`Edit` 对只读 tab 拒收
+   一切文本并计入 `edits_refused`（控件只读是第一道门，store 是第二道门）。
+   不产生替换字符，不回写。`not-found` 同样不载入内容。
+3. **无损撤销**：输入只经源码控件进入（Vue：CodeMirror 事务；原生：iced
+   `CodeEditor` 键入）；宿主不再有整文回写入口（旧富文本 `App .Edit` 只记日志）。
+   每次接受的变更 `src_rev`/`draft_erev` 递增；回到已保存字节时宿主结算旧草稿
+   （`event=discarded`）。新增行继承相邻行尾，无样本用 LF；粘贴块取相邻行尾。
+4. **禁写路径**：Save、QuitSaveClose 在 PLAN-044 前关闭并计数（`writes_refused`），
+   附注「保存尚未接通（PLAN-044）」；预览内没有保存通道。草稿检查点（PLAN-031）
+   不变，仍按修订落盘——编辑内容可在重启后恢复，但不会进入文档文件。
+5. **验证锚**：`node scripts/editor-check.mjs --plan 043`（无头 7 案：Vue 控件/宿主、
+   原生 core、生成后端）与 `--desktop-only`（22 案：AV 真键、Chromium 真键）。
+   证据口径为宿主自己写下的草稿记录与文档文件，不以控件显示文本为准。
