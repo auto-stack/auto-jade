@@ -54,6 +54,15 @@ export async function ensureVue(setId, files) {
     }
     await sleep(300)
   }
+  // A crashed case must not leave the ports held by this session's children
+  // (the next case would silently talk to the previous workspace).
+  const onCrash = () => {
+    for (const p of [front, back]) {
+      try { p.kill('SIGKILL') } catch {}
+    }
+  }
+  process.once('uncaughtExceptionMonitor', onCrash)
+  process.once('exit', onCrash)
   return { ws, url: `http://127.0.0.1:${FRONT_PORT}`, stop, prepMs: Date.now() - prep }
 }
 

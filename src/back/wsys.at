@@ -444,20 +444,21 @@ fn extract_links_json(body str, stems List<str>, aliases List<List<str>>, rels L
                         }
                         sb = sb + "{\"target\":\"" + json_esc(target) + "\",\"anchor\":\"" + json_esc(anchor)
                         sb = sb + "\",\"exists\":"
+                        // PLAN-046 SD-0201：同优先级多解——不取首项，exists=false
+                        // + ambiguous + 候选全量路径（反链不计歧义）。两个字段
+                        // 恒发（缺失 = 空候选），前端按字段判别不靠缺省。
                         if tp != "" {
-                            sb = sb + "true,\"target_path\":\"" + json_esc(tp) + "\"}"
+                            sb = sb + "true,\"target_path\":\"" + json_esc(tp) + "\""
                         } else {
-                            if cands.len() > 1 {
-                                // PLAN-046 SD-0201：同优先级多解——不取首项，
-                                // exists=false + 候选全量路径（反链不计歧义）。
-                                sb = sb + "false,\"target_path\":\"\""
-                                sb = sb + ",\"ambiguous\":true,\"candidates\":["
-                                sb = sb + json_str_array(cands)
-                                sb = sb + "]}"
-                            } else {
-                                sb = sb + "false,\"target_path\":\"\"}"
-                            }
+                            sb = sb + "false,\"target_path\":\"\""
                         }
+                        sb = sb + ",\"ambiguous\":"
+                        if cands.len() > 1 {
+                            sb = sb + "true"
+                        } else {
+                            sb = sb + "false"
+                        }
+                        sb = sb + ",\"candidates\":[" + json_str_array(cands) + "]}"
                     }
                 }
             }
@@ -844,20 +845,21 @@ pub fn resolve_wiki_link_json(target str) str {
     }
     var sb str = ""
     sb = sb + "[{\"target\":\"" + json_esc_x(t)
+    // PLAN-046 SD-0201：ambiguous/candidates 恒发——多解 = 候选全量路径
+    // 交前端消歧（不取首项、不建页，取消零写）；唯一 = 单项；缺失 = 空。
+    sb = sb + "\",\"exists\":"
     if hit != "" {
-        sb = sb + "\",\"exists\":true,\"target_path\":\"" + json_esc_x(hit) + "\"}]"
+        sb = sb + "true,\"target_path\":\"" + json_esc_x(hit) + "\""
     } else {
-        if cands.len() > 1 {
-            // PLAN-046 SD-0201：同优先级多解——候选全量路径交前端消歧，
-            // 不取首项、不建页；取消零写。
-            sb = sb + "\",\"exists\":false,\"target_path\":\"\""
-            sb = sb + ",\"ambiguous\":true,\"candidates\":["
-            sb = sb + json_str_array_x(cands)
-            sb = sb + "]}]"
-            return sb
-        }
-        sb = sb + "\",\"exists\":false,\"target_path\":\"\"}]"
+        sb = sb + "false,\"target_path\":\"\""
     }
+    sb = sb + ",\"ambiguous\":"
+    if cands.len() > 1 {
+        sb = sb + "true"
+    } else {
+        sb = sb + "false"
+    }
+    sb = sb + ",\"candidates\":[" + json_str_array_x(cands) + "]}]"
     return sb
 }
 

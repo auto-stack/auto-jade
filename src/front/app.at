@@ -3692,7 +3692,11 @@ widget App {
                         if tp == "" {
                             // PLAN-046 SD-0201：同优先级多解——列候选全量路径
                             // 交用户消歧；不取首项、不建页、不建确定反链。
-                            var cands List = r0.candidates
+                            // 先按标志判别再读候选（旧响应无该字段时保持缺失流程）。
+                            var cands List = []
+                            if r0.ambiguous == true {
+                                cands = r0.candidates
+                            }
                             if cands.len() > 1 {
                                 var g0a bool = true
                                 if .nav_seq != myseq { g0a = false }
@@ -3812,12 +3816,9 @@ widget App {
             var rawh str = "" + link_href
             if rawh != "" {
                 if rawh != "undefined" {
-                    var t_uid int = .store.active_uid
-                    var t_gen int = .store.sel_gen
-                    var t_key str = .store.active_key
-                    var t_path str = .store.active_path
-                    var t_body str = .store.active_body
-                    var lk List<str> = rel_link_target(t_path, rawh)
+                    // 来源票据在下方导航链内单次捕获（与 OpenWikiLink 同款）。
+                    var src_path str = .store.active_path
+                    var lk List<str> = rel_link_target(src_path, rawh)
                     var lk_kind str = lk[2]
                     if lk_kind == "external" {
                         console_log("nav: external link ignored " + rawh)
@@ -3862,7 +3863,11 @@ widget App {
                                 if tp == "" {
                                     // PLAN-046 SD-0201：同优先级多解——列候选全量路径
                                     // 交用户消歧；不取首项、不建页、不建确定反链。
-                                    var cands List = r0.candidates
+                                    // 先按标志判别再读候选（旧响应无该字段时保持缺失流程）。
+                                    var cands List = []
+                                    if r0.ambiguous == true {
+                                        cands = r0.candidates
+                                    }
                                     if cands.len() > 1 {
                                         var g0a bool = true
                                         if .nav_seq != myseq { g0a = false }
@@ -3884,28 +3889,20 @@ widget App {
                                             console_log("nav: ambiguous " + target + " x" + cands.len().str())
                                         }
                                     } else {
-                                        // 正常 missing（T-04；§5.3）：票据复检有效才开
-                                        // 既有确认（复用 store.CreateConfirmOpen——零
-                                        // create_page 调用）；票据入 App（CreateGo 来
-                                        // 源失效门）；无效/跨行不进本支（行缺臂）。
-                                        var g0 bool = true
-                                        if .nav_seq != myseq { g0 = false }
-                                        if .store.active_uid != t_uid { g0 = false }
-                                        if .store.sel_gen != t_gen { g0 = false }
-                                        if .store.active_key != t_key { g0 = false }
-                                        if .store.active_body != t_body { g0 = false }
-                                        if !g0 {
-                                            console_log("nav: missing stale dropped " + target)
-                                        } else {
-                                            .navc_uid = t_uid
-                                            .navc_gen = t_gen
-                                            .navc_key = t_key
-                                            .navc_body = t_body
-                                            .navc_anchor = anc
-                                            .navc_active = true
-                                            store.CreateConfirmOpen(target)
-                                            console_log("nav: missing confirm " + target)
-                                        }
+                                            // PLAN-046：相对链接的缺失目标只提示，不进建页
+                                            // 确认——相对路径带目录段，根落位的建页流程会得
+                                            // 到另一个名字（误建页）；建页仍走双链确认与
+                                            // 新建弹层。票据失效则零提示。
+                                            var gm bool = true
+                                            if .nav_seq != myseq { gm = false }
+                                            if .store.active_uid != t_uid { gm = false }
+                                            if .store.sel_gen != t_gen { gm = false }
+                                            if .store.active_key != t_key { gm = false }
+                                            if .store.active_body != t_body { gm = false }
+                                            if gm {
+                                                store.NavNote("链接目标不存在：" + target)
+                                                console_log("nav: relative link missing " + target)
+                                            }
                                     }
                                 } else {
                                     // —— 门①（解析后）：请求号 + 来源身份 + 世代 ——

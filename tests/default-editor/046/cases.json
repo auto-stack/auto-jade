@@ -1,0 +1,70 @@
+{
+  "plan": "046",
+  "cases": [
+    {
+      "id": "046-v01-backend",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: catalog, name directory, link index, search and tree list exactly the .ad/.md documents (ASCII case-insensitive tail, original spelling; dir.ad is a directory; .ad.bak and internal data excluded); create_document creates exclusively per format and never overwrites; legacy create_page keeps .ad",
+      "track": "generated Rust backend (prebuilt binary, HTTP)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/046/v01-backend.test.mjs"],
+      "expected_assertions": 34,
+      "result_file": "tests/default-editor/046/.results/046-v01-backend.json"
+    },
+    {
+      "id": "046-v01-vue",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: tree rows, quick open, tab bar and status bar show the same documents with suffix and path; dir.ad expands; non-documents do not open; New dialog creates in the chosen format and opens an existing same-name document without overwriting",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/046/v01-vue.test.mjs"],
+      "expected_assertions": 40,
+      "result_file": "tests/default-editor/046/.results/046-v01-vue.json"
+    },
+    {
+      "id": "046-v02-vue",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: an ambiguous [[A]] offers both candidates, cancel and pick write nothing; the index and backlinks do not count it; a unique alias and an explicit path open exactly one document; the anchor is passed through; a missing target asks before creating",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/046/v02-vue.test.mjs"],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/046/.results/046-v02-vue.json"
+    },
+    {
+      "id": "046-v03-vue",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: from a subdirectory .md, relative standard links in the read-only preview open the right file with the anchor passed through; literal, code and escaped [[..]] never navigate or reach create-page; a missing relative target is reported, not created; external URLs stay outside the workspace; the generated app wires format and both link events",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/046/v03-vue.test.mjs"],
+      "expected_assertions": 27,
+      "result_file": "tests/default-editor/046/.results/046-v03-vue.json"
+    },
+    {
+      "id": "046-v03-engine",
+      "plan": "046",
+      "repo": "auto-down",
+      "case": "V-03/AC-03: the engine's document link policy — Markdown keeps [[..]] literal, relative standard links are routed with the raw href, external URLs keep the plain anchor, no policy = legacy wiki links; a 042 source-map oracle finds no link range inside code or escapes; the existing wiki-link DOM contract is unchanged",
+      "track": "engine (vitest, same-group auto-down worktree)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/046/tools/engine-case.mjs"],
+      "expected_assertions": 15,
+      "result_file": "tests/default-editor/046/.results/046-v03-engine.json"
+    }
+  ]
+}
