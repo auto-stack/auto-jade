@@ -22,7 +22,7 @@
 // autodown_* 内建（041④ 坏字节码红线）。
 
 use editor_store: EditorStore
-use doc_format: strip_doc_ext, doc_ext_of, doc_fmt_label_of, file_label_of
+use doc_format: strip_doc_ext, doc_ext_of, doc_fmt_label_of, file_label_of, doc_fmt_of
 use status_bar: StatusBar
 use console_panel: ConsolePanel
 use backlinks_panel: BacklinksPanel
@@ -1212,6 +1212,12 @@ fn link_out(a str, b str, c str) List<str> {
     return out
 }
 
+/// 预览格式（PLAN-046）：视图经本地函数转调 doc_format（组件/根视图只
+/// 解析本文件函数）。
+fn preview_fmt_of(path str) str {
+    return doc_fmt_of(path)
+}
+
 /// 分格式新建的落盘名预览（PLAN-046；仅弹层显示，权威在 back
 /// create_document）：清洗镜像 + 显式格式的扩展名。
 fn new_path_preview(title str, format str) str {
@@ -2125,8 +2131,15 @@ widget App {
                         }
                         // 只读预览（PLAN-043）：只消费进入预览时的原文快照，
                         // 没有任何输入或保存通道；实例按 key#rev 绑定。
+                        // PLAN-046：按文档格式声明文法——`.ad` 的 [[双链]] 仍是
+                        // 链接（走 .OpenWikiLink）；`.md` 保留字面双链，只有
+                        // 相对标准链接把原始 href 交给 .OpenDocLink（只读导航，
+                        // 零写）。外部 URL 不进库。
                         if .store.preview {
-                            autodown (key: .preview_key, content: .store.preview_src, final: true, style: "flex-1 w-full") {}
+                            autodown (key: .preview_key, content: .store.preview_src, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "flex-1 w-full") {
+                                on "open-doc-link": .OpenDocLink,
+                                on "open-wiki-link": .OpenWikiLink
+                            }
                         }
                     }
                     if .store.tab_count == 0 {

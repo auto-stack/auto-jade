@@ -54,3 +54,13 @@ pub fn doc_fmt_label_of(path str) str {
     }
     return "." + e
 }
+
+/// 预览采用的文档格式（PLAN-046）："ad"（双链是链接）/"md"（双链保留
+/// 字面）；非文档路径按 "ad"（旧库模式）。
+pub fn doc_fmt_of(path str) str {
+    var e str = doc_ext_of(path)
+    if e == "md" {
+        return "md"
+    }
+    return "ad"
+}
