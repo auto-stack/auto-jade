@@ -4,7 +4,7 @@ status: archived
 feature_name: 统一 Markdown 和 AutoDown 文件识别与链接归属
 author: [codex]
 created_at: 2026-12-22T08:09:20Z
-updated_at: 2026-12-25T03:10:00Z
+updated_at: 2026-12-25T03:30:00Z
 completion_kind: delivered
 plan_revision: 2
 current_step: 5
@@ -114,6 +114,13 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   - `canonical_verified`：规范落点 `docs/specs/name-search.md` §5 与 `docs/specs/wiki-link-navigation.md` §5、`docs/ARCHITECTURE.md` PLAN-046 段、路线表 046 行均已随实现提交并在复审 F-1 中更正为实际交付范围；legacy `specs.json` 未写。
   - 变基后证据：无头 5/5、原生 5/5（本体最大 8.53 s），auto-ui 定向单测 10/10（复审方独立实跑）。
   - 交接：交给 045——已消歧的目标路径（`resolve_wiki_link` 恒带 `ambiguous`/`candidates`，`store.Open(path)` 的等待与去重未动）；交给 047——原文范围与歧义原因，`rewrite_links`/`move_file`/`lifecycle.at` 未动；注意 O-4：`collect_ad_pages` 现把大写 `.AD` 也收进 `.ad` 专用面。
+
+  **archived / cleaned**
+
+  - 计划已 `git mv` 至 `docs/plans/archived/046-dual-format-workspace.md`（提交 `204f3c8`，相对链接随后在 `d47b6cd`、`af83bd4` 回正），`status: archived`、`completion_kind: delivered`、5/5；T-01..T-05 全勾选；路线表 046 行改为 `archived 5/5`，顶部当前项指向 046 已交付；`archived/044` 与复审文档里的链接随路径更正。`docs/plans/047` 的已提交文本未动（主线另有其未提交的 r2 副本，链接已在副本里就地回正）。
+  - 清理：`/home/zpm/.codex/worktrees/jade-046`（auto-jade、auto-down、auto-ui、auto-lang、auto-web、auto-parser 六个工作树）已移除；分支 `codex/jade-046-dual-format-workspace`（`7568cff`）、auto-down `plan-046-dev`（`9805c15`）、auto-ui `plan-046-ui`（`918d2648`）、auto-lang `plan-046-dev`（`86254dedd7`）在确认已含于各自主线后删除。本案自己的冒烟后端（端口 9462）已停。
+  - 保留的暂存物：`/home/zpm/autostack/plan-artifacts/plan-046`（3.3 MB）只留小件证据——选择器日志、`evidence/`、各构建日志、`env.sh` 与辅助脚本、`snap/`；可再生的 `target-ui/`（12 GB 原生工具构建目标）与 `smoke-ws/` 已删除。登记见 `plan-artifacts/.retention/policy.json` 的 PLAN-046 条目。
+  - 具名保留：auto-jade 主检出 `git stash@{0}`（`PLAN-046 merge: main WIP copy of docs/plans/046 …`）——主线 046 规划档的未提交副本，内容等于分支历史提交 `69a377b`，无独有内容；045/047 的未提交规划档仍在主检出的工作区，未提交。责任人：主线持有者；关闭条件：确认后 `git stash drop` 即可。
 
 - 2026-12-25 · `stage: review` · PLAN-046 r2 · `outcome: pass` · `next: merge`。独立终审（T-04）通过，见 [PLAN-046-review](../../reviews/PLAN-046-review.md)（复审文档提交 `5477db1`、`34d276f`，documentation-only）。受审提交：auto-jade `e78c729`、auto-down `9805c15`、auto-ui `defea55f` + `623c6138`（仅删去无断言的调试模块，复审 O-1）。复审方独立实跑无头 5/5、原生 5/5（本体最大 8.53 s）与 auto-ui 定向单测 10/10，无实现缺陷。遗留（低，不阻塞）：O-2 新建预览对含 `.ad` 的标题显示不准（后端为准）；O-3 纯 `#锚点` 相对链接丢锚点；O-4 `collect_ad_pages` 现收大写 `.AD`（047 交接注意）。合并前须更正三处过时的「原生未验证」措辞（F-1）。
 
