@@ -2194,10 +2194,13 @@ widget App {
                         alert-dialog-title "有未保存的修改"
                         alert-dialog-description "关闭后此文档的编辑不再显示——可保留草稿（重启后可恢复副本）或放弃修改"
                     }
+                    // PLAN-045：三个动作分两行（同退出确认层——单行溢出）。
                     alert-dialog-footer {
                         alert-dialog-cancel "取消" { onclick: .ConfirmCancel }
-                        alert-dialog-action "放弃修改并关闭" { onclick: .ConfirmClose }
                         alert-dialog-action "保留草稿并关闭" { onclick: .ConfirmKeepClose }
+                    }
+                    alert-dialog-footer {
+                        alert-dialog-action "放弃修改并关闭" { onclick: .ConfirmClose }
                     }
                 }
             }
@@ -2213,11 +2216,15 @@ widget App {
                         alert-dialog-title "有未保存的修改"
                         alert-dialog-description "退出前处理未保存的修改——保存、保留草稿（重启后可恢复副本）或放弃"
                     }
+                    // PLAN-045：四个动作分两行——单行在默认窗宽下横向溢出，
+                    // 「保存并退出」被滚动条遮住点不到。首行 = 取消 + 保存并退出。
                     alert-dialog-footer {
                         alert-dialog-cancel "取消" { onclick: .QuitConfirmCancel }
+                        alert-dialog-action "保存并退出" { onclick: .QuitSaveClose }
+                    }
+                    alert-dialog-footer {
                         alert-dialog-action "放弃修改并退出" { onclick: .QuitDiscard }
                         alert-dialog-action "保留草稿并退出" { onclick: .QuitKeepClose }
-                        alert-dialog-action "保存并退出" { onclick: .QuitSaveClose }
                     }
                 }
             }
@@ -2953,6 +2960,11 @@ widget App {
                         if r.seq == q {
                             nm = r.name
                             ev = r.erev
+                            // PLAN-045：库外来源（绝对路径）把来源路径带进
+                            // 副本标题——同名不同目录的来源在标签上可区分。
+                            if r.path.starts_with("/") {
+                                nm = r.name + " · " + r.path
+                            }
                         }
                     }
                     i = i + 1

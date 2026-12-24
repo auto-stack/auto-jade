@@ -92,9 +92,15 @@ export async function avDown() {
 }
 
 /// `files`: [{ name, bytes }] written flat into <ws>/wiki, in this order.
-export async function ensureAv(setId, files) {
+/// `opts.ws`: boot again on an existing workspace (restart after a crash) —
+/// nothing in it is touched.
+export async function ensureAv(setId, files, opts = {}) {
   const want = files.map((f) => f.name).join('|')
   if (fs.existsSync(SESSION)) await avDown()
+  for (let till = Date.now() + 8000; Date.now() < till && windows().length; ) {
+    // a window of the previous session that was killed may still be mapped
+    await sleep(100)
+  }
   if (windowId()) {
     console.error(`[045] preparation missing: another AutoJade window is already on DISPLAY=${DISPLAY}; close it first`)
     process.exit(3)
@@ -110,8 +116,8 @@ export async function ensureAv(setId, files) {
     console.error(`[045] preparation missing: no X server on DISPLAY=${DISPLAY}`)
     process.exit(3)
   }
-  const ws = path.join(RUNTIME, `av-ws-${setId}`)
-  fs.rmSync(ws, { recursive: true, force: true })
+  const ws = opts.ws ?? path.join(RUNTIME, `av-ws-${setId}`)
+  if (!opts.ws) fs.rmSync(ws, { recursive: true, force: true })
   fs.mkdirSync(path.join(ws, 'wiki'), { recursive: true })
   for (const f of files) fs.writeFileSync(path.join(ws, 'wiki', f.name), f.bytes)
   const log = path.join(RUNTIME, `av-${setId}.log`)

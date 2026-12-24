@@ -24,20 +24,32 @@ Step ops (all optional fields except `op`):
   pause   seconds                  just wait
   markui  x, y, w, h               remember a screen region of the window
   waitui  x, y, w, h               block until that region differs from the mark
+  waitsame x, y, w, h              block until that region is back at the mark
+  wmclose                         the window manager's close (WM_DELETE_WINDOW)
+  waitsign timeout                block until the window is gone (the app exited)
+  kill9                           SIGKILL the window's process (a crash; last step)
+
+PLAN-045: AUTO_JADE_DRAFT_ROOTS (":"-separated) adds draft store roots to the
+record scan, e.g. the user data directory that protects files outside the
+workspace; `path` may then be an absolute source path.
 
 Any step may carry `name` (copied into the report) and `path`.
   file    path                     record the file bytes only
 """
 import argparse
 import base64
+import signal
+import subprocess
 import glob
 import json
 import os
+import re
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from Xlib import X  # noqa: E402
+from Xlib.protocol import event as xevent  # noqa: E402
 from xinput import Window  # noqa: E402
 
 FOLDER_Y = 130      # the workspace's single folder row
@@ -78,9 +90,15 @@ def drafts_for(ws, rel):
     event=discarded: the buffer went back to the saved source and the host
                       settled the checkpoint (s*.meta, body removed)
     """
-    root = os.path.join(ws, '.auto-jade', 'drafts', '*', '*')
+    roots = [os.path.join(ws, '.auto-jade', 'drafts', '*', '*')]
+    for extra in os.environ.get('AUTO_JADE_DRAFT_ROOTS', '').split(':'):
+        if extra:
+            roots.append(os.path.join(extra, 'drafts', '*', '*'))
     out = []
-    for meta in glob.glob(os.path.join(root, '*.meta')):
+    metas = []
+    for root in roots:
+        metas.extend(glob.glob(os.path.join(root, '*.meta')))
+    for meta in metas:
         stem = meta[:-5]
         name = os.path.basename(stem)
         m = _meta(read(meta).decode('utf8'))
@@ -231,6 +249,46 @@ def main():
                 time.sleep(0.05)
                 after = region(*key_)
             rec['changed'] = max(abs(a - b) for a, b in zip(before, after)) >= 6
+        elif step['op'] == 'waitsame':
+            # Back at the mark (a dialog closed): mean colour within 6 of it.
+            key_ = (step['x'], step['y'], step['w'], step['h'])
+            before = marks[key_]
+            till = time.time() + step.get('timeout', 5.0)
+            after = region(*key_)
+            while time.time() < till and max(abs(a - b) for a, b in zip(before, after)) >= 6:
+                time.sleep(0.05)
+                after = region(*key_)
+            rec['restored'] = max(abs(a - b) for a, b in zip(before, after)) < 6
+        elif step['op'] == 'wmclose':
+            # What a window manager sends for the close button.
+            protocols = w_.d.intern_atom('WM_PROTOCOLS')
+            delete = w_.d.intern_atom('WM_DELETE_WINDOW')
+            w_.w.send_event(xevent.ClientMessage(
+                window=w_.w, client_type=protocols, data=(32, [int(delete), 0, 0, 0, 0])))
+            w_.flush()
+            time.sleep(step.get('settle', 0.5))
+            rec['sent'] = True
+        elif step['op'] == 'waitsign':
+            till = time.time() + step.get('timeout', 8.0)
+            gone = False
+            while time.time() < till and not gone:
+                try:
+                    out = subprocess.run(['xwininfo', '-root', '-tree'], env={**os.environ, 'DISPLAY': os.environ.get('DISPLAY', ':99')}, capture_output=True, text=True).stdout
+                    gone = '玉简编辑' not in out
+                except Exception:
+                    gone = False
+                if not gone:
+                    time.sleep(0.05)
+            rec['gone'] = gone
+        elif step['op'] == 'kill9':
+            # The window's own process dies without any cleanup (a crash).
+            out = subprocess.run(['xprop', '-id', hex(int(w_.w.id)), '_NET_WM_PID'], env={**os.environ, 'DISPLAY': os.environ.get('DISPLAY', ':99')}, capture_output=True, text=True).stdout
+            m_ = re.search(r'= (\d+)', out)
+            pid = int(m_.group(1)) if m_ else 0
+            rec['pid'] = pid
+            if pid:
+                os.kill(pid, signal.SIGKILL)
+            rec['killed'] = bool(pid)
         elif step['op'] == 'pause':
             time.sleep(step['seconds'])
         elif step['op'] == 'click':
@@ -245,7 +303,11 @@ def main():
                 rec['mtime_ns'] = st.st_mtime_ns
                 rec['ino'] = st.st_ino
         report['steps'].append(rec)
-    report['window'] = w.w.get_geometry().width, w.w.get_geometry().height
+    try:
+        g = w.w.get_geometry()
+        report['window'] = g.width, g.height
+    except Exception:
+        report['window'] = None  # the window is gone (the app exited)
     report['drafts_dir'] = sorted(os.path.relpath(d, a.workspace) for d in glob.glob(os.path.join(a.workspace, '.auto-jade', 'drafts', '*', '*')))
     with open(a.report, 'w') as f:
         json.dump(report, f)

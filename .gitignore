@@ -39,3 +39,5 @@ tests/default-editor/043/.runtime/
 # PLAN-044：定向用例的结果、截图与隔离工作区（可再生）
 tests/default-editor/044/.results/
 tests/default-editor/044/.runtime/
+tests/default-editor/045/.results/
+tests/default-editor/045/.runtime/
