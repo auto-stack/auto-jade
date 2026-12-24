@@ -1,5 +1,7 @@
 # auto-jade — 知识库方向的 AutoDown 编辑器（独立仓，auto-edit 家族）
 
+**知识库快查（已立项，尚未实现）**　[PLAN-058 按文档授权查询与原文精确定位](plans/058-authorized-knowledge-query-and-reveal.md) 为 [AutoLookup PLAN-002](https://github.com/auto-stack/auto-lookup/blob/main/docs/plans/002-autojade-knowledge-lookup.md) 提供只读查询与回访能力。首轮用 14 页示例库副本验证授权范围、撤权和命中位置。见[架构边界](ARCHITECTURE.md#knowledge-lookup-provider)。
+
 > 2026-12-22 · [默认编辑器可用性评估](analysis/2026-12-22-default-editor-readiness.md) · [P0–P2 与收尾计划](analysis/2026-12-22-default-editor-roadmap.md) · [041](plans/archived/041-editor-runtime-and-scoped-checks.md)、[042](plans/archived/042-source-ranges-and-fixtures.md)、[043](plans/archived/043-source-editor-and-preview.md) 已归档。
 > 本系列仅做各案新增或修复能力的定向验证，完整功能套件集中到 057 的最终阶段。下文保留历史运行与测试记录。
 
