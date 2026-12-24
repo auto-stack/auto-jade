@@ -4,7 +4,7 @@ status: archived
 feature_name: 消除标签竞态，按已保存修订结算草稿
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-25T03:10:00Z
+updated_at: 2026-12-25T03:20:00Z
 plan_revision: 2
 current_step: 5
 total_steps: 5
@@ -128,6 +128,13 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   - **对齐后重取**（机器另有构建，负载 4~9）：无头 5/5（65/65、68/68、44/44、35/35、50/50）；桌面 4/4——`045-v02-av` 14/14（本体 4425 ms）、`045-v03-av` 18/18（7410 ms）、`045-v02-vue` 16/16（7448 ms）、`045-v03-vue` 17/17（4619 ms）。首轮重跑失败的原因是上一次超时运行遗留的 Vite/后端进程占着测试端口（后续用例连到旧服务）以及 046 树行改为带扩展名显示、恢复行少一行高度导致的选择器/坐标失效；已修（会话库端口被占时具名失败，不再复用旧服务）。负载 9 时曾测得 9630/9683 ms，仍 ≤10 s。
 
 - 2026-12-25 · `stage: review` · PLAN-045 r2 · `outcome: pass` · `review_scope: final` · `next: merge`（T-05）。独立终审上下文（与实现、预审分离）在 auto-jade `0785af0`（实现止于合并提交 `74512de`，其后两提交仅文档）与 auto-ui `313ec2cb` 上完成，正式评审 [PLAN-045-review.md](../../reviews/PLAN-045-review.md)（评审提交 `e3b3493`，仅文档），两树干净。评审自跑：无头 5/5、桌面 4/4（本体最大 7417 ms，均 ≤10 s），另以两项探针（16/16、24/24）复核 AC-01 与 AC-02/AC-03；制备物按时间晚于源码核对。AC-01、AC-02、AC-03 通过；预审 F-01~F-03 确认关闭。四项观察（O-1 auto-ui 改动无本地单测，“未声明处理器的窗口照旧关闭”分支只有代码审读；O-2 上一条预审回执对 `c7200b7` 的归属不够精确——该提交相对 `405cc68` 在 `editor_store.at` 的实现增量是 F-03 两处 `sending` 门与删除不可达分支，F-01/F-02 的双端上界与激活让回自 `dd1bae4` 起已在，`c7200b7` 为二者补的是回归断言；O-3 结算列目录与账面清理之间落地的检查点仍可能留下一条安全方向的活记录；O-4 Vue 轨保存在途时“保留草稿并关闭”要等保存落地，为既有形态）均不阻断。仅余 T-05 merge：归档、规范链接、路线与架构范围、auto-ui 依赖折叠、关闭回执。
+
+- 2026-12-25 · `stage: merge` · PLAN-045 r2 · `outcome: pass` · 关闭回执。
+  - **合入**：auto-jade main 快进到 `2aed65b`（受审实现 `74512de` + 仅文档后代 `9720c3b`/`0785af0`/评审 `e3b3493`/回执 `ff7fe50`，再并入 main 的 046 关闭回执 `69a6b5a`，实现、测试、规范相对受审提交零差异）。主检出中 045 计划的未提交副本（内容即已带进分支的 r2 文本）先备份到 `plan-artifacts/plan-045/main-wip-backup/` 再还原。auto-ui master 快进到 `313ec2cb`（auto-ui master `918d2648` 之上单提交）。
+  - **归档与文档**：`ac2c5a8`——计划移入 `docs/plans/archived/`，`status: archived`；路线表本行与总览改为已交付（041–046 已归档，047 可开工）；`docs/ARCHITECTURE.md` 增补 PLAN-045 已支持范围与未验证项；044/046 归档件与评审文档指向本归档的链接同步。047 计划的提交文本未动，其工作副本里指向 045 的链接已改到归档路径。
+  - **向 047 交付**：标签身份 = `tab_ident` 折叠后的路径串（实例身份 `tab_uid`）；检查点状态 = 草稿账 `draft_seq/draft_conf/draft_state` 与后端 `draft_settle` 双端上界；待核验保护 = `lc_review` 沿用 032/044，未改动。改名/移动后需按 032 既有做法用 `TabsRenamed` 同步 `path/key/title`（标题助手为 046 的 `strip_doc_ext`）；库外文件草稿的来源路径记录在检查点 meta 的 `path`，改名不涉及。
+  - **清理**：`/home/zpm/.codex/worktrees/jade-045`（auto-jade、auto-ui、auto-lang、auto-web、auto-parser、auto-down 六个工作树）已移除；`auto-jade` 分支 `codex/jade-045-tab-save-and-draft-recovery` 与 `auto-ui` 分支 `plan-045-dev` 已删除（tip 均为默认分支祖先）；`plan-artifacts/plan-045/target-ui`（6.3 GB）与 auto-lang 组内 target 随工作树移除，scope 2.4 MB 保留证据、日志、准备脚本、评审探针与主检出副本备份；`.retention/policy.json` 登记 PLAN-045 为 `cleaned`。主检出保留 047 计划的未提交 WIP（仅改了其指向 045 的链接），未触碰其他仓工作树。
+  - **遗留（不阻断，已如实记录）**：O-1 auto-ui 关窗适配的“未声明处理器照旧关闭”分支无自动化用例；O-3 结算列目录与账面清理之间落地的检查点可能留下一条安全方向的活记录；浏览器宿主无窗口关闭拦截；macOS/Windows 未实测；Vue 轨“保留草稿并退出”仍为 no-op；完整功能套件留 PLAN-057 T-05。上游观察：`gen-vue` 冷启动需两次生成才补齐 natives 声明；auto-ui master 的 `Cargo.lock` 相对 auto-lang master 过期。
 
 ## 10. 待澄清事项
 
