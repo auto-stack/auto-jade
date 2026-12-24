@@ -7,6 +7,13 @@
 // 注：组件子树对 MCP 快照不可见（vm 已知边界）——测试断言走 autoui_state。
 
 use editor_store: EditorStore
+use doc_format: doc_fmt_label_of
+
+/// 状态栏调用的本地包装（组件视图只解析本文件函数——导入函数须经
+/// 本地函数转调）。
+fn status_fmt_tag(path str) str {
+    return doc_fmt_label_of(path)
+}
 
 style status_text = "text-[11px] text-muted-foreground"
 style status_alt = "text-[11px] text-muted-foreground"
@@ -19,7 +26,12 @@ widget StatusBar {
             col (style: "h-px w-full bg-border")
             row (style: "h-6 items-center bg-muted/30 shrink-0 w-full gap-3 px-2") {
                 text "AutoJade" { style: status_text }
-                text ".ad" { style: status_text }
+                // PLAN-046：当前文档的格式后缀（保留落盘拼写以外的格式
+                // 名——.ad/.md）与工作区相对路径；无文档时两者皆空。
+                if .store.tab_count > 0 {
+                    text status_fmt_tag(.store.active_path) { style: status_text }
+                    text .store.active_path { style: status_alt }
+                }
                 if .store.active_dirty {
                     text "未保存" { style: "text-[11px] text-amber-400" }
                 }

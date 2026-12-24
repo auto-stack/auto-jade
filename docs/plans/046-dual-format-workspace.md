@@ -4,11 +4,11 @@ status: drafting
 feature_name: 统一 Markdown 和 AutoDown 文件识别与链接归属
 author: [codex]
 created_at: 2026-12-22T08:09:20Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-24T02:31:34Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
-depends_on: [PLAN-045]
+depends_on: [PLAN-041, PLAN-042]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/name-search.md
@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 同名文件可以区分，树、快开、搜索和导航选择同一目标。
 
-前置为 [045](045-tab-save-and-draft-recovery.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-046)移交。
+**第 2 批。** [041](archived/041-editor-runtime-and-scoped-checks.md)、[042](archived/042-source-ranges-and-fixtures.md) 已交付，可与 [044](archived/044-versioned-atomic-save.md) 同时开始 T-01，无需等待 [045](045-tab-save-and-draft-recovery.md)。只读导航接 [043](archived/043-source-editor-and-preview.md) 预览，排他新建接 044。046 在 044 后、045 前合入。见[四批路线](../analysis/2026-12-22-default-editor-roadmap.md#plan-046)和[合并顺序与修改边界](../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 
@@ -53,6 +53,14 @@ Auto 后端与 Store、AutoDown 源位置、文件树、快速打开和反链面
 
 ## 5. 详细设计
 
+### 并行修改边界与交接
+
+- **目录与解析**　格式判定和候选消歧优先放在拟增 `src/back/document_catalog.at`。`wsys.at` 只改 `collect_ad_pages`、`resolve_target` 及目录消费者，`api.at` 只接名称、链接和新建参数。消费 042 的原文范围，保留 047 对 `rewrite_links`、`move_file` 和 `lifecycle.at` 的修改权。
+- **展示与打开**　负责 `app.at` 的 `.OpenFile`、快开和 `.OpenWikiLink`，接 043 预览的实际点击路径。修正 `status_bar.at` 和 `editor_store.at` 的 `strip_ad` 等展示逻辑。只向现有 `store.Open(path)` 交付选定路径，禁止改 `.Open` 的等待和去重逻辑、`.Save` 或草稿状态。
+- **接线**　T-01、T-02 可独立完成目录和导航，T-03 在包含 044 的工作树接入排他创建。此前保留新写入口关闭，禁止另写覆盖逻辑。046 交给 045 的结果是已消歧的目标路径，交给 047 的结果还包括原文范围、歧义及不可改写原因。
+
+### 功能行为
+
 扩展名末尾 ASCII 不区分大小写，展示和落盘保留原拼写。目录、`.ad.bak`、内部数据目录不作为文档。新建显式选格式。Markdown 相对路径以来源文件目录为基准，保留查询和锚点。库内双链显式路径及后缀精确匹配，裸名沿用 stem 精确、别名精确、stem 折叠、别名折叠四级，首个非空级多解返回候选，禁止选首项、误建页或建立确定反链。唯一旧链接不变。
 
 **兼容与回退**　歧义时保留原文并列出完整路径，取消零写。旧库的 `.ad` 模式可单独使用。
@@ -68,7 +76,7 @@ Auto 后端与 Store、AutoDown 源位置、文件树、快速打开和反链面
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/046/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 046` 仅跑无头项。本案用无头浏览器或离屏控件完成，无需占用用户桌面。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+沿用 041 已交付的选择器。work 在 `tests/default-editor/046/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 046` 仅跑无头项。本案用无头浏览器或离屏控件完成，无需占用用户桌面。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -90,15 +98,16 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `codex/jade-046-dual-format-workspace`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-046/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 统一 `collect_ad_pages` 和类型判断，auto-ui 核验各入口展示与新建。
+- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-ui 先完成 `collect_ad_pages`、类型判定及展示，验 V-01 的只读部分。新建落盘留给 T-03。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-down 接入 `resolve_target` 的显式路径和多解结果，对照反链及点击。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 从实际 `.md` 预览验证相对路径、锚点与字面文本保护。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在 043 预览中验证相对链接、锚点与字面文本保护，纳入 044 后复用排他创建，完成 V-01 的分格式新建与 V-03。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [ ] T-05（merge · 依赖 T-04 · AC-05）在 044 后合入，记录路径与候选结果，交给 045 整合打开流程、047 消费改写范围。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-22 · `stage: new` · PLAN-046 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [045](045-tab-save-and-draft-recovery.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 2026-12-24 · `stage: new` · PLAN-046 r2 · `outcome: pass` · `next: work`。取消原先对 045 的开工依赖。现在可按 041、042 从 T-01 开始，044 只约束排他新建接线和合入顺序。本次只修订调度、分工与交接，测试范围和验收标准不变。
+- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-046 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [045](045-tab-save-and-draft-recovery.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 

@@ -1,0 +1,56 @@
+// doc_format.at — 文档格式判定的 front 镜像（PLAN-046）。
+//
+// `.ad` 与 `.md` 的权威判定在 back document_catalog（目录、链接解析、落
+// 盘）；这里只服务展示：tab 标题、树行、状态栏与快开的后缀/路径。非
+// store 的纯函数模块——app.at 与 status_bar.at 共用一处。
+
+// 文档类型与后缀显示（PLAN-046）：`.ad` 与 `.md` 的 front 镜像判定——
+// 权威在 back document_catalog（目录/解析/落盘），这里只服务展示：tab
+// 标题、树行、状态栏与快开的后缀/路径。只看文件名末三字符，ASCII 折叠
+// （`.MD`/`.Ad` 同为文档）；展示保留原拼写。
+pub fn doc_ext_of(path str) str {
+    var segs = path.split("/")
+    var fname str = segs[segs.len() - 1]
+    var n int = fname.len()
+    if n < 4 {
+        return ""
+    }
+    var tail str = fname.slice(n - 3, n).to_lower()
+    if tail == ".ad" {
+        return "ad"
+    }
+    if tail == ".md" {
+        return "md"
+    }
+    return ""
+}
+
+/// 文档扩展名剥离（tab 标题 = 文件名去文档扩展名）：只剥**文件名末尾**
+/// 的 `.ad`/`.md`（ASCII 不区分大小写）——路径中间的同名目录段（`x.ad/
+/// Page.md`）与其他扩展名原样保留。非文档路径原样返回。
+pub fn strip_doc_ext(path str) str {
+    var segs = path.split("/")
+    var fname str = segs[segs.len() - 1]
+    var n int = fname.len()
+    if doc_ext_of(fname) != "" {
+        var stem str = fname.slice(0, n - 3)
+        return stem
+    }
+    return fname
+}
+
+/// 文件名（含原拼写扩展名）——同名双格式文档的消歧展示用。
+pub fn file_label_of(path str) str {
+    var segs = path.split("/")
+    var fname str = segs[segs.len() - 1]
+    return fname
+}
+
+/// 状态栏格式标签：".ad" / ".md"；非文档 = ""。
+pub fn doc_fmt_label_of(path str) str {
+    var e str = doc_ext_of(path)
+    if e == "" {
+        return ""
+    }
+    return "." + e
+}

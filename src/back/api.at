@@ -23,7 +23,7 @@
 // 实现模块名 wsys（非 fs/ws）：与内建 fs 对象同名会在限定调用处遮蔽冲突
 // （auto-edit T-03 实勘同款）。
 
-use wsys: create_dir_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
+use wsys: create_dir_impl, create_document_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
 use drafts: d_alloc, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl
 use versioned_save: read_source_versioned_impl, write_source_versioned_impl
@@ -118,9 +118,11 @@ pub fn env_str(name str) str {
     return env_lookup(name)
 }
 
-/// 工作区链接索引（JSON 字符串；fs.tree 同源遍历收 .ad（覆盖=文件树、
-/// 确定性序）：stem 解析 + [[Target]]/[[Target#anchor]] 提取 + exists
-/// 判定——PLAN-003 知识库首切片。标量 JSON 纪律同 tree：C-1/D-04，
+/// 工作区链接索引（JSON 字符串；fs.tree 同源遍历收 .ad 与 .md 文档
+///（PLAN-046 双格式目录；覆盖=文件树、确定性序）：stem 解析 +
+/// [[Target]]/[[Target#anchor]] 提取 + exists 判定——PLAN-003 知识库首
+/// 切片。PLAN-046：`.md` 页 links 恒 []（Markdown 默认保留字面双链）；
+/// 同优先级多解的链接 exists=false 且带 ambiguous/candidates。标量 JSON 纪律同 tree：C-1/D-04，
 /// front 侧 json.to_value 解析）
 /// GET /api/link_index?path=..&depth=..
 #[api(method = "GET", path = "/api/link_index")]
@@ -143,8 +145,8 @@ pub fn search_wiki(query str, limit int) str {
 }
 
 /// 工作区页面名称目录（PLAN-033 T-02；R-04 快开/全文统一名称查找数据
-/// 面）：`[{path,title,dtitle,aliases:[str,…]}]` 顶层裸数组——每 .ad
-/// 页一条（walk 序/depth 8/忽略面 = collect_ad_pages 同源；title=stem，
+/// 面）：`[{path,title,ext,dtitle,aliases:[str,…]}]` 顶层裸数组——每个
+/// `.ad`/`.md` 文档一条（PLAN-046；ext = ad|md）（walk 序/depth 8/忽略面 = collect_ad_pages 同源；title=stem，
 /// dtitle=fm title 或 stem 缺省，aliases=block-list 在册规则）。只读
 /// 零写面，每次调用读当前磁盘。**GET 无参契约**（trash_list/
 /// recent_paths_get 同族——零 D-19 暴露面：CJK 值在响应 body UTF-8
@@ -155,13 +157,17 @@ pub fn page_names() str {
     return page_names_json()
 }
 
-/// 单目标 wiki 链接解析（PLAN-036 T-02；R-03b2 正文导航数据面，SD-01）：
-/// target（页面名——引擎 emit 已 trim，# 首拆在引擎侧）→ 现行四级解析
-/// 一行 JSON。响应 = 顶层裸数组恰一行：命中 `{"target","exists":true,
-/// "target_path"}`／正常未命中 exists false + path 空／无效输入（trim 空
-/// /跨行）→ "[]"（前端按无效处理不开建页，与正常 missing 严格区分）。
-/// **只读零写面**：复用 collect_ad_pages/page_aliases/resolve_target 共享
-/// resolver（零新 resolver、零身份语义扩——title/dtitle 不参与身份）；
+/// 单目标链接解析（PLAN-036 T-02；PLAN-046 扩双格式与消歧）：
+/// target（页面名——引擎 emit 已 trim，# 首拆在引擎侧；或前端按来源
+/// 目录换算后的显式相对路径 `dir/Name.md`）→ 共享文档目录解析一行 JSON。
+/// 响应 = 顶层裸数组恰一行：唯一命中 `{"target","exists":true,
+/// "target_path"}`／同优先级多解 `{"target","exists":false,
+/// "target_path":"","ambiguous":true,"candidates":[rel,…]}`（前端列候选
+/// 消歧，禁止选首项或建页）／正常未命中 exists false + path 空／无效
+/// 输入（trim 空/跨行）→ "[]"（前端按无效处理不开建页，与正常 missing
+/// 严格区分）。
+/// **只读零写面**：复用 collect_documents/page_aliases/
+/// resolve_candidates 共享 resolver（title/dtitle 不参与身份）；
 /// 目录现读不依赖保存后的 link_index（未保存来源同面可解析）；不调用
 /// write_wiki/create_page，target 非 filesystem 路径参数。语义定文见
 /// wsys.resolve_wiki_link_json（契约 attachments/036-wiki-link-contract §5）。
@@ -186,6 +192,19 @@ pub fn resolve_wiki_link(target str) str {
 #[api(method = "POST", path = "/api/create_page")]
 pub fn create_page(title str) str {
     return create_page_impl(title)
+}
+
+/// 分格式新建（PLAN-046）：format ∈ {"ad","md"} **显式选择**，同一清洗
+/// 与根落位规则，落盘 `{safe}.{format}`。排他新建（044 `create` 模式）：
+/// 目标已存在 = 幂等不写、返回现路径（绝不覆盖；`A.ad` 与 `A.md` 是两份
+/// 独立文档）。返回工作区根相对 path；"" = 空名守卫/非法格式/落盘失败。
+/// `create_page` 等价于 `create_document(title, "ad")`（旧库 `.ad` 模式
+/// 可单独使用）。语义定文见 wsys.create_document_impl。
+/// **POST**（title CJK 常态，body 传参 D-19 同族）。
+/// POST /api/create_document
+#[api(method = "POST", path = "/api/create_document")]
+pub fn create_document(title str, format str) str {
+    return create_document_impl(title, format)
 }
 
 /// 页面删除（PLAN-007 第五切片；工作区运维收口）：**入链悬空化，不改

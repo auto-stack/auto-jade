@@ -13,6 +13,7 @@
 /// 工作区根：AUTO_JADE_WORKSPACE（fixture 隔离通道——automan 无条件覆盖
 /// AUTO_PROJECT_DIR，隔离只能走独立名）→ AUTO_PROJECT_DIR → "."
 use util
+use document_catalog: DocPage, collect_documents_in_tree, resolve_candidates, doc_ext_of, doc_stem_of
 
 pub fn root_dir() str {
     var root str = Env.get("AUTO_JADE_WORKSPACE")
@@ -275,6 +276,22 @@ fn json_esc(s str) str {
     return r
 }
 
+/// 字符串数组 → JSON 数组字面量（json_esc_x 转义——控制符完整编码）。
+fn json_str_array_x(items List<str>) str {
+    var sb str = ""
+    var i int = 0
+    while i < items.len() {
+        // ⚠ D-20②：列表元素先拷局部变量。
+        var it str = items[i]
+        if i > 0 {
+            sb = sb + ","
+        }
+        sb = sb + "\"" + json_esc_x(it) + "\""
+        i = i + 1
+    }
+    return sb
+}
+
 /// JSON 字符串字面量转义·全控面（PLAN-033 T-02——名称目录专用安全编码；
 /// 现行 json_esc 调用面零扰动）：反斜杠先行 + 引号 + 换行/回车/制表。
 /// 语义依据：VM str.replace = Rust String::replace 全局替换（engine.rs
@@ -301,70 +318,11 @@ fn json_esc_x(s str) str {
 /// links_json → extract_links_json 单点全量生效（exists/反链/出链/
 /// wanted/提及）。⚠ D-20②：页元素先拷局部变量再调方法。
 fn resolve_target(stems List<str>, aliases List<List<str>>, rels List<str>, target str) str {
-    var hit str = ""
-    var i int = 0
-    while i < stems.len() {
-        if hit == "" {
-            var s str = stems[i]
-            if s == target {
-                hit = rels[i]
-            }
-        }
-        i = i + 1
+    var cands List<str> = resolve_candidates(stems, aliases, rels, target)
+    if cands.len() == 1 {
+        return cands[0]
     }
-    if hit != "" {
-        return hit
-    }
-    var p int = 0
-    while p < aliases.len() {
-        if hit == "" {
-            var a int = 0
-            while a < aliases[p].len() {
-                if hit == "" {
-                    var al str = aliases[p][a]
-                    if al == target {
-                        hit = rels[p]
-                    }
-                }
-                a = a + 1
-            }
-        }
-        p = p + 1
-    }
-    if hit != "" {
-        return hit
-    }
-    var tl str = target.lower()
-    var i2 int = 0
-    while i2 < stems.len() {
-        if hit == "" {
-            var s2 str = stems[i2]
-            if s2.lower() == tl {
-                hit = rels[i2]
-            }
-        }
-        i2 = i2 + 1
-    }
-    if hit != "" {
-        return hit
-    }
-    var p2 int = 0
-    while p2 < aliases.len() {
-        if hit == "" {
-            var a2 int = 0
-            while a2 < aliases[p2].len() {
-                if hit == "" {
-                    var al2 str = aliases[p2][a2]
-                    if al2.lower() == tl {
-                        hit = rels[p2]
-                    }
-                }
-                a2 = a2 + 1
-            }
-        }
-        p2 = p2 + 1
-    }
-    return hit
+    return ""
 }
 
 /// body 内 [[Target]] / [[Target#anchor]] 标记法提取（read_body 根修同
@@ -476,7 +434,11 @@ fn extract_links_json(body str, stems List<str>, aliases List<List<str>>, rels L
                         anchor = a0
                     }
                     if target.len() > 0 {
-                        var tp str = resolve_target(stems, aliases, rels, target)
+                        var cands List<str> = resolve_candidates(stems, aliases, rels, target)
+                        var tp str = ""
+                        if cands.len() == 1 {
+                            tp = cands[0]
+                        }
                         if sb.len() > 0 {
                             sb = sb + ","
                         }
@@ -485,7 +447,16 @@ fn extract_links_json(body str, stems List<str>, aliases List<List<str>>, rels L
                         if tp != "" {
                             sb = sb + "true,\"target_path\":\"" + json_esc(tp) + "\"}"
                         } else {
-                            sb = sb + "false,\"target_path\":\"\"}"
+                            if cands.len() > 1 {
+                                // PLAN-046 SD-0201：同优先级多解——不取首项，
+                                // exists=false + 候选全量路径（反链不计歧义）。
+                                sb = sb + "false,\"target_path\":\"\""
+                                sb = sb + ",\"ambiguous\":true,\"candidates\":["
+                                sb = sb + json_str_array(cands)
+                                sb = sb + "]}"
+                            } else {
+                                sb = sb + "false,\"target_path\":\"\"}"
+                            }
                         }
                     }
                 }
@@ -511,31 +482,58 @@ fn extract_links_json(body str, stems List<str>, aliases List<List<str>>, rels L
 pub type AdPage = {
     stem: str
     rel: str
+    fmt: str
 }
 
-pub fn collect_ad_pages(path str, depth int) List<AdPage> {
-    var tree str = fs.tree(resolve(path), depth)
+/// 平行表：字符串数组 → JSON 数组字面量（json_esc 同款转义）。
+fn json_str_array(items List<str>) str {
+    var sb str = ""
+    var i int = 0
+    while i < items.len() {
+        // ⚠ D-20②：列表元素先拷局部变量。
+        var it str = items[i]
+        if i > 0 {
+            sb = sb + ","
+        }
+        sb = sb + "\"" + json_esc(it) + "\""
+        i = i + 1
+    }
+    return sb
+}
+
+/// 文档目录（PLAN-046）：`.ad` 与 `.md` 共用的候选目录——链接索引、
+/// 名称目录、检索、解析与标签的唯一页面来源。类型判定与 walk 见
+/// document_catalog（fs.tree 同源：忽略面/depth 钳制/walk 序）。ext =
+/// "ad" / "md"；stem 由 catalog 统一剥离。
+pub fn collect_documents(path str, depth int) List<AdPage> {
+    var docs List<DocPage> = collect_documents_in_tree(fs.tree(resolve(path), depth))
     var pages List<AdPage> = []
-    var segs = tree.split("{\"id\":")
-    var i int = 1
-    while i < segs.len() {
-        var seg str = segs[i]
-        if seg.contains("\"kind\":\"file\"") {
-            var head = util.split_once(seg, ",\"label\":")
-            if head.len() == 2 {
-                var idq str = head[0]
-                var qparts = idq.split("\"")
-                if qparts.len() >= 2 {
-                    var rel str = qparts[1]
-                    if rel.ends_with(".ad") {
-                        var fsegs = rel.split("/")
-                        var fname str = fsegs[fsegs.len() - 1]
-                        var astrips = fname.split(".ad")
-                        var stem str = astrips[0]
-                        pages.push(AdPage { stem: stem, rel: rel })
-                    }
-                }
-            }
+    var i int = 0
+    while i < docs.len() {
+        // ⚠ D-20②：列表元素先拷局部变量再取字段。
+        var d = docs[i]
+        var st str = d.stem
+        var rl str = d.rel
+        var ex str = d.fmt
+        pages.push(AdPage { stem: st, rel: rl, fmt: ex })
+        i = i + 1
+    }
+    return pages
+}
+
+/// `.ad` 专用目录（PLAN-046 起为 collect_documents 的过滤面）：改名改
+/// 写、回收站与受检生命周期的既有 `.ad` 语义逐字节保持——Markdown
+/// 的字面双链不参与批量改写；批量操作的 `.md` 支持归 PLAN-047。
+pub fn collect_ad_pages(path str, depth int) List<AdPage> {
+    var docs List<AdPage> = collect_documents(path, depth)
+    var pages List<AdPage> = []
+    var i int = 0
+    while i < docs.len() {
+        // ⚠ D-20②：列表元素先拷局部变量再取字段。
+        var p = docs[i]
+        var ex str = p.fmt
+        if ex == "ad" {
+            pages.push(p)
         }
         i = i + 1
     }
@@ -570,7 +568,7 @@ pub fn collect_ad_pages(path str, depth int) List<AdPage> {
 /// 全量正确装配[probe_dir_ops ⑧ 修复直证]。零语义变化：probe 全族逐字节
 /// 零漂移回归承载）。
 pub fn links_json(path str, depth int) str {
-    var pages List<AdPage> = collect_ad_pages(path, depth)
+    var pages List<AdPage> = collect_documents(path, depth)
     var stems List<str> = []
     var rels List<str> = []
     var aliases List<List<str>> = []
@@ -594,7 +592,12 @@ pub fn links_json(path str, depth int) str {
     while j < rels.len() {
         // 平行 bodies 表索引取（原每页 read_body 再读一趟磁盘——收口）。
         var body str = bodies[j]
-        var links str = extract_links_json(body, stems, aliases, rels)
+        var links str = ""
+        // PLAN-046：Markdown 默认保留字面双链——`.md` 页不出链（库扩展
+        // 须显式选择，本案未启用）；出链面仍可指向 `.md` 文档。
+        if pages[j].fmt == "ad" {
+            links = extract_links_json(body, stems, aliases, rels)
+        }
         // dtitle 缺省 = stem（page_fm_value 空 → stem——front 侧 fallback
         // 双保险口径，back 侧装配即定值）。
         var dt str = dtitles[j]
@@ -605,7 +608,7 @@ pub fn links_json(path str, depth int) str {
             sb = sb + ","
         }
         sb = sb + "{\"path\":\"" + json_esc(rels[j]) + "\",\"title\":\"" + json_esc(stems[j])
-        sb = sb + "\",\"dtitle\":\"" + json_esc(dt)
+        sb = sb + "\",\"ext\":\"" + json_esc(pages[j].fmt) + "\",\"dtitle\":\"" + json_esc(dt)
         sb = sb + "\",\"links\":[" + links + "]}"
         j = j + 1
     }
@@ -644,7 +647,7 @@ pub fn search_json(query str, limit int) str {
         n = 50
     }
     var ql str = q.lower()
-    var pages List<AdPage> = collect_ad_pages("", 8)
+    var pages List<AdPage> = collect_documents("", 8)
     var sb str = ""
     var hits int = 0
     var i int = 0
@@ -753,7 +756,7 @@ pub fn search_json(query str, limit int) str {
 /// **GET /api/page_names 无参契约**（trash_list/recent_paths_get 同族
 /// ——零 D-19 暴露面：CJK 值在响应 body，UTF-8 直通）。
 pub fn page_names_json() str {
-    var pages List<AdPage> = collect_ad_pages("", 8)
+    var pages List<AdPage> = collect_documents("", 8)
     var sb str = ""
     var i int = 0
     while i < pages.len() {
@@ -772,7 +775,7 @@ pub fn page_names_json() str {
             sb = sb + ","
         }
         sb = sb + "{\"path\":\"" + json_esc_x(rel) + "\",\"title\":\"" + json_esc_x(stem)
-        sb = sb + "\",\"dtitle\":\"" + json_esc_x(dt) + "\",\"aliases\":["
+        sb = sb + "\",\"ext\":\"" + json_esc_x(p.fmt) + "\",\"dtitle\":\"" + json_esc_x(dt) + "\",\"aliases\":["
         var a int = 0
         while a < als.len() {
             if a > 0 {
@@ -807,6 +810,10 @@ pub fn page_names_json() str {
 /// 边界；# 首拆在引擎侧已完成，本口 target 恒页面名）。
 /// 转义 = json_esc_x（page_names_json 同款安全编码——target/rel 可含
 /// 引号/反斜杠，严格 JSON 控制符必转义）。
+/// **PLAN-046 扩展**：解析走共享目录（`.ad` ∪ `.md`）与显式路径规则
+/// （见 document_catalog.resolve_candidates）；同优先级多解 →
+/// `{"target","exists":false,"target_path":"","ambiguous":true,
+/// "candidates":[rel,…]}`——前端列候选消歧，禁止选首项或建页。
 pub fn resolve_wiki_link_json(target str) str {
     var t str = target.trim()
     if t == "" {
@@ -816,7 +823,7 @@ pub fn resolve_wiki_link_json(target str) str {
     if nl.len() >= 2 {
         return "[]"
     }
-    var pages List<AdPage> = collect_ad_pages("", 8)
+    var pages List<AdPage> = collect_documents("", 8)
     var stems List<str> = []
     var rels List<str> = []
     var aliases List<List<str>> = []
@@ -830,12 +837,25 @@ pub fn resolve_wiki_link_json(target str) str {
         aliases.push(page_aliases(frontmatter_of(text)))
         i = i + 1
     }
-    var hit str = resolve_target(stems, aliases, rels, t)
+    var cands List<str> = resolve_candidates(stems, aliases, rels, t)
+    var hit str = ""
+    if cands.len() == 1 {
+        hit = cands[0]
+    }
     var sb str = ""
     sb = sb + "[{\"target\":\"" + json_esc_x(t)
     if hit != "" {
         sb = sb + "\",\"exists\":true,\"target_path\":\"" + json_esc_x(hit) + "\"}]"
     } else {
+        if cands.len() > 1 {
+            // PLAN-046 SD-0201：同优先级多解——候选全量路径交前端消歧，
+            // 不取首项、不建页；取消零写。
+            sb = sb + "\",\"exists\":false,\"target_path\":\"\""
+            sb = sb + ",\"ambiguous\":true,\"candidates\":["
+            sb = sb + json_str_array_x(cands)
+            sb = sb + "]}]"
+            return sb
+        }
         sb = sb + "\",\"exists\":false,\"target_path\":\"\"}]"
     }
     return sb
@@ -894,19 +914,56 @@ fn title_to_path(title str) str {
 /// 注）→ 模板落盘（"# {title}\n\n"，title = 原文）→ exists 复核。
 /// 返回工作区根相对 path；"" = 空名守卫/复核失败。
 pub fn create_page_impl(title str) str {
-    var safe str = title_to_path(title)
-    if safe == "" {
+    return create_document_impl(title, "ad")
+}
+
+/// 分格式新建（PLAN-046）：format ∈ {"ad","md"} 显式选择，其他值拒。
+/// 清洗同 title_to_path_stem → 根落位 `{safe}.{format}` → **排他新建**
+///（044 `fs.versioned_write` mode=create——目标已存在返回 exists，零写；
+/// 不再走 File.write_text 覆盖径）→ 已存在 = 幂等返回现路径（打开既有
+/// 文档，不覆盖——同名另一格式的文档互不影响：A.ad 与 A.md 是两份文档）。
+/// 模板 "# {title}\n\n" 两格式同形。返回工作区根相对 path；"" = 空名
+/// 守卫/非法格式/落盘失败。
+pub fn create_document_impl(title str, format str) str {
+    if format != "ad" {
+        if format != "md" {
+            return ""
+        }
+    }
+    var t str = title_to_path_stem(title)
+    if t == "" {
         return ""
     }
+    var safe str = t + "." + format
     var full str = resolve(safe)
-    if File.exists(full) {
+    var res List<str> = versioned_env(fs.versioned_write(full, "", "# " + title + "\n\n", "create"))
+    var st str = res[0]
+    if st == "saved" {
         return safe
     }
-    File.write_text(full, "# " + title + "\n\n")
-    if File.exists(full) {
+    if st == "exists" {
         return safe
     }
     return ""
+}
+
+/// 版本信封四段拆分（status / version / note / content）。
+fn versioned_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var parts = util.split_once(rest, "\n")
+        out.push(parts[0])
+        if parts.len() < 2 {
+            rest = ""
+        } else {
+            rest = parts[1]
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
 }
 
 // ===== 页面重命名 + 反链源文改写（PLAN-006 T-01；知识库第四切片 back
@@ -938,13 +995,13 @@ pub fn dir_of(path str) str {
 /// 文件 stem（"sub/Old.ad" → "Old"）——split 法去 ".ad" 尾（front
 /// strip_ad 同族；文件名内嵌 ".ad" 病理形态不支持——与 front 镜像同限）。
 pub fn stem_of(path str) str {
-    var segs = path.split("/")
-    var fname str = segs[segs.len() - 1]
-    if fname.ends_with(".ad") {
+    if path.ends_with(".ad") {
+        var segs = path.split("/")
+        var fname str = segs[segs.len() - 1]
         var parts = fname.split(".ad")
         return parts[0]
     }
-    return fname
+    return doc_stem_of(path)
 }
 
 /// casefold 相等（G3 裁决面：case-only 重命名拒——两侧 to_lower 比较；
@@ -2907,7 +2964,7 @@ fn page_tag_set(rel str) List<str> {
 ///（PLAN-018 SD-1801——`+` 重接 O(T²+P²)→O(n)，零语义变化）**。
 /// 契约形状/触发面零变化（PLAN-008 定文不变——仅逐页聚合源 +1）。
 pub fn tags_json(path str, depth int) str {
-    var pages List<AdPage> = collect_ad_pages(path, depth)
+    var pages List<AdPage> = collect_documents(path, depth)
     var tags List<str> = []
     var ptags_all List<List<str>> = []
     var i int = 0
