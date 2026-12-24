@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-044
-status: executing
+status: execution_done
 feature_name: 实现版本检查、原子保存和外改冲突处理
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-24T02:31:34Z
+updated_at: 2026-12-24T10:15:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-041]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -96,13 +96,39 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `codex/jade-044-versioned-atomic-save`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-044/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-lang、auto-jade 核对 041 的 AV 与 Vue 实际 Rust 后端，交付平台能力表、版本读写及排他新建约定。V-01 的应用验证随 T-02 完成。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 接入 043 原文与版本读写，auto-ui 接冲突界面。用 042 固定样本完成 V-01、V-02，保留禁写退路。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 对真实后端执行定点并发与中断，复开核对字节、权限及残留。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-lang、auto-jade 核对 041 的 AV 与 Vue 实际 Rust 后端，交付平台能力表、版本读写及排他新建约定。V-01 的应用验证随 T-02 完成。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 接入 043 原文与版本读写，auto-ui 接冲突界面。用 042 固定样本完成 V-01、V-02，保留禁写退路。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 对真实后端执行定点并发与中断，复开核对字节、权限及残留。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）在含 043 的主线合入版本读写，记录接口、实际提交和证据，通知 046 接安全新建、045 从 T-01 开工。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
+
+
+- 2026-12-24 · `stage: work` · PLAN-044 r2 · `outcome: done` · `next: review`（T-04）。
+
+  **工作树与提交**（根 `/home/zpm/.codex/worktrees/jade-044/`）
+
+  | 仓 | 基点 | 候选提交 | 改动 |
+  | --- | --- | --- | --- |
+  | auto-jade | `81f9eff`（main，含 043） | `ffc5441` feat · `8db11d1` test · `5484293` docs | `src/back/{api,versioned_save,wsys}.at`、`src/front/{app,editor_store}.at`、`tests/default-editor/044/`、`docs/specs/editor-safety.md`（新增 §5）、`docs/ARCHITECTURE.md` |
+  | auto-lang | `830db65d`（master） | `0da6e29fa9` feat | `crates/auto-host-runtime/src/versioned_save.rs`（新增）、`a2r_std.rs`、`lib.rs`、`Cargo.toml`/`Cargo.lock`、`stdlib/auto/fs.at` |
+  | auto-ui | `fc82c0ae`（master，同组只读依赖） | 无改动 | 仅准备构建 `auto-ui-tool --features linux-x11` 与生成中间产物 |
+  | auto-web / auto-parser / auto-down | `f5ea253` / `c72274c` / `c4c9e89`（分离 HEAD，同组只读依赖） | 无改动 | 仅组内路径解析与 engine dist 准备 |
+
+  **接口与平台能力（T-01）**：`read_source_versioned(path)` 返回 `status / version / note / content`，`version` 绑定 Linux dev+inode、size、mtime ns 与整份 SHA-256；`write_source_versioned(path, expected_version, body, mode)` 固定 `replace`（有预期版本才走事务）或 `create`（排他新建）；旧 `write_wiki` 固定返回 `false`。能力表见 `docs/specs/editor-safety.md` §5.7：Linux aarch64 本地文件系统为 `create_new` 临时文件 + 完整写 + `sync_all` + 读回校验 + `renameat2(RENAME_EXCHANGE)` 交换后旧件核验/回滚 + 目录同步；非 Linux / 不支持 `RENAME_EXCHANGE` 的文件系统返回 `unsupported`，只允许排他另存；符号链接/非普通文件拒绝原地写。T-02/T-03 的实际验证使用 generated Rust 后端和两端真实消费路径。
+
+  **测试命令与结果**（环境：Linux aarch64；Node 24.21.0；auto 0.1.0+v0.6-pre-1277-legacy-retire-71-ge70dca7；auto-ui-tool 由同组 worktree 以 `--features linux-x11` 构建；`DISPLAY=:99`；`AUTO_JADE_SAVE_FAULT`/`AUTO_JADE_SAVE_PAUSE_BEFORE_SWAP_MS` 仅测试注入）
+
+  - 准备（不计用例时间）：同组 worktree 构建 `auto-ui-tool`；`auto-ui-tool gen-vue` + `scripts/regen-vue.mjs`（含 `vue-tsc && vite build` 通过）；`auto-ui-tool serve-back src/back/api.at <port>` 生成并编译 Rust 后端；根目录 `pnpm install`；auto-down engine `pnpm install && pnpm --filter @autodown/engine build`。所有产物源绑定；用例内不编译。
+  - `node scripts/editor-check.mjs --plan 044` → **4/4 通过**：`044-v01-store` 84/84（204 ms）、`044-v01-backend` 761/761（614 ms，44 份 042 样本）、`044-v02-backend` 27/27（877 ms，含竞争窗口暂停注入）、`044-v03-backend` 63/63（5568 ms，只读/写满/同步/提交前/交换后读回与目录同步/清理/四类终止进程注入）。
+  - `node scripts/editor-check.mjs --plan 044 --desktop-only` → **4/4 通过**：`044-v01-av` 25/25（7441 ms，prep 9787 ms，菜单/工具栏/Ctrl+S + 无改动零写）、`044-v02-av` 12/12（6818 ms，prep 9782 ms，冲突弹窗/取消/排他副本/重载确认与读回）、`044-v01-vue` 30/30（4275 ms，prep 299 ms，三入口保存/无改动/重开）、`044-v02-vue` 16/16（4654 ms，prep 292 ms，冲突弹窗/取消/排他副本/重载确认）。
+  - 全部 8 个新增用例本体耗时 0.204–7.441 s（均 ≤10 s）。未运行全量 gate、完整 UI 矩阵或历次计划累计回归（按 §6 仅属 PLAN-057 T-05）。
+  - 证据：`/home/zpm/autostack/plan-artifacts/plan-044/editor-check-044-headless-final.log`、`editor-check-044-desktop-final.log`、`evidence/results/*.json`、`evidence/shots/044-v02-av-{conflict,reload-confirm}.png`；完整原生日志/步骤见 `tests/default-editor/044/.results/`（可再生）。故障注入残留路径见 `evidence/results/044-v03-backend.json` 的 `measures.residuals`。
+
+  **期望与实测**：042 全部样本经版本化读取、编辑一字、原子保存、重开逐字节相符，BOM/YAML/混合行尾/尾空行/`updated_at` 原文保持、权限 0640 保留；无改动保存 mtime/inode 不变且临时文件为零；同长度+还原 mtime、删除、同名替换和最后校验后竞争外写均返回冲突并保留外部字节（竞争窗口由交换后被换出旧件捕获并回滚）；只读/写满/同步/提交前失败回滚且旧件完整；读回/目录同步不明与终止进程场景保留旧备份/临时残留并在重启后核对完整旧版或新版；两端桌面菜单/工具栏/Ctrl+S 保存、冲突弹窗比较/取消/排他副本/重载确认均通过。
+
+  **未覆盖与限制（如实保留）**：条件替换实测仅 Linux aarch64 本地文件系统；macOS/Windows/网络盘条件写与目录同步未实测，代码返回 `unsupported` 并只允许排他另存；原生 V-01 的关闭后重开独立核对由后端/Vue 用例覆盖（同一后端与生成状态契约）；文件树仍只打开 `.ad`（PLAN-046）；原生 AV 准备启动约 9.8 s/案（不计用例预算）。
 
 - 2026-12-24 · `stage: new` · PLAN-044 r2 · `outcome: pass` · `next: work`。开工依赖从 043 调整为 041，043 约束原文接线。现在可执行 T-01，先与 046 对齐排他新建接口。本次只修订调度、分工与交接，测试范围和验收标准不变。
 - 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-044 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [043](archived/043-source-editor-and-preview.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
