@@ -4,10 +4,10 @@ PLAN-046 定向测试清单与用例：`.md` 与 `.ad` 在同一工作区并存�
 链接归属与分格式新建。只测本案新增能力，不调用全量 gate、完整 UI 矩阵或
 历次计划回归。
 
-- `cases.json` — 选择器清单（6 案：5 个无头 + 1 个原生桌面）。`node scripts/editor-check.mjs
+- `cases.json` — 选择器清单（10 案：5 个无头 + 5 个原生桌面）。`node scripts/editor-check.mjs
   --plan 046 --list` 只列清单；`node scripts/editor-check.mjs --plan 046` 运行。
 - `lib/` — 断言记录、后端启动/工作区快照、Vue 会话（Vite + 生成后端 +
-  无头 Chromium）。`tools/engine-case.mjs` — 运行同组 auto-down 工作树里的
+  无头 Chromium）、原生窗口会话与链接用例的步骤构造（`lib/av-links.mjs`）。`tools/engine-case.mjs` — 运行同组 auto-down 工作树里的
   引擎用例并记录逐测结果。`.results/` 与 `.runtime/` 可再生、不入库。
 - 每个新增用例本体 ≤10 s（结果 JSON 的 `wallMs`）；后端、Vite 与浏览器的
   启动属于准备（`prepMs`），不计入用例本体。
@@ -23,7 +23,7 @@ PLAN-046 定向测试清单与用例：`.md` 与 `.ad` 在同一工作区并存�
 
 本工作树实测（Linux aarch64、Node 24.21.0）：
 
-- `cargo build --bin auto-ui-tool --features linux-x11`（含 PLAN-046 schema 改动的同组 auto-ui）。
+- `cargo build -p auto-ui-tools --bin auto-ui-tool --features linux-x11`（含 PLAN-046 schema 与原生链接供给的同组 auto-ui）。原生应用由该工具静态链接运行时——auto-ui 运行时改动后必须重建它，否则 `auto run -r av` 仍跑旧渲染（`Finished … in 0.1s` 即未重编）。
 - `AUTO_UI_TOOL_BIN=<tool> AUTO_LANG_ROOT=<同组 auto-lang> AUTO_UI_SOURCE_ROOT=… AUTO_WEB_SOURCE_ROOT=… auto-ui-tool serve-back src/back/api.at <port>`。
 - `AUTO_EXE=<gen-vue 包装器> AUTO_JADE_ENGINE_ROOT=<同组 engine> node scripts/regen-vue.mjs`。
 - `AUTO_JADE_ENGINE_ROOT=<同组 engine> node scripts/editor-check.mjs --plan 046`。
@@ -41,16 +41,26 @@ Cargo/rustc/vite build/打包构建。
 | `046-v03-vue`（无头 Chromium） | 子目录 `.md` 的相对链接按来源目录解析、锚点原样传递；字面/代码/转义的 `[[..]]` 不导航、不进建页接口；缺失相对目标只提示不创建；外部 URL 不进库；生成应用确实接入格式与两个链接事件 |
 | `046-v01-av`（原生 AV 窗口） | 树行按确切路径打开 `A.md`/`A.ad`/`B.AD` 与 `dir.ad/inner.md`（宿主写入 `.auto-jade/recents.txt`），`dir.ad` 展开而非打开，`notes.txt`/`x.ad.bak` 不打开；截图显示标签 `A.md`/`A.ad` 可区分、状态栏 `.ad A.ad` |
 | `046-v02-av`（原生 AV 窗口） | 新建弹层：选 Markdown 建 `Twin.md`、选 AutoDown 建 `Old.ad`，各自不产生另一格式的同名文件；选 Markdown 新建已存在的 `A` 时打开 `A.md`，字节不变（`recents.txt` 首项为 `A.md`）；截图显示「将创建：Twin.md」 |
+| `046-v03-av`（原生 AV 窗口） | `.ad` 预览里点 `[[D]]` 打开 `D.ad`；点同名 `[[A]]` 弹出「选择链接目标」并列出 `A.ad`、`A.md`，不自行选目标；取消关闭弹层、不导航、零写；选 `A.md` 恰好打开 `A.md`（`recents.txt` 逐项核对，截图留证） |
+| `046-v04-av`（原生 AV 窗口） | `.md` 预览里相对链接 `./b.md#sec` 打开 `b.md` 且状态栏出现锚点提示；缺失的 `missing.md` 状态栏提示「链接目标不存在」、不导航、不建页；外部 URL 与字面 `[[A]]` 点击无反应（均无导航） |
+| `046-v05-av`（原生 AV 窗口） | 缺失的 `[[Nope]]` 弹出「创建缺失页面？」，取消关闭、零写、不导航；转义的 `\[\[D\]\]` 与行内代码 `` `[[D]]` `` 显示为普通文本，点击不打开 `D.ad` |
 | `046-v03-engine`（vitest） | 引擎文档链接策略：Markdown 保留字面双链、相对标准链接原样交给宿主、外部 URL 保持普通链接、无策略即旧行为；042 源位置核对代码/转义内无链接范围；既有双链 DOM 契约不变 |
 
 ## 已知限制（记录，不记为通过）
 
-- **原生 AV 轨只验证了树行身份；预览点击无通道、未验证。**
-  - 只读预览的链接点击只在 Vue 轨打通。auto-ui 原生只读渲染把段落作为整段
-    `View::Rich` 绘制，链接是纯文本、没有逐 span 的点击目标，`autodown` 元件也
-    不发 `open-doc-link`/`open-wiki-link`；补它需要改 View 模型与富文本渲染器的
-    命中测试（auto-ui 运行时），不在本案分工内。
-  - 原生轨已由 `046-v01-av` 验证树行身份（打开 `.md`/`.ad`、目录 `dir.ad` 展开、非文档不打开），状态栏与标签的后缀显示有截图目视证据；`046-v02-av` 验证分格式新建弹层（显式格式、排他新建、已存在即打开）。原生轨的消歧弹层只在预览点击后出现，没有定向用例。
+- **原生 AV 轨的预览点击由本案在 auto-ui 运行时补齐**（用户 2026-12-25 裁定扩大范围）。
+  - 供给：`RichSpanView` 可带链接（双链 / 相对标准链接）、`View::Rich` 带 `on_link`
+    回调；只读渲染把 `.ad` 的 `[[..]]`（解析器带 `wikilink` 属性的 span，转义与行内
+    代码不带）与相对标准链接升格为链接段，外部地址不升格；iced 投影给链接段挂
+    标识并把点击映射回；受检帧把 `autodown` 的 `on "open-wiki-link"` /
+    `on "open-doc-link"` 绑到处理器（后者载荷 = 原始 href）。没接处理器的种类保持
+    纯文本，整棵渲染树与改动前逐字节一致（单元测试）。
+  - 原生轨用例：`046-v01-av` 树行身份、`046-v02-av` 分格式新建弹层、`046-v03-av`
+    双链唯一/歧义/取消/选定、`046-v04-av` Markdown 相对链接/锚点/缺失/外部/字面、
+    `046-v05-av` 缺失目标先确认与转义/代码字面。
+  - 原生侧仍有的差别（如实记录）：双链在原生预览里显示为目标名本身（不带
+    `[[ ]]`，也不显示 `|别名`），与 Vue 轨的链接标签样式不同；弹层刚出现时立即点击会被
+    丢弃（用例里等到弹层出现、再等 0.8 s 才点）；成因未查，不在本案范围。
 - 显式路径按后缀**精确**匹配（`[[A.MD]]` 不命中 `A.md`）；大小写不敏感卷上
   `A.md` 与 `A.MD` 不能并存，未实测。
 - 相对链接的 href 原样使用，不做百分号解码；`mailto:` 与带协议的地址一律视为外部。

@@ -4,9 +4,9 @@ status: executing
 feature_name: 统一 Markdown 和 AutoDown 文件识别与链接归属
 author: [codex]
 created_at: 2026-12-22T08:09:20Z
-updated_at: 2026-12-24T16:12:00Z
+updated_at: 2026-12-25T01:40:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-041, PLAN-042]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -106,6 +106,40 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-046 r2 · `outcome: pass` · `next: review` · `execution_done`。按用户裁定（扩大范围）补齐原生 AV 轨的预览点击，§6「原生和 Vue 分别验证实际消费路径」两条轨道都有定向证据。取代下一条记录里「原生预览点击无通道、未验证」的限制；其余限制不变。
+
+  **本轮改动**（工作树 `/home/zpm/.codex/worktrees/jade-046/`）
+
+  | 仓 | 分支 | 候选提交 | 改动 |
+  | --- | --- | --- | --- |
+  | auto-ui | `plan-046-ui`（自 `808a8d9b`） | `1481582e` schema · `defea55f` 原生链接供给 | `crates/auto-ui-runtime/src/ui/{view,autodown_render,ace_package_bridge/frame,ace_package_bridge,ace_node_desktop,ace_node_desktop/package_view,iced/renderer/{projection,mod},desktop_protocol/headless/rq_probe}.rs` |
+  | auto-jade | `codex/jade-046-dual-format-workspace`（自 `63b5abe`） | 此前各提交 · `840fa17` 原生新建弹层用例 · `2d62b16` 裁定记录 · 本轮提交见 git log | `tests/default-editor/046/{v03,v04,v05}-av.test.mjs`、`lib/av-links.mjs`、`cases.json`、`README.md`、`tools/{av_drive.py,xinput.py}` |
+
+  **原生链接供给**（auto-ui `defea55f`）：`RichSpanView` 可带链接、`View::Rich` 带 `on_link` 回调（消息映射不丢）；只读渲染把 `.ad` 的 `[[..]]`（解析器出带 `wikilink` 属性的 span；转义形式是字面文本、行内代码带 Code 标记，都不升格）与相对标准链接升格为链接段，外部地址不升格；iced 投影给链接段挂标识并映射点击；受检帧把 `autodown` 的 `on "open-wiki-link"`（目标, 锚）与 `on "open-doc-link"`（原始 href）绑到处理器。没接处理器的种类保持纯文本——`render_document_with_links` 在两种链接都关闭时整棵树与 `render_document` 的 Debug 输出相等（单元测试）。实现比原先估计的「约 5 个 Rust 文件」多：共 9 个文件，其中 3 个只是补新字段的构造点。
+
+  **验证**
+
+  - auto-ui 单元测试：`cargo test -p auto-ui-runtime --features autodown,ace-bridge --lib -- plan046 test_rich_on_link plan087_rich renders_wikilink` → 10/10（新增 8 个）。全库 1597 个里 1570 通过、27 失败；27 个都在改动之外的子系统（编辑器搜索、多进程协议、终端像素等），其中靠近改动区的 3 个（`every_provided_text_is_consumed_once…`、`checked_svg_draws_updated…`、`plan118_paint_linked…`）在暂存改动后的基线上同样失败。其余 24 个未逐个做基线对比。
+  - auto-jade `node scripts/editor-check.mjs --plan 046` → 无头 **5/5**（34/34、40/40、30/30、27/27、15/15，本体 ≤2.8 s）；`--desktop-only` → 原生 **5/5**：
+
+    | 用例 | 结果 | 本体 |
+    | --- | --- | --- |
+    | `046-v01-av`（树行身份） | 15/15 | 6817 ms |
+    | `046-v02-av`（分格式新建弹层） | 11/11 | 8040 ms |
+    | `046-v03-av`（双链：唯一、歧义、取消、选定） | 15/15 | 8493 ms |
+    | `046-v04-av`（Markdown：相对链接、锚点、缺失、外部、字面） | 15/15 | 6142 ms |
+    | `046-v05-av`（缺失目标先确认；转义与代码字面） | 13/13 | 5550 ms |
+
+    日志 `editor-check-046-headless-final.log`、`editor-check-046-desktop.log` 与 auto-ui 的 `auto-ui-lib-tests.log` 见 `/home/zpm/autostack/plan-artifacts/plan-046/`。
+  - 原生应用由 `auto-ui-tool` 静态链接运行时：auto-ui 改动后须 `cargo build -p auto-ui-tools --bin auto-ui-tool --features linux-x11` 重建（漏 `linux-x11` 时窗口启动即 panic）。
+
+  **仍未覆盖**（原生轨，如实保留）
+
+  - 双链在原生预览里显示为目标名本身（不带 `[[ ]]` 与 `|别名`），与 Vue 轨的链接标签样式不同；只有可点性一致。
+  - 原生弹层刚出现时立即点击会被丢弃（用例等到弹层出现、再等 0.8 s 才点）；成因未查。
+  - 外部 URL 在原生轨只验证「不交给工作区」（无导航），不验证是否交给系统浏览器（虚拟屏上无浏览器）。
+  - 未运行全量 gate、完整 UI 矩阵或历次计划累计回归。
+
 - 2026-12-24 · `stage: work` · PLAN-046 r2 · `outcome: partial` · `next: decision`（原生 AV 轨的预览点击归属，见下「待决策」）。T-01..T-03 的后端、Vue 轨与引擎已实现并有定向证据；§6「原生和 Vue 分别验证实际消费路径」的原生半边未满足，故不置 `execution_done`。
 
   **工作树与提交**（根 `/home/zpm/.codex/worktrees/jade-046/`）
@@ -147,7 +181,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   - **原生 AV 轨的预览点击无通道，未验证**：auto-ui 的原生只读渲染把段落作为整段 `View::Rich` 绘制，链接是纯文本、没有逐 span 的点击目标，`autodown` 元件不发 `open-doc-link`/`open-wiki-link`；补它要改 View 模型与富文本渲染器的命中测试（auto-ui 运行时），不在本案给 auto-ui 的分工内。本案只在 Vue 轨打通并实测了预览点击导航（V-02 的点击、V-03 全部）。原生轨已由 `046-v01-av` 验证树行身份（15/15，6831 ms：按确切路径打开 `.md`/`.ad`、`dir.ad` 展开、非文档不打开）；原生轨的分格式新建弹层由 `046-v02-av` 验证（11/11，8090 ms：显式格式、排他新建、已存在即打开）；消歧弹层只在预览点击后出现，原生轨没有定向用例。§6 要求原生与 Vue 分别验证，对依赖预览点击的部分这一半未满足。
   - 显式路径后缀精确匹配；大小写不敏感卷未实测。相对链接 href 不做百分号解码。`.md` 页的标准链接不进 `link_index`。改名/提及转换/回收站/受检生命周期仍只处理 `.ad`（归 047）。
 
-  **已裁定**（2026-12-25 · 用户选第 2 项：扩大范围）
+  **已裁定并完成**（2026-12-25 · 用户选第 2 项：扩大范围；结果见上一条记录）
 
   先在 auto-ui 运行时实现原生只读预览的链接点击（View 模型与富文本渲染器的链接命中、`autodown` 元件发出 `open-doc-link`/`open-wiki-link`），并补原生 AV 定向用例（唯一目标打开、歧义列候选、取消零写、Markdown 相对链接与字面 `[[..]]` 不导航）；完成后再进入 T-04 复审与 T-05 合并。§6 的原生要求不变。本条取代原先对 auto-ui「只做展示」的分工限制，仅限这一项供给。
 

@@ -105,6 +105,51 @@
       ],
       "expected_assertions": 11,
       "result_file": "tests/default-editor/046/.results/046-v02-av.json"
+    },
+    {
+      "id": "046-v03-av",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 native AV window: in the read-only preview of an .ad document a unique [[D]] opens D.ad; an ambiguous [[A]] opens the chooser listing A.ad and A.md, picks nothing on its own, cancel writes nothing, choosing A.md opens exactly A.md",
+      "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/046/v03-av.test.mjs"
+      ],
+      "expected_assertions": 15,
+      "result_file": "tests/default-editor/046/.results/046-v03-av.json"
+    },
+    {
+      "id": "046-v04-av",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 native AV window: from a .md document a relative standard link opens the right file and the status bar reports the anchor; a missing relative target is reported in the status bar and not created; an external URL and a literal [[..]] do nothing",
+      "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/046/v04-av.test.mjs"
+      ],
+      "expected_assertions": 15,
+      "result_file": "tests/default-editor/046/.results/046-v04-av.json"
+    },
+    {
+      "id": "046-v05-av",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 native AV window: a missing [[Nope]] asks before creating and cancel writes nothing; an escaped and an inline-code [[..]] are literal text, not links",
+      "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/046/v05-av.test.mjs"
+      ],
+      "expected_assertions": 13,
+      "result_file": "tests/default-editor/046/.results/046-v05-av.json"
     }
   ]
 }
