@@ -11,7 +11,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/045/v01-store.test.mjs"],
-      "expected_assertions": 62,
+      "expected_assertions": 65,
       "result_file": "tests/default-editor/045/.results/045-v01-store.json"
     },
     {
@@ -24,7 +24,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/045/v02-store.test.mjs"],
-      "expected_assertions": 58,
+      "expected_assertions": 68,
       "result_file": "tests/default-editor/045/.results/045-v02-store.json"
     },
     {

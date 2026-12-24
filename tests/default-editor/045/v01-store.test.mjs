@@ -24,6 +24,8 @@ ws.files.set(B, Buffer.from('BBB\n'))
 ws.files.set(C, Buffer.from('CCC\n'))
 ws.files.set(D, Buffer.from('DDD\n'))
 ws.files.set(E, Buffer.from('EEE\n'))
+ws.files.set('wiki/f.ad', Buffer.from('FFF\n'))
+ws.files.set('wiki/f.ad', Buffer.from('FFF\n'))
 const disk = (p) => ws.files.get(p)?.bytes.toString('utf8')
 const tab = (p) => v(store.tabs).find((t) => t.path === p)
 const idx = (p) => v(store.tabs).findIndex((t) => t.path === p)
@@ -149,7 +151,23 @@ r.eq(v(store.tab_count), 3, 'open: three tabs for three files')
   r.check(tab(E) !== undefined, 'late read: E opened in the background')
   r.eq(v(store.active_path), C, 'late read: C stays active')
 
-  // 5. Saves of one document are serial: a second Save during the in-flight
+  // 4b. A request that fails does not take the activation right of the read
+// that is still in flight and succeeds.
+{
+  const gate = ws.hold('read_source_versioned')
+  const opening = run(() => store.Open(D.replace('d.ad', 'zz-missing.ad')))
+  const held = ws.hold('read_source_versioned')
+  const good = run(() => store.Open('wiki/f.ad'))
+  await Promise.all([gate.entered, held.entered])
+  held.release()
+  await good
+  r.check(tab('wiki/f.ad') !== undefined, 'failed open: the successful read opened its document')
+  gate.release()
+  await opening
+  r.eq(v(store.active_path), 'wiki/f.ad', 'failed open: the failed request does not take the activation')
+}
+
+// 5. Saves of one document are serial: a second Save during the in-flight
   // one is refused and issues no second write.
   await run(() => store.TabActivate(idx(E)))
   await run(() => store.SrcEdit('EEE-1\n'))

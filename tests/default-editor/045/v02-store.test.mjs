@@ -69,6 +69,31 @@ r.eq(tab(B).dirty, false, 'rev2: clean')
 r.eq(tab(B).draft_seq, 0, 'rev2: draft account cleared')
 r.eq(recs(doc).every((x) => x.event !== 'checkpoint'), true, 'rev2: no live checkpoint left')
 
+// 2b. The later checkpoint is still in flight when the save is sent: the
+// receipt settles only what it saved and leaves the live record on the account.
+{
+  await run(() => store.TabActivate(idx(B)))
+  await run(() => store.SrcEdit('B3\n'))
+  const doc2 = tab(B).doc_id
+  const n0 = recs(doc2).length
+  const cg = ws.hold('draft_checkpoint')
+  await run(() => store.SrcEdit('B4\n'))
+  r.eq(await until(() => cg.used), true, 'in flight: later checkpoint in flight when the save starts')
+  await run(() => store.Save())
+  r.eq(await until(() => ws.callsTo('write_source_versioned').length === 3), true, 'in flight: save issued with the snapshot sequence')
+  cg.release()
+  r.eq(await until(() => v(store.save_busy_uid) === 0 && recs(doc2).length === n0 + 1), true, 'in flight: save finished and the later checkpoint landed')
+  r.eq(disk(B), 'B4\n', 'in flight: the buffer at save time was committed')
+  const tb = tab(B)
+  r.eq(tb.dirty, false, 'in flight: clean after the save')
+  r.check(tb.draft_seq === n0 + 1 && tb.draft_conf === tb.draft_erev, 'in flight: the account still names the surviving record', `${tb.draft_seq}:${tb.draft_conf}`)
+  r.eq(recs(doc2)[n0].event, 'checkpoint', 'in flight: the surviving record is not disowned')
+  await run(() => store.Save())
+  r.eq(await until(() => v(store.save_busy_uid) === 0), true, 'in flight: follow-up save finished')
+  r.eq(tab(B).draft_seq, 0, 'in flight: the follow-up save consumes the remaining record')
+  r.eq(recs(doc2).every((x) => x.event !== 'checkpoint'), true, 'in flight: no live record left')
+}
+
 // 3. Save-and-quit: input that arrives during the wait is not passed over.
 await run(() => store.Open(A))
 await run(() => store.TabActivate(idx(A)))
@@ -89,7 +114,7 @@ r.eq(disk(A), 'A1\n', 'quit: the listed document was still saved')
 r.eq(tab(A).dirty, false, 'quit: listed document clean')
 r.eq(tab(B).dirty, true, 'quit: the document edited during the wait stays dirty')
 r.eq(tab(B).body, 'B9\n', 'quit: its buffer is intact')
-r.eq(disk(B), 'B2\n', 'quit: nothing written for it without a prompt')
+r.eq(disk(B), 'B4\n', 'quit: nothing written for it without a prompt')
 r.check(v(store.save_note).includes('等待中出现新输入'), 'quit: reason reported', v(store.save_note))
 
 // 4. Retrying save-and-quit saves everything and exits.
