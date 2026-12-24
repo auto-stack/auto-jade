@@ -28,6 +28,18 @@
 //   文件保留原样入 bad[] 线索，不删不重建（AC-03）。结算读回复核通过
 //   后清理 ≤seq 检查点三件组（best-effort——残留被门双保险排除）。
 //
+// PLAN-045 增量：
+//   · 两库分置。库内文件与未命名文档沿用工作区本地 v1 库（d%04d，v1
+//     记录只读兼容、不迁移不重写）；工作区外文件（绝对路径）落用户
+//     数据目录独立库（x%04d，`<data>/auto-jade/drafts/x1/`），绝不
+//     在被编辑文件旁建库。id 前缀即库别，id 目录 = 文档实例代次（身份
+//     一次分配不复用——结算天然绑定同文档同代）。
+//   · 来源记录：x 库检查点 meta 多一行 src_kind=external，path 即绝对
+//     来源；恢复清单原样带出，恢复只生成独立副本，不改来源文件。
+//   · 结算双端上界：墓碑 settle_erev 之外，清理逐条校验——只删
+//     seq ≤ 结算序号 **且** erev ≤ 结算修订 的检查点；修订更晚（已
+//     确认的新稿）或修订无法确定（meta 损坏/畸形）的记录保留原样。
+//
 // 原语纪律（T-01 定谳约束）：str.len()/char_at = 字符语义（PLAN-055；
 // 字节面走 fs.size）；substr = (start, LEN)；Hash.file_sha256 文件面
 // （Hash.sha256 str 面 Void 型坑出局）；Date.now() i32 截断——绝对
@@ -43,6 +55,42 @@ use util
 /// 草稿库根（工作区本地；.auto-jade 点前缀 = 索引族零感知）
 fn d_root() str {
     return wsys.root_dir() + "/.auto-jade/drafts/v1"
+}
+
+/// 用户数据目录（PLAN-045 · 库外草稿库宿主）：AUTO_JADE_DATA_DIR
+/// （测试隔离通道）→ XDG_DATA_HOME → HOME/.local/share → LOCALAPPDATA
+/// → APPDATA；全缺 = ""（库外分配如实失败，不回落到文件旁或工作区）。
+fn d_data_dir() str {
+    var e str = Env.get("AUTO_JADE_DATA_DIR")
+    if e != "" {
+        return e
+    }
+    e = Env.get("XDG_DATA_HOME")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    e = Env.get("HOME")
+    if e != "" {
+        return e + "/.local/share/auto-jade"
+    }
+    e = Env.get("LOCALAPPDATA")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    e = Env.get("APPDATA")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    return ""
+}
+
+/// 库外草稿库根（用户数据目录下独立库；数据目录不可得 = ""）
+fn d_xroot() str {
+    var base str = d_data_dir()
+    if base == "" {
+        return ""
+    }
+    return base + "/drafts/x1"
 }
 
 /// 左补零（seq 五位 / doc id 四位）
@@ -73,10 +121,13 @@ fn d_digits(s str) bool {
     return true
 }
 
-/// 稳定身份形状：d + 纯数字（d0001 起；d10000 五位自然生长仍合法）
+/// 稳定身份形状：d + 纯数字（库内 v1 库）或 x + 纯数字（库外独立库）；
+/// d0001 起（d10000 五位自然生长仍合法）
 fn d_valid_id(id str) bool {
     if !id.starts_with("d") {
-        return false
+        if !id.starts_with("x") {
+            return false
+        }
     }
     if id.len() < 5 {
         return false
@@ -84,9 +135,23 @@ fn d_valid_id(id str) bool {
     return d_digits(id.substr(1, id.len() - 1))
 }
 
-/// 来源路径卫：""（untitled）合法；否则工作区相对——换行/..盘符反斜杠
-/// 前导斜杠一律拒（防越界；CJK/空格合法）。引号由 Windows 文件名规则
-/// 结构性排除（meta 行式 + list JSON 双面安全，T-01 如实边界）
+/// 库外身份判定（x 前缀 = 用户数据目录独立库）
+fn d_is_ext(id str) bool {
+    return id.starts_with("x")
+}
+
+/// 身份 → 所在库根
+fn d_root_of(id str) str {
+    if d_is_ext(id) {
+        return d_xroot()
+    }
+    return d_root()
+}
+
+/// 来源路径卫（库内 v1 库）：""（untitled）合法；否则工作区相对——
+/// 换行/..盘符反斜杠前导斜杠一律拒（防越界；CJK/空格合法）。引号由
+/// Windows 文件名规则结构性排除（meta 行式 + list JSON 双面安全，T-01
+/// 如实边界）
 fn d_valid_src(p str) bool {
     if p == "" {
         return true
@@ -107,6 +172,27 @@ fn d_valid_src(p str) bool {
         return false
     }
     return true
+}
+
+/// 来源路径卫（库外 x 库，PLAN-045）：必须是绝对路径——根斜杠或盘符
+/// 打头；换行拒。相对路径不属库外库（防两库来源混淆）。
+fn d_valid_src_ext(p str) bool {
+    if p == "" {
+        return false
+    }
+    if p.contains("\n") {
+        return false
+    }
+    if p.starts_with("/") {
+        return true
+    }
+    var n int = p.len()
+    if n > 1 {
+        if p.substr(1, 1) == ":" {
+            return true
+        }
+    }
+    return false
 }
 
 /// 文件 SHA256（字节面——三重校验的权威面）
@@ -258,13 +344,21 @@ fn d_seq_of(n str) int {
 
 /// 文档 id 升序清单（is_dir 过滤 + 数字序冒泡——read_dir 序不定）
 fn d_dir_ids() List<str> {
+    return d_ids_in(d_root())
+}
+
+/// 指定库根的 id 清单（两库同一形状；根不可得 = 空清单）
+fn d_ids_in(root str) List<str> {
     var out List<str> = []
-    var names List<str> = d_names(d_root())
+    if root == "" {
+        return out
+    }
+    var names List<str> = d_names(root)
     var i int = 0
     while i < names.len() {
         var n str = names[i]
         if d_valid_id(n) {
-            if fs.is_dir(d_root() + "/" + n) {
+            if fs.is_dir(root + "/" + n) {
                 out.push(n)
             }
         }
@@ -285,6 +379,18 @@ fn d_dir_ids() List<str> {
             m = m + 1
         }
         k = k + 1
+    }
+    return out
+}
+
+/// 两库全部 id（v1 库在前、x 库在后——各自升序；x 库根不可得 = 只有 v1）
+fn d_all_ids() List<str> {
+    var out List<str> = d_dir_ids()
+    var xs List<str> = d_ids_in(d_xroot())
+    var i int = 0
+    while i < xs.len() {
+        out.push(xs[i])
+        i = i + 1
     }
     return out
 }
@@ -321,11 +427,11 @@ fn d_max_seq(ddir str) int {
 /// 跨进程单调实证（T-01：1→2→3，无新检查点不续增）。
 pub fn d_begin() str {
     var maxe int = 0
-    var ids List<str> = d_dir_ids()
+    var ids List<str> = d_all_ids()
     var i int = 0
     while i < ids.len() {
         var id str = ids[i]
-        var names List<str> = d_names(d_root() + "/" + id)
+        var names List<str> = d_names(d_root_of(id) + "/" + id)
         var j int = 0
         while j < names.len() {
             var n str = names[j]
@@ -339,7 +445,7 @@ pub fn d_begin() str {
                 var mtext str = ""
                 var mok bool = true
                 try {
-                    mtext = File.read_text(d_root() + "/" + id + "/" + n)
+                    mtext = File.read_text(d_root_of(id) + "/" + id + "/" + n)
                 } catch (e) {
                     mok = false
                 }
@@ -364,22 +470,37 @@ pub fn d_begin() str {
 /// 稳定身份分配（draft_alloc）：盘扫 max+1 → 建目录（递归语义）→
 /// is_dir 复核。失败 ""。
 pub fn d_alloc() str {
-    var root str = d_root()
+    return d_alloc_in(d_root(), "d")
+}
+
+/// 库外身份分配（draft_alloc_ext，PLAN-045）：用户数据目录不可得 = ""
+/// （不回落）；同形盘扫 max+1 独立编号。
+pub fn d_alloc_ext() str {
+    return d_alloc_in(d_xroot(), "x")
+}
+
+/// 指定库内分配：盘扫同前缀 max+1 → 建目录（递归语义）→ is_dir 复核。
+fn d_alloc_in(root str, prefix str) str {
+    if root == "" {
+        return ""
+    }
     var maxn int = 0
     var names List<str> = d_names(root)
     var i int = 0
     while i < names.len() {
         var n str = names[i]
-        if d_valid_id(n) {
-            var v int = util.parse_int(n.substr(1, n.len() - 1))
-            if v > maxn {
-                maxn = v
+        if n.starts_with(prefix) {
+            if d_valid_id(n) {
+                var v int = util.parse_int(n.substr(1, n.len() - 1))
+                if v > maxn {
+                    maxn = v
+                }
             }
         }
         i = i + 1
     }
     var nid int = maxn + 1
-    var id str = "d" + d_pad(nid, 4)
+    var id str = prefix + d_pad(nid, 4)
     var ok bool = true
     try {
         fs.create_dir(root)
@@ -405,8 +526,15 @@ pub fn d_ckpt(id str, epoch int, erev int, path str, name str, body str, orig st
     if !d_valid_id(id) {
         return "err:id"
     }
-    if !d_valid_src(path) {
-        return "err:path"
+    // 来源路径按库别校验：x 库只收绝对路径，d 库只收工作区相对/未命名。
+    if d_is_ext(id) {
+        if !d_valid_src_ext(path) {
+            return "err:path"
+        }
+    } else {
+        if !d_valid_src(path) {
+            return "err:path"
+        }
     }
     if name.contains("\n") {
         return "err:name"
@@ -414,13 +542,23 @@ pub fn d_ckpt(id str, epoch int, erev int, path str, name str, body str, orig st
     if erev < 1 {
         return "err:erev"
     }
-    var ddir str = d_root() + "/" + id
+    var ddir str = d_root_of(id) + "/" + id
     if !fs.is_dir(ddir) {
         return "err:nodir"
     }
     var seqv int = d_max_seq(ddir) + 1
     var stem str = ddir + "/c" + d_pad(seqv, 5)
-    File.write_text(stem + ".body", body)
+    // 写入异常同样如实返回（PLAN-045 拒写路径：目录只读/盘满不向上
+    // 抛——调用方按 err 码提示并保持应用）。
+    var wok bool = true
+    try {
+        File.write_text(stem + ".body", body)
+    } catch (ew) {
+        wok = false
+    }
+    if !wok {
+        return "err:body-write"
+    }
     var rb str = ""
     var ok bool = true
     try {
@@ -434,7 +572,14 @@ pub fn d_ckpt(id str, epoch int, erev int, path str, name str, body str, orig st
     if rb != body {
         return "err:body-mismatch"
     }
-    File.write_text(stem + ".orig", orig)
+    try {
+        File.write_text(stem + ".orig", orig)
+    } catch (eo) {
+        wok = false
+    }
+    if !wok {
+        return "err:orig-write"
+    }
     try {
         rb = File.read_text(stem + ".orig")
     } catch (e) {
@@ -462,7 +607,17 @@ pub fn d_ckpt(id str, epoch int, erev int, path str, name str, body str, orig st
     meta = meta + "slen=" + slen.str() + "\nsleno=" + sleno.str() + "\n"
     meta = meta + "sha=" + sha + "\nshao=" + shao + "\n"
     meta = meta + "path=" + path + "\nname=" + name + "\nat=" + d_now() + "\n"
-    File.write_text(stem + ".meta", meta)
+    if d_is_ext(id) {
+        meta = meta + "src_kind=external\n"
+    }
+    try {
+        File.write_text(stem + ".meta", meta)
+    } catch (em) {
+        wok = false
+    }
+    if !wok {
+        return "err:meta-write"
+    }
     var rm str = ""
     try {
         rm = File.read_text(stem + ".meta")
@@ -514,7 +669,7 @@ pub fn d_settle(id str, seq int, event str, link_id str, erev int) str {
             return "err:link"
         }
     }
-    var ddir str = d_root() + "/" + id
+    var ddir str = d_root_of(id) + "/" + id
     if !fs.is_dir(ddir) {
         return "err:nodir"
     }
@@ -522,7 +677,16 @@ pub fn d_settle(id str, seq int, event str, link_id str, erev int) str {
     var smeta str = "schema=1\ndoc=" + id + "\nevent=" + event + "\n"
     smeta = smeta + "seq=" + seq.str() + "\nsettle_erev=" + erev.str() + "\n"
     smeta = smeta + "link=" + link_id + "\nat=" + d_now() + "\n"
-    File.write_text(spath, smeta)
+    // 墓碑写不进 = 结算未成立（拒绝清理，记录原样保留）。
+    var swok bool = true
+    try {
+        File.write_text(spath, smeta)
+    } catch (es) {
+        swok = false
+    }
+    if !swok {
+        return "err:settle-write"
+    }
     var rm str = ""
     var ok bool = true
     try {
@@ -539,17 +703,55 @@ pub fn d_settle(id str, seq int, event str, link_id str, erev int) str {
     if d_meta_get(rm, "settle_erev") != erev.str() {
         return "err:settle-verify"
     }
+    // 清理双端上界（PLAN-045）：先逐条判定——只把 seq ≤ 结算序号且
+    // 修订 ≤ 结算修订的检查点序号列入清理集；修订更大（已确认的新稿）
+    // 或修订无法确定（meta 缺失/不可读/畸形）的序号整组保留原样。
     var names List<str> = d_names(ddir)
+    var purge List<int> = []
     var i int = 0
     while i < names.len() {
         var n str = names[i]
-        if n.starts_with("c") {
-            var sq int = d_seq_of(n)
-            if sq >= 0 {
-                if sq <= seq {
-                    var f str = ddir + "/" + n
-                    fs.delete(f)
+        if n.ends_with(".meta") {
+            if n.starts_with("c") {
+                var sq int = d_seq_of(n)
+                if sq >= 0 {
+                    if sq <= seq {
+                        var mtext str = ""
+                        var mok bool = true
+                        try {
+                            mtext = File.read_text(ddir + "/" + n)
+                        } catch (e) {
+                            mok = false
+                        }
+                        if mok {
+                            var ev str = d_meta_get(mtext, "erev")
+                            if d_digits(ev) {
+                                if util.parse_int(ev) <= erev {
+                                    purge.push(sq)
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < names.len() {
+        var n2 str = names[i]
+        if n2.starts_with("c") {
+            var sq2 int = d_seq_of(n2)
+            var hit bool = false
+            var k int = 0
+            while k < purge.len() {
+                if purge[k] == sq2 {
+                    hit = true
+                }
+                k = k + 1
+            }
+            if hit {
+                fs.delete(ddir + "/" + n2)
             }
         }
         i = i + 1
@@ -670,15 +872,14 @@ pub type DraftScan = {
 }
 
 pub fn d_scan() DraftScan {
-    var root str = d_root()
     var epochv int = util.parse_int(d_begin())
     var pend str = ""
     var bads str = ""
-    var ids List<str> = d_dir_ids()
+    var ids List<str> = d_all_ids()
     var i int = 0
     while i < ids.len() {
         var id str = ids[i]
-        var ddir str = root + "/" + id
+        var ddir str = d_root_of(id) + "/" + id
         var settled_erev int = 0
         var names List<str> = d_names(ddir)
         var j int = 0
@@ -762,6 +963,9 @@ pub fn d_scan() DraftScan {
             row = row + ",\"name\":\"" + d_jesc(d_meta_get(best_meta, "name")) + "\""
             row = row + ",\"at\":\"" + d_jesc(d_meta_get(best_meta, "at")) + "\""
             row = row + ",\"len\":" + d_meta_get(best_meta, "len")
+            if d_is_ext(id) {
+                row = row + ",\"ext\":1"
+            }
             row = row + ",\"preview\":\"" + d_jesc(d_prev_cut(best_body, 120)) + "\"}"
             if pend != "" {
                 pend = pend + ","
@@ -797,7 +1001,7 @@ pub fn d_read(id str, seq int) str {
     if !d_valid_id(id) {
         return ""
     }
-    var stem str = d_root() + "/" + id + "/c" + d_pad(seq, 5)
+    var stem str = d_root_of(id) + "/" + id + "/c" + d_pad(seq, 5)
     if !File.exists(stem + ".meta") {
         return ""
     }
@@ -850,7 +1054,7 @@ pub fn d_read_orig(id str, seq int) str {
     if !d_valid_id(id) {
         return ""
     }
-    var stem str = d_root() + "/" + id + "/c" + d_pad(seq, 5)
+    var stem str = d_root_of(id) + "/" + id + "/c" + d_pad(seq, 5)
     if !File.exists(stem + ".meta") {
         return ""
     }

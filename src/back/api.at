@@ -24,7 +24,7 @@
 // （auto-edit T-03 实勘同款）。
 
 use wsys: create_dir_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
-use drafts: d_alloc, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
+use drafts: d_alloc, d_alloc_ext, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl
 use versioned_save: read_source_versioned_impl, write_source_versioned_impl
 
@@ -471,6 +471,15 @@ pub fn draft_alloc() str {
     return d_alloc()
 }
 
+/// 库外身份分配（PLAN-045）：工作区外文件（绝对路径）的草稿落用户
+/// 数据目录独立库 x%04d——绝不改被编辑文件所在目录；数据目录不可得
+/// 或建库失败 ""（调用方如实提示正文未保护）。**GET 无参**。
+/// GET /api/draft_alloc_ext
+#[api(method = "GET", path = "/api/draft_alloc_ext")]
+pub fn draft_alloc_ext() str {
+    return d_alloc_ext()
+}
+
 /// 检查点写入：doc_id/epoch/erev/path/name/body/orig → "ok:<seq>" 或
 /// "err:<code>"（id/path/name/erev/nodir/body-readback/body-mismatch/
 /// orig-readback/orig-mismatch/size/meta-readback/meta-verify——守卫
@@ -484,7 +493,9 @@ pub fn draft_checkpoint(doc_id str, epoch int, erev int, path str, name str, bod
 }
 
 /// 结算写入：event ∈ saved|discarded|recovered + settle_erev + link
-/// （恢复副本关联，"" = 无）→ 墓碑读回复核 → 清理 ≤seq 检查点三件组。
+/// （恢复副本关联，"" = 无）→ 墓碑读回复核 → 清理 seq ≤ 结算序号
+/// **且** 修订 ≤ settle_erev 的检查点三件组（PLAN-045 双端上界：已
+/// 确认的更新修订与修订无法确定的记录保留原样）。
 /// "ok" / "err:<code>"。
 /// **POST**（无参动作族无 CJK 面——统一 POST 形态归一）。
 /// POST /api/draft_settle

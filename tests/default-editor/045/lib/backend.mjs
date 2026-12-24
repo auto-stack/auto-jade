@@ -74,6 +74,10 @@ export async function startBackend({ ws, port, env = {} }) {
     } catch {}
     if (!up) await sleep(50)
   }
+  if (child.exitCode !== null || child.signalCode !== null) {
+    // Another server may already own the port: never mistake it for this one.
+    throw new Error(`[045] backend exited during startup (exit=${child.exitCode}/${child.signalCode}); is port ${port} already in use?\n${log.slice(-600)}`)
+  }
   if (!up) {
     try { child.kill('SIGTERM') } catch {}
     throw new Error(`[045] backend failed to start on ${port} (exit=${child.exitCode}/${child.signalCode}):\n${log.slice(-1000)}`)
