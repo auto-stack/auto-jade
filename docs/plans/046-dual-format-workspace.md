@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-046
-status: drafting
+status: executing
 feature_name: 统一 Markdown 和 AutoDown 文件识别与链接归属
 author: [codex]
 created_at: 2026-12-22T08:09:20Z
-updated_at: 2026-12-24T02:31:34Z
+updated_at: 2026-12-24T15:48:20Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-041, PLAN-042]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -98,13 +98,57 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `codex/jade-046-dual-format-workspace`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-046/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-ui 先完成 `collect_ad_pages`、类型判定及展示，验 V-01 的只读部分。新建落盘留给 T-03。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-down 接入 `resolve_target` 的显式路径和多解结果，对照反链及点击。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在 043 预览中验证相对链接、锚点与字面文本保护，纳入 044 后复用排他创建，完成 V-01 的分格式新建与 V-03。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-ui 先完成 `collect_ad_pages`、类型判定及展示，验 V-01 的只读部分。新建落盘留给 T-03。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-down 接入 `resolve_target` 的显式路径和多解结果，对照反链及点击。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在 043 预览中验证相对链接、锚点与字面文本保护，纳入 044 后复用排他创建，完成 V-01 的分格式新建与 V-03。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）在 044 后合入，记录路径与候选结果，交给 045 整合打开流程、047 消费改写范围。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
+
+- 2026-12-24 · `stage: work` · PLAN-046 r2 · `outcome: partial` · `next: decision`（原生 AV 轨的预览点击归属，见下「待决策」）。T-01..T-03 的后端、Vue 轨与引擎已实现并有定向证据；§6「原生和 Vue 分别验证实际消费路径」的原生半边未满足，故不置 `execution_done`。
+
+  **工作树与提交**（根 `/home/zpm/.codex/worktrees/jade-046/`）
+
+  | 仓 | 基点 | 候选提交 | 改动 |
+  | --- | --- | --- | --- |
+  | auto-jade | `63b5abe`（main，含 044） | `69a377b` feat · `d6eb544` feat · `80ba7a6` test · `b04f47c` feat+test · 文档提交见后续记录 | `src/back/{document_catalog(新),api,wsys}.at`、`src/front/{app,editor_store,status_bar,doc_format(新)}.at`、`tests/default-editor/046/`、`docs/specs/{name-search,wiki-link-navigation}.md`、`docs/ARCHITECTURE.md`、路线表 |
+  | auto-down | `c4c9e89`（master） | `1f95f33` · `9805c15` | `autodown/packages/engine/src/render/{doc-link-policy(新),render-node}.ts`、`StreamingRenderer.vue`、`__tests__/doc-link-policy.test.ts` |
+  | auto-ui | `808a8d9b`（master） | `1481582e` | `auto-ui-compiler` 的 `schema/aura.at`、`aura/schema.rs`、`vue/shadcn_attrs.rs`（autodown `format`/`doc_links` 属性）、`Cargo.lock`（同组 a2r-std 的 chrono/sha2） |
+  | auto-lang / auto-web / auto-parser | `86254dedd7` / `f5ea253` / `c72274c` | 无改动 | 同组只读依赖与后端准备构建 |
+
+  **交付内容**
+
+  - 后端：`document_catalog.at` 为类型判定与候选目录单点（扩展名末尾 ASCII 不区分大小写、保留原拼写；目录/`.ad.bak`/点前缀目录不进目录）。`collect_documents` 供链接索引、名称目录、检索、解析与标签共用；`collect_ad_pages` 保留为 `.ad` 专用面（lifecycle 改写行为逐字节不变）。`resolve_candidates`：显式目标按路径精确匹配，裸名四级取首个非空级的全部命中。`resolve_wiki_link` 与 `link_index` 恒带 `ambiguous`/`candidates`。新增 `POST /api/create_document {title, format}`（044 排他新建；`create_page` 等价于 `format="ad"`）。
+  - 前端：树行按节点种类判定并露出含后缀文件名；同 stem 双 tab 以文件名区分；状态栏显示格式与路径；快开按 path 身份。新建弹层显式选格式。多解开「选择链接目标」弹层，选定才读盘导航，取消零写。`.OpenDocLink` 把预览相对链接按来源目录换算后走同一条导航链；缺失相对目标只提示。
+  - 引擎与生成器：只读渲染新增文档链接策略——`.md` 保留字面双链，相对标准链接把原始 href 交给宿主，`.ad` 双链点击交给宿主；无策略即旧行为。autodown 元素的 `format`/`doc_links` 属性与 `open-doc-link`/`open-wiki-link` 事件接到 `StreamingRenderer`。
+  - 规范：name-search §5（SD-01）、wiki-link-navigation §5（SD-0201）、ARCHITECTURE 已支持范围、路线表本行。
+
+  **测试命令与结果**（Linux aarch64；Node 24.21.0；auto-ui-tool 由同组工作树以 `--features linux-x11` 构建；后端由同组 `serve-back` 预生成；无头 Chromium）
+
+  - 准备（不计用例时间）：`cargo build --bin auto-ui-tool --features linux-x11` 1 m 45 s；`serve-back` 生成并编译后端约 1 m 10 s；引擎 `pnpm build`；根目录 `pnpm install`；`node scripts/regen-vue.mjs`（`vue-tsc && vite build` 通过）。
+  - `AUTO_JADE_ENGINE_ROOT=<同组 engine> node scripts/editor-check.mjs --plan 046` → **5/5 通过**：
+
+    | 用例 | 结果 | 本体 |
+    | --- | --- | --- |
+    | `046-v01-backend` | 34/34 | 56 ms |
+    | `046-v01-vue` | 40/40 | 2807 ms |
+    | `046-v02-vue` | 30/30 | 2401 ms |
+    | `046-v03-vue` | 27/27 | 1980 ms |
+    | `046-v03-engine` | 15/15 | 1509 ms |
+
+    全部 ≤10 s；日志 `editor-check-046-headless-final.log` 与结果 `evidence/results/` 见 `/home/zpm/autostack/plan-artifacts/plan-046/`。未运行全量 gate、完整 UI 矩阵或历次计划累计回归。
+  - 执行中发现并修复：`ext`/`href` 等名字在后端源码画像里不可作字段/局部名；树行曾把目录 `dir.ad` 当文档显示；非歧义/缺失响应缺 `candidates` 时前端抛错；相对链接缺失目标会进入根落位建页得到错误名字。
+
+  **未覆盖与限制（如实保留）**
+
+  - **原生 AV 轨未验证，预览点击无通道**：auto-ui 的原生只读渲染（`autodown_render.rs`）把链接画成纯文本，`autodown` 元件不发 `open-doc-link`/`open-wiki-link`；本案只在 Vue 轨打通并实测了预览点击导航。原生轨的树/标签/状态栏/分格式新建/消歧弹层也没有本案定向用例。§6 要求原生与 Vue 分别验证，这一半未满足。
+  - 显式路径后缀精确匹配；大小写不敏感卷未实测。相对链接 href 不做百分号解码。`.md` 页的标准链接不进 `link_index`。改名/提及转换/回收站/受检生命周期仍只处理 `.ad`（归 047）。
+
+  **待决策**（需用户裁定后才能继续）
+
+  1. **推荐**：本案按「Vue 轨 + 后端 + 引擎」交付，原生 AV 轨的预览点击与定向验证另立 auto-ui 供给项（只读渲染的链接命中与事件通道）；本案 §6 的原生要求随之修订。选此项则继续 T-04 复审与 T-05 合并。
+  2. 扩大本案范围：现在在 auto-ui 运行时实现原生只读预览的链接点击（约 5 个 Rust 文件）并补 AV 定向用例，再进入复审。
 
 - 2026-12-24 · `stage: new` · PLAN-046 r2 · `outcome: pass` · `next: work`。取消原先对 045 的开工依赖。现在可按 041、042 从 T-01 开始，044 只约束排他新建接线和合入顺序。本次只修订调度、分工与交接，测试范围和验收标准不变。
 - 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-046 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [045](045-tab-save-and-draft-recovery.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。

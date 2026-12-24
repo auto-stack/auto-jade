@@ -135,3 +135,26 @@
 - 已知边界单列（非本域缺陷）：F-32-R2（上游 VM 帧槽别名——LC3 安全终态
   在档）、F-24-2（split boot 形态，分段判绿判别链在录）、F-32-R1（vue
   handler 互调不 await——本域提交门以同 handler 体内收敛规避）。
+
+## 5. 双格式文档目录（PLAN-046 · SD-01）
+
+PLAN-046 起 `.md` 与 `.ad` 在同一工作区并存。本节修订 §1.1 的覆盖面与字段，
+其余规则不变。
+
+- **类型判定单点**：`src/back/document_catalog.at`。文件名末尾扩展名按 ASCII
+  不区分大小写识别（`.MD`/`.Ad` 同为文档），展示与落盘保留原拼写；`.ad.bak`、
+  其他扩展名与内部数据目录（点前缀）不是文档。目录身份由文件树节点种类决定
+  ——目录可以叫 `dir.ad`，仍按目录展开。
+- **共享目录**：`collect_documents` 是名称目录、链接索引、检索、解析与标签的
+  唯一页面来源（fs.tree 同源：忽略面/depth 钳制/walk 序）。`.ad` 专用面
+  `collect_ad_pages` 保留给改名改写、回收站与受检生命周期（PLAN-047 前不扩）。
+- **契约**：`page_names` 行增加 `ext`（`"ad"`/`"md"`）；`link_index` 页同样带
+  `ext`。`search_wiki` 的签名与响应形状不变，命中域随目录扩到两种格式。
+- **显示**：树行露出含后缀的文件名（有自定义显示名时「显示名 · 文件名」）；
+  同 stem 的两个 tab 同时打开时以文件名区分；状态栏显示格式与工作区相对路径；
+  快开行以 path 为身份。任何入口都不做隐式格式转换。
+- **新建**：`POST /api/create_document {title, format}`，`format ∈ {"ad","md"}`
+  显式选择，排他新建（044 `create` 模式）——目标已存在返回现路径、不写；
+  `A.ad` 与 `A.md` 是两份独立文档。`create_page` 等价于 `create_document(title,
+  "ad")`，旧库 `.ad` 模式可单独使用。
+- 证据：`tests/default-editor/046`（`046-v01-backend`、`046-v01-vue`）。

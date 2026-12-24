@@ -33,7 +33,7 @@
 | 1 | <a id="plan-042"></a>[042 原文范围与保真样本](../plans/archived/042-source-ranges-and-fixtures.md) · auto-down | 样本与解析可独立开发 | 接入 041 选择器，Rust 与 TS 定位同一原文切片，错误范围拒绝回写 | 已归档 5/5 |
 | 2 | <a id="plan-043"></a>[043 源码编辑与只读预览](../plans/archived/043-source-editor-and-preview.md) · auto-jade | 041、042 | 两端局部编辑、撤销、预览保真，旧写入口关闭 | 已归档 5/5 |
 | 2 | <a id="plan-044"></a>[044 版本检查、原子保存与冲突](../plans/archived/044-versioned-atomic-save.md) · auto-jade、auto-lang | 041 | T-02 接 043 完整原文，用 042 样本验证重开。交付带版本读写、排他新建与冲突结果 | 已归档 5/5 |
-| 2 | <a id="plan-046"></a>[046 双格式工作区与链接归属](../plans/046-dual-format-workspace.md) · auto-jade | 041、042 | 接 043 预览和 044 排他新建，树、快开、搜索与导航目标一致 | 草案 0/5，可开工（接 044 排他新建） |
+| 2 | <a id="plan-046"></a>[046 双格式工作区与链接归属](../plans/046-dual-format-workspace.md) · auto-jade | 041、042 | 接 043 预览和 044 排他新建，树、快开、搜索与导航目标一致 | 执行 3/5（T-01..T-03 完成待复审；原生 AV 预览点击未验证） |
 | 3 | <a id="plan-045"></a>[045 标签竞态与草稿恢复](../plans/045-tab-save-and-draft-recovery.md) · auto-jade | 043、044 | 在已含 046 的基线上核对打开、保存和恢复。并发不重复，回执不串页，不清新稿 | 草案 0/5，可开工（源自 044） |
 | 4 | <a id="plan-047"></a>[047 安全改名、移动、回收和改链](../plans/047-safe-workspace-mutations.md) · auto-jade | 045、046 | 一份预检驱动实际改动，中断后可核验和恢复每份原文 | 草案 0/5，等 045、046 |
 
