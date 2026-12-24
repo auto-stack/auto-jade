@@ -25,7 +25,7 @@ touched_goals:
 
 **auto-jade 牵头。** 同名文件可以区分，树、快开、搜索和导航选择同一目标。
 
-**第 2 批。** [041](041-editor-runtime-and-scoped-checks.md)、[042](042-source-ranges-and-fixtures.md) 已交付，可与 [044](044-versioned-atomic-save.md) 同时开始 T-01，无需等待 [045](045-tab-save-and-draft-recovery.md)。只读导航接 [043](043-source-editor-and-preview.md) 预览，排他新建接 044。046 在 044 后、045 前合入。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-046)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
+**第 2 批。** [041](041-editor-runtime-and-scoped-checks.md)、[042](042-source-ranges-and-fixtures.md) 已交付，可与 [044](044-versioned-atomic-save.md) 同时开始 T-01，无需等待 [045](../045-tab-save-and-draft-recovery.md)。只读导航接 [043](043-source-editor-and-preview.md) 预览，排他新建接 044。046 在 044 后、045 前合入。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-046)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 
@@ -50,7 +50,7 @@ Auto 后端与 Store、AutoDown 源位置、文件树、快速打开和反链面
 
 `collect_ad_pages` 只收小写 `.ad`，树点击以字符串包含 `.ad` 分流，`status_bar.at` 写死后缀。`resolve_target` 同一优先级取遍历首项。
 
-本案只读解析及安全新建。047 完成前关闭受影响的批量改写，单文件模式不启动库扫描。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-046)及[name-search](../specs/name-search.md)、[wiki-link-navigation](../specs/wiki-link-navigation.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+本案只读解析及安全新建。047 完成前关闭受影响的批量改写，单文件模式不启动库扫描。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-046)及[name-search](../../specs/name-search.md)、[wiki-link-navigation](../../specs/wiki-link-navigation.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
 
 ## 5. 详细设计
 
@@ -75,7 +75,7 @@ Auto 后端与 Store、AutoDown 源位置、文件树、快速打开和反链面
 
 ## 6. 测试设计
 
-**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](../057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
 沿用 041 已交付的选择器。work 在 `tests/default-editor/046/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 046` 仅跑无头项。本案用无头浏览器或离屏控件完成，无需占用用户桌面。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
@@ -204,7 +204,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   2. 扩大本案范围：现在在 auto-ui 运行时实现原生只读预览的链接点击（约 5 个 Rust 文件）并补 AV 定向用例，再进入复审。
 
 - 2026-12-24 · `stage: new` · PLAN-046 r2 · `outcome: pass` · `next: work`。取消原先对 045 的开工依赖。现在可按 041、042 从 T-01 开始，044 只约束排他新建接线和合入顺序。本次只修订调度、分工与交接，测试范围和验收标准不变。
-- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-046 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [045](045-tab-save-and-draft-recovery.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-046 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [045](../045-tab-save-and-draft-recovery.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 
