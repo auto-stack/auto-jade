@@ -4,9 +4,9 @@ status: executing
 feature_name: 消除标签竞态，按已保存修订结算草稿
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-24T06:10:00Z
+updated_at: 2026-12-24T15:40:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-043, PLAN-044]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -98,9 +98,9 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `codex/jade-045-tab-save-and-draft-recovery`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-045/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 核对 043 原文修订和 044 版本结果，在 `.Open`、`.Save` 和回调引入稳定身份及去重，加入 A/B/C 可控调度。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 统一 `QuitSaveClose` 与正常保存，在 `d_settle` 实施双端上界并验证真实关窗。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 落地库外草稿与 v1 兼容，重启验收跨代、损坏和拒写路径。046 合入后由实施者更新基线，核对调用点再提交复审。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 核对 043 原文修订和 044 版本结果，在 `.Open`、`.Save` 和回调引入稳定身份及去重，加入 A/B/C 可控调度。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 统一 `QuitSaveClose` 与正常保存，在 `d_settle` 实施双端上界并验证真实关窗。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 落地库外草稿与 v1 兼容，重启验收跨代、损坏和拒写路径。046 合入后由实施者更新基线，核对调用点再提交复审。
 - [ ] T-04（review · 依赖 T-03 · AC-04）在含 046 的主线上核对选定路径交给 `.Open` 后的身份一致性。按 §6 独立复核本案，冲突修复返回 work，失效的本案证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）在 046 后合入，向 047 交付标签身份、检查点状态和待核验保护的实际版本与回执。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
@@ -110,6 +110,15 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-045 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [044](archived/044-versioned-atomic-save.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 - 2026-12-24 · `stage: work` · PLAN-045 r2 · `outcome: start` · `next: work`（T-01）。授权交付开工。工作树 `/home/zpm/.codex/worktrees/jade-045/auto-jade`，分支 `codex/jade-045-tab-save-and-draft-recovery`，基点 `63b5abe`（main，含 043/044 归档）；本 r2 计划文本自主检出未提交 WIP 原样带入本树（单一 Plan 写者 = 本会话）。只读依赖：auto-down `c4c9e89`、auto-lang `86254dedd7`、auto-ui 主检出 `5245b313`（该检出在 `spark-desktop-parity` 带他人 WIP，不触碰）。暂存范围 `/home/zpm/autostack/plan-artifacts/plan-045/`。046 尚为 drafting，T-04 前须纳入其正式提交后复核。
+
+- 2026-12-24 · `stage: work` · PLAN-045 r2 · `outcome: execution_done`（T-01、T-02、T-03 完成；T-04 待 046 合入后复审）· `next: review`（前置未满足：046 仍在 `jade-046` 工作树开发中）。auto-jade 候选提交 `87ed28c`（分支 `codex/jade-045-tab-save-and-draft-recovery`，基点 `63b5abe`，树干净）；auto-ui 依赖提交 `204dc236`（分支 `plan-045-dev`，基点 auto-ui master `c1dac758`）。只读依赖：auto-lang `a67b9d0c9e`、auto-web `f5ea253`、auto-parser `c72274c`、auto-down `c4c9e89`（同组只读工作树）。
+  - **实现**：`editor_store.at` 以 `tab_ident` 规范身份、读盘在途登记与焦点序号（`open_focus`）收口 `.Open`；`.Save`/`.QuitSaveClose` 共用保存链 `.SaveSeq`（按 `tab_uid` 快照与重查、只前移持久化基准、仅活动实例同步投影、同实例串行、迟到回执不改新实例、退出前重查全部标签）；`drafts.at` 结算双端上界、两库分置（`x%04d` 用户数据目录独立库 + `src_kind` 来源记录）、拒写具名返回、v1 只读兼容；`api.at` 增 `draft_alloc_ext`；`app.at` 退出/关闭确认层改两行动作并给库外恢复副本标题带来源路径。auto-ui：AV 宿主 `exit_on_close_request=false`，关窗请求作为根会话 `CloseRequest` 交给应用（未声明者照旧关闭）。
+  - **轨道实勘（影响实现形态）**：Vue 轨对 store 自调用不等待（生成为裸调用），凡“调用后读结果/先分配再排水”的逻辑在 Vue 轨落空——故保存核心采用 `SaveSeq → SaveSeqNext → SaveSeq` 续调链并把草稿结算内联；草稿身份分配保持各入口内联。原生关窗在改动前实测**直接结束进程**（无提示），由 auto-ui 依赖提交修复；退出确认层四按钮在默认窗宽 1100×750 下横向溢出、“保存并退出”被滚动条遮住，已改两行布局。
+  - **仓间职责核对**：auto-down 无需改动——恢复副本直接取检查点字节，不经编辑引擎重排（`045-v03-*` 副本另存字节 = 检查点字节）。auto-lang 无需改动——`Env.get` 数据目录解析、可靠落盘（044 原语）与 `Process.exit(0)` 退出信号在生成 Rust 后端与 AV 宿主均可达（`045-v03-backend`、`045-v02-av`）。auto-ui 一处改动（见上），其 auto-ui 本地未加单元测试，验证在消费端 `045-v02-av`。
+  - **测试命令与结果**（Linux aarch64；Node 24.24.0；auto 0.1.0+v0.6-pre-1277-legacy-retire-71-ge70dca7；auto-ui-tool 自建 sha256 前缀 `6c770938`；后端 `auto-jade-d3c4876f-back` sha256 前缀 `58abd2f2`；`DISPLAY=:99`）。`node scripts/editor-check.mjs --plan 045` 5/5：`045-v01-store` 62/62（131 ms）、`045-v02-store` 58/58（141 ms）、`045-v03-store` 44/44（123 ms）、`045-v02-backend` 35/35（129 ms）、`045-v03-backend` 50/50（216 ms）。`--desktop-only` 串行 4/4：`045-v02-av` 14/14（本体 4462 ms，准备 9979 ms）、`045-v03-av` 18/18（本体 6849 ms，两次启动准备 9988 + 10786 ms）、`045-v02-vue` 16/16（本体 7262 ms，准备 268 ms）、`045-v03-vue` 17/17（本体 4351 ms，准备 278 ms）。9 个新增用例本体均 ≤10.000 s。证据 `/home/zpm/autostack/plan-artifacts/plan-045/evidence/`（`editor-check-045-headless.log`、`editor-check-045-desktop.log`、`results/*.json`、`shots/*.png`）。准备物均早于用例由显式构建阶段产生（engine、Vue 工程、后端二进制、auto-ui-tool），用例内不编译。
+  - **上游观察（不属本案范围）**：auto-ui-tool `gen-vue` 在空 `gen/` 上首次只产出部分 natives 声明，第二次生成才补齐（`natives.d.ts` 13 行 → 19 行）；`scripts/regen-vue.mjs` 冷启动需先裸生成一次。auto-ui master 的 `Cargo.lock` 相对 auto-lang master `a67b9d0c9e` 已过期（构建会自动补 `chrono`/`sha2`），依赖提交未带入该锁文件变更。
+  - **规范**：SD-01 落 `docs/specs/editor-safety.md` §6，SD-02 落 `docs/specs/draft-recovery.md` §5。架构已支持范围与路线表本行留 T-05（merge）据实更新。
+  - **未验/限制**：浏览器宿主无窗口关闭拦截（Vue 桌面以进程被杀 + 重启验证恢复）；macOS/Windows 数据目录解析与原生关窗未实测；Vue 轨“保留草稿并退出”沿用既有 no-op 形态。
 
 ## 10. 待澄清事项
 
