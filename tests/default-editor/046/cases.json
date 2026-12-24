@@ -90,6 +90,21 @@
       ],
       "expected_assertions": 15,
       "result_file": "tests/default-editor/046/.results/046-v01-av.json"
+    },
+    {
+      "id": "046-v02-av",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 native AV window: the New dialog creates a document only in the explicitly chosen format (Markdown and AutoDown, no implicit twin of the other) and opens an existing same-name document without touching its bytes",
+      "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/046/v02-av.test.mjs"
+      ],
+      "expected_assertions": 11,
+      "result_file": "tests/default-editor/046/.results/046-v02-av.json"
     }
   ]
 }

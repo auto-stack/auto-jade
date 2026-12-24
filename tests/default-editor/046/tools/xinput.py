@@ -77,7 +77,7 @@ class Window:
                 self.key(ch, 'shift')
             else:
                 self.key(ch)
-        time.sleep(0.12)
+            time.sleep(0.05)
 
     def click(self, x, y, settle=0.6):
         xtest.fake_input(self.d, X.MotionNotify, x=x, y=y)

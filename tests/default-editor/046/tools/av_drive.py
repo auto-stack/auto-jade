@@ -205,6 +205,12 @@ def main():
             rec['drafts'] = drafts_for(a.workspace, step['path'])[-1:]
         elif step['op'] == 'file':
             rec['path'] = step['path']
+            # Creation is asynchronous: read once the file exists.
+            p = os.path.join(a.workspace, step['path'])
+            till = time.time() + (step.get('timeout', 3.0) if step.get('wait') else 0)
+            while time.time() < till and not os.path.exists(p):
+                time.sleep(0.02)
+            rec['file'] = b64(read(p)) if os.path.exists(p) else None
         elif step['op'] == 'shot':
             rec['shot'] = w.shot(os.path.join(a.shots, step['name'] + '.png'))
         elif step['op'] == 'markui':
@@ -226,7 +232,7 @@ def main():
             w.click(*px(step['x'], step['y']), settle=step.get('settle', SETTLE))
         else:
             raise SystemExit(f'unknown op {step["op"]}')
-        if step.get('path'):
+        if step.get('path') and step['op'] != 'file':
             p = os.path.join(a.workspace, step['path'])
             rec['file'] = b64(read(p)) if os.path.exists(p) else None
         report['steps'].append(rec)
