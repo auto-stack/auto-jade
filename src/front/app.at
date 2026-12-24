@@ -1070,8 +1070,12 @@ fn node_kind_of(nodes List, path str) str {
 
 /// 树行文本（PLAN-046）：文档行始终露出**含后缀的文件名**——显示名与
 /// stem 相同时直接显示文件名；有自定义显示名时「显示名 · 文件名」。
-/// 非文档行原样。同名双格式文档（A.ad / A.md）在树里一眼可分。
-fn tree_label_of(rows List, path str, fallback str) str {
+/// 先看节点种类：目录行与非文档文件行原样（目录可以叫 `dir.ad`）。
+/// 同名双格式文档（A.ad / A.md）在树里一眼可分。
+fn tree_label_of(rows List, path str, fallback str, kind str) str {
+    if kind != "file" {
+        return fallback
+    }
     if doc_ext_of(path) == "" {
         return fallback
     }
@@ -2034,7 +2038,7 @@ widget App {
                             // handler 按 .ad 后缀判别）。行文本 = 显示名覆盖
                             //（PLAN-013——dtitle_of 显示期纯函数；fallback
                             // = r.label 恒文件名，无 title 档现状零变化）。
-                            button (text: tree_label_of(.titles, r.id, r.label), variant: "ghost") {
+                            button (text: tree_label_of(.titles, r.id, r.label, node_kind_of(.ft_nodes, r.id)), variant: "ghost") {
                                 onclick: .OpenFile(r.id)
                                 style: "flex-1 px-1 text-left text-sm"
                             }
