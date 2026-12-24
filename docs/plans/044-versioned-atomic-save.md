@@ -1,14 +1,14 @@
 ---
 plan_id: PLAN-044
-status: drafting
+status: executing
 feature_name: 实现版本检查、原子保存和外改冲突处理
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-24T02:31:34Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
-depends_on: [PLAN-043]
+depends_on: [PLAN-041]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/editor-safety.md
@@ -23,7 +23,7 @@ touched_goals:
 
 **auto-jade、auto-lang 牵头。** 保存成功可重开，冲突和失败不会静默覆盖、截断或谎报成功。
 
-前置为 [043](archived/043-source-editor-and-preview.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-044)移交。
+**第 2 批。** [041](archived/041-editor-runtime-and-scoped-checks.md) 已交付，可与 [046](046-dual-format-workspace.md) 同时开始 T-01。T-02 使用 [042](archived/042-source-ranges-and-fixtures.md) 样本和 [043](archived/043-source-editor-and-preview.md) 原文缓冲，两项均已交付。044 在 043 后合入，先于 046 和 [045](045-tab-save-and-draft-recovery.md)。见[四批路线](../analysis/2026-12-22-default-editor-roadmap.md#plan-044)和[合并顺序与修改边界](../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 
@@ -52,6 +52,14 @@ Auto 文件 API、各平台本地文件系统、故障注入、原生及 Vue Sto
 
 ## 5. 详细设计
 
+### 并行修改边界与交接
+
+- **后端**　在拟增 `src/back/versioned_save.at` 集中版本检查和文件事务。`wsys.at` 只衔接原文读写，`api.at` 只增版本化读写入口。T-01 确定文件身份、预期磁盘版本、完整原文、排他新建和结果字段，分别交给 046、045。保持 046 的目录和链接函数不变。
+- **前端**　负责 `editor_store.at` 的单次保存请求、磁盘回执以及 `app.at` 的 `.ActSave` 和冲突选择。043 的 `read_source`、`source_state` 已交付，`.Save` 和 `.QuitSaveClose` 仍有禁写保护。仅允许经过版本核验的提交。禁止把完整原文重新交给旧 `write_wiki`。
+- **交接**　044 交付同一份读写接口给 046 的新建和 045 的保存协调。045 负责跨等待回执、草稿结算与最终退出决策。未能确认来源、修订或结算安全时保留编辑状态和草稿，不放行退出。
+
+### 功能行为
+
 读取同时记录文件身份和完整内容指纹，不能只看大小与 mtime。无改动不写，若磁盘已变则提示。写入同目录独占临时文件，同步关闭并验证字节，提交前复查版本，保留访问属性，替换后按平台同步目录并读回。记录最后检查到替换间的竞争窗口，区分原子替换与条件写。无可靠条件提交时验证能保全被替换版本并提示冲突，否则仅允许另存新文件。新建用排他创建。替换后校验不明时标记待核验，保留草稿和恢复线索，禁止无条件重试。用户明确编辑属性才改 YAML。冲突对话框的另存副本在本案仅使用排他新建。050 对外提供通用另存入口和文档身份切换。
 
 **兼容与回退**　旧接口保留兼容读，阻断应用绕过版本门的写调用。能力不足时退到另存副本，禁止退到原地截断。
@@ -66,7 +74,7 @@ Auto 文件 API、各平台本地文件系统、故障注入、原生及 Vue Sto
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/044/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 044` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 044 --desktop-only` 串行核验 V-01、V-02 的保存入口和冲突弹窗。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+沿用 041 已交付的选择器。work 在 `tests/default-editor/044/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 044` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 044 --desktop-only` 串行核验 V-01、V-02 的保存入口和冲突弹窗。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -88,15 +96,16 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `codex/jade-044-versioned-atomic-save`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-044/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-lang、auto-jade 在 `file.at` 及后端实际入口证明可用原语，写出平台能力表和不可安全提交时的策略。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 实现版本读写、同目录提交及真实结果，auto-ui 接冲突界面，auto-down 提供全文件比较输入。
+- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-lang、auto-jade 核对 041 的 AV 与 Vue 实际 Rust 后端，交付平台能力表、版本读写及排他新建约定。V-01 的应用验证随 T-02 完成。
+- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 接入 043 原文与版本读写，auto-ui 接冲突界面。用 042 固定样本完成 V-01、V-02，保留禁写退路。
 - [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 对真实后端执行定点并发与中断，复开核对字节、权限及残留。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [ ] T-05（merge · 依赖 T-04 · AC-05）在含 043 的主线合入版本读写，记录接口、实际提交和证据，通知 046 接安全新建、045 从 T-01 开工。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-22 · `stage: new` · PLAN-044 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [043](archived/043-source-editor-and-preview.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 2026-12-24 · `stage: new` · PLAN-044 r2 · `outcome: pass` · `next: work`。开工依赖从 043 调整为 041，043 约束原文接线。现在可执行 T-01，先与 046 对齐排他新建接口。本次只修订调度、分工与交接，测试范围和验收标准不变。
+- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-044 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [043](archived/043-source-editor-and-preview.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 

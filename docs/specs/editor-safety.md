@@ -83,10 +83,11 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 4. 源码缓冲与编码保护（PLAN-043 · SD-01）
 
-> 状态：**已交付（源码编辑与只读预览）**；保存接口在 PLAN-044 接通，交付前 Save
-> 只计数拒绝（`writes_refused`），不写盘。权威实现：`src/front/editor_store.at`
+> 状态：**已交付（源码编辑与只读预览）**；保存接口已由 PLAN-044 §5 接通，
+> 旧禁写计数仅保留为历史验证锚。权威实现：`src/front/editor_store.at`
 > （`Edit`/`SrcMode`/`SrcToggle`/`TabActivate`）、`src/back/wsys.at`
-> （`source_text`/`source_state_of`）。验证：`tests/default-editor/043/`。
+> （`source_text`/`source_state_of`）。验证：`tests/default-editor/043/`（PLAN-043）
+> 与 `tests/default-editor/044/`（PLAN-044）。
 
 1. **缓冲即完整原文**：`read_source` 返回整份文件字节（BOM、YAML、原始换行、
    末尾空行）；tab 的 `body` 与 `original_body` 都是完整原文。脏标按字节比较
@@ -99,9 +100,71 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    `CodeEditor` 键入）；宿主不再有整文回写入口（旧富文本 `App .Edit` 只记日志）。
    每次接受的变更 `src_rev`/`draft_erev` 递增；回到已保存字节时宿主结算旧草稿
    （`event=discarded`）。新增行继承相邻行尾，无样本用 LF；粘贴块取相邻行尾。
-4. **禁写路径**：Save、QuitSaveClose 在 PLAN-044 前关闭并计数（`writes_refused`），
-   附注「保存尚未接通（PLAN-044）」；预览内没有保存通道。草稿检查点（PLAN-031）
-   不变，仍按修订落盘——编辑内容可在重启后恢复，但不会进入文档文件。
+4. **禁写路径**：预览内没有保存通道；旧写接口 `write_wiki` 已禁用。PLAN-043
+   开发期的 Save、QuitSaveClose 禁写计数保留为历史验证锚，PLAN-044 起改走 §5
+   的版本化提交。草稿检查点（PLAN-031）不变，仍按修订落盘。
 5. **验证锚**：`node scripts/editor-check.mjs --plan 043`（无头 7 案：Vue 控件/宿主、
    原生 core、生成后端）与 `--desktop-only`（22 案：AV 真键、Chromium 真键）。
    证据口径为宿主自己写下的草稿记录与文档文件，不以控件显示文本为准。
+
+
+## 5. 版本化原子保存与外改冲突（PLAN-044 · SD-01）
+
+> 状态：**已交付**。权威实现：auto-lang 的
+> `crates/auto-host-runtime/src/versioned_save.rs`（由生成 Rust 后端的
+> `a2r_std::fs::versioned_read` / `versioned_write` 调用）、auto-jade 的
+> `src/back/versioned_save.at`、`src/back/api.at`（
+> `read_source_versioned` / `write_source_versioned`）、
+> `src/front/editor_store.at` 与 `src/front/app.at`。验证：
+> `tests/default-editor/044/`。
+
+1. **版本身份**：读取信封固定四段 `status / version / note / content`。
+   `version` 绑定平台文件身份（Linux 上为 dev+inode）、字节数、mtime 纳秒与
+   整份字节的 SHA-256；不能只看大小和 mtime。打开与重载都保存该版本，保存时
+   把它作为 `expected_version` 发送。内容指纹和身份任一变化都返回 `conflict`，
+   并在信封内容区返回当前磁盘原文供比较。
+2. **无改动零写**：`body == original_body` 且 `expected_version` 与当前磁盘一致
+   时，后端返回 `no-change`，不建临时文件、不替换、不改变 mtime/inode；前端
+   只更新基准、版本和草稿结算。
+3. **写事务**（`replace`）：
+   - 目标必须是普通文件（拒绝符号链接/非普通文件）；先检查期望版本与内容。
+   - 同目录创建独占临时文件（`create_new`），完整写入、`sync_all`、关闭、读回
+     校验字节，保留原权限位。
+   - 提交前再次读取并核对期望版本；Linux 用同目录 `RENAME_EXCHANGE` 原子交换
+     临时文件与目标，交换后检查被换出的旧文件是否正是期望版本，因此捕获“最后
+     一次校验后插入的外写”。竞争发生且目标仍是本次新版本时交换回滚，外部字节
+     保留为冲突结果；无法安全回滚时保留两份并返回 `conflict-unknown`。
+   - 成功替换后按平台同步目录、读回目标字节与版本；读回或目录同步不明返回
+     `unknown` 并保留旧文件备份路径，前端标记 `lc_review`、保留草稿与恢复线索，
+     禁止无条件重试同一路径。
+4. **排他新建**（`create`）：新建与冲突对话框的“另存副本”只走 `mode=create`。
+   临时文件校验后以不覆盖的原子链接安装；目标已存在返回 `exists`，不覆盖。
+   另存副本成功后当前 tab 切换到新文件；原外部文件保持原样。
+5. **冲突界面**：`app.at` 对话框并排显示本地缓冲与磁盘版本，提供取消（保留编辑、
+   脏标、草稿和磁盘）、重新载入…（走既有脏文档确认后才替换正文）、另存为副本
+   （排他新建）、结果不明时的重新核验（只读比较，不自动重试保存）。所有正常保存
+   口（菜单、工具栏、Ctrl+S、`QuitSaveClose`）汇到同一版本化请求；旧
+   `write_wiki` 返回 `false`，不能绕过版本门落盘。
+6. **分阶段失败与未知结果**：只读、磁盘写满、同步失败、提交前失败都返回具名
+   `failed` 阶段，目标旧版完整、临时文件清理，前端不谎报成功。替换后读回/目录
+   同步不清返回 `unknown`，目标若已是完整新版则保留完整新版和旧备份；进程若在
+   临时文件后/交换前终止，目标仍是完整旧版，临时文件残留可作为恢复线索；交换后
+   终止，目标已是完整新版，旧备份残留。重启后重新读取可确认目标状态。
+7. **平台能力表（实测范围）**：
+
+| 平台/文件系统 | 读取身份 | 独占临时与写后校验 | 条件替换 | 目录同步/权限 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| Linux aarch64 本地 ext4/overlay（本案实测） | dev+inode + SHA-256 + size + mtime_ns | `create_new` + 完整写 + `sync_all` + 读回校验 | `renameat2(RENAME_EXCHANGE)` + 交换后旧件核验与回滚 | 文件 `sync_all` + 目录 `sync_all` + 保留 mode | 原地替换放行 |
+| 其他 Linux 文件系统若不支持 `RENAME_EXCHANGE` | 同上 | 同上 | 返回 `unsupported`，临时文件清理 | — | 只允许另存新文件 |
+| macOS（未实测） | 未验 | 同上实现但未在本机运行 | 返回 `unsupported` | 未验 | 只允许另存新文件 |
+| Windows（未实测） | 未验 | 同上实现但未在本机运行 | 返回 `unsupported` | 目录同步未实现 | 只允许另存新文件 |
+| 符号链接/网络盘目标（策略未证） | 拒绝符号链接；非普通文件不支持 | 不进入事务 | 不原地写 | — | 只读拒绝或另存新文件 |
+
+   未验证路径不得签署原地写能力；能力不足时只退到排他另存，绝不以截断回退。
+   旧 `stdlib/ace/sys/file.at` 的 `write_bytes` 带 flush 但不是生成 Rust 后端
+   的实际路径（该后端调用 `a2r_std`），所以本案在 `auto-host-runtime` 提供
+   上述可核验原语，并由自动生成的 Rust 服务器提供 HTTP 契约。
+8. **验证锚**：`node scripts/editor-check.mjs --plan 044`（4 个无头案：Vue 宿主
+   store、生成 Rust 后端 V-01/V-02/V-03 故障注入）与 `--desktop-only`（4 个桌面
+   案：原生 AV 与 Vue 的 V-01 保存入口、V-02 冲突弹窗/取消/另存副本/重载确认）。
+   证据为磁盘字节、版本信封、草稿检查点、XTest/Playwright 真实输入与截图。
