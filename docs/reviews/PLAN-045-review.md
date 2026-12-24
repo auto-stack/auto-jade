@@ -30,7 +30,7 @@
 
 - 提交链与 §9 回执一致：`2d65f40`（r2 计划入树）→ `dd1bae4`（规范标签身份、在途打开去重、共用保存链）→ `41e5049`（有界草稿结算、库外草稿库）→ `5200a67`（退出提示两行布局、桌面用例）→ `87ed28c`（SD-01/SD-02、清单与 README）→ `405cc68`（work 回执）→ `c7200b7`（内预审 F-01..F-03 修复）→ `bab668a`（内预审回执）→ `74512de`（并入 main/PLAN-046，调用点对齐）→ `9720c3b`/`0785af0`（基线回执与入口措辞，docs-only）。
 - 制备物身份（mtime 核对，2026-12-25 时间线）：生成后端 `auto-lang/target/generated-consumers/d676c66b/debug/auto-jade-d3c4876f-back`（01:53:08）晚于最晚 back 源 `api.at`（01:51:59）与 front 源 `editor_store.at`（01:51:29）/`app.at`（01:50:55）；`gen/front/vue/src/App.vue`（01:52:32）晚于上述 front 源；`auto-ui-tool`（`plan-artifacts/plan-045/target-ui/debug`，01:54:22）晚于 auto-ui 末提交 `313ec2cb`（01:53:25）。`lib/backend.mjs:31` 对早于 `src/back/*.at` 的二进制以具名 preparation failure 拒绝（exit 3）——测试体内无编译路径（§3.5）。
-- 语义基线：PLAN-045 r2（`docs/plans/045-tab-save-and-draft-recovery.md`）§5–§7；受审内容 = 046 合入后的对齐版（`.Open` 仍为树/链接/快开/导航各口唯一入口——`app.at` 四处 `store.Open`（3301/3379/3640/4575）实测；标签标题改用 `strip_doc_ext`）。
+- 语义基线：PLAN-045 r2（`docs/plans/archived/045-tab-save-and-draft-recovery.md`）§5–§7；受审内容 = 046 合入后的对齐版（`.Open` 仍为树/链接/快开/导航各口唯一入口——`app.at` 四处 `store.Open`（3301/3379/3640/4575）实测；标签标题改用 `strip_doc_ext`）。
 
 ## 3. 验收 → 证据映射
 

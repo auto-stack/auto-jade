@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade、auto-lang 牵头。** 保存成功可重开，冲突和失败不会静默覆盖、截断或谎报成功。
 
-**第 2 批。** [041](041-editor-runtime-and-scoped-checks.md) 已交付，可与 [046](046-dual-format-workspace.md) 同时开始 T-01。T-02 使用 [042](042-source-ranges-and-fixtures.md) 样本和 [043](043-source-editor-and-preview.md) 原文缓冲，两项均已交付。044 在 043 后合入，先于 046 和 [045](../045-tab-save-and-draft-recovery.md)。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-044)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
+**第 2 批。** [041](041-editor-runtime-and-scoped-checks.md) 已交付，可与 [046](046-dual-format-workspace.md) 同时开始 T-01。T-02 使用 [042](042-source-ranges-and-fixtures.md) 样本和 [043](043-source-editor-and-preview.md) 原文缓冲，两项均已交付。044 在 043 后合入，先于 046 和 [045](../archived/045-tab-save-and-draft-recovery.md)。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-044)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 

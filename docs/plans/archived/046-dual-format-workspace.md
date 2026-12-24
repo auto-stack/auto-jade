@@ -25,7 +25,7 @@ touched_goals:
 
 **auto-jade 牵头。** 同名文件可以区分，树、快开、搜索和导航选择同一目标。
 
-**第 2 批。** [041](041-editor-runtime-and-scoped-checks.md)、[042](042-source-ranges-and-fixtures.md) 已交付，可与 [044](044-versioned-atomic-save.md) 同时开始 T-01，无需等待 [045](../045-tab-save-and-draft-recovery.md)。只读导航接 [043](043-source-editor-and-preview.md) 预览，排他新建接 044。046 在 044 后、045 前合入。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-046)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
+**第 2 批。** [041](041-editor-runtime-and-scoped-checks.md)、[042](042-source-ranges-and-fixtures.md) 已交付，可与 [044](044-versioned-atomic-save.md) 同时开始 T-01，无需等待 [045](../archived/045-tab-save-and-draft-recovery.md)。只读导航接 [043](043-source-editor-and-preview.md) 预览，排他新建接 044。046 在 044 后、045 前合入。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-046)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 
@@ -211,7 +211,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   2. 扩大本案范围：现在在 auto-ui 运行时实现原生只读预览的链接点击（约 5 个 Rust 文件）并补 AV 定向用例，再进入复审。
 
 - 2026-12-24 · `stage: new` · PLAN-046 r2 · `outcome: pass` · `next: work`。取消原先对 045 的开工依赖。现在可按 041、042 从 T-01 开始，044 只约束排他新建接线和合入顺序。本次只修订调度、分工与交接，测试范围和验收标准不变。
-- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-046 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [045](../045-tab-save-and-draft-recovery.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-046 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [045](../archived/045-tab-save-and-draft-recovery.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 

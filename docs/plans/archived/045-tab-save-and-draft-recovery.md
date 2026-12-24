@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-045
-status: reviewed
+status: archived
 feature_name: 消除标签竞态，按已保存修订结算草稿
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-25T03:00:00Z
+updated_at: 2026-12-25T03:10:00Z
 plan_revision: 2
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-043, PLAN-044]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 并发打开不重复，迟到回执不串页，重启可恢复最新已确认草稿。
 
-**第 3 批。** [043](archived/043-source-editor-and-preview.md) 已交付，待 [044](archived/044-versioned-atomic-save.md) 合入即可开始 T-01，与尚未完成的 [046](046-dual-format-workspace.md) 并行。T-04 前纳入 046 的正式提交，045 在 046 后、[047](047-safe-workspace-mutations.md) 前合入。见[四批路线](../analysis/2026-12-22-default-editor-roadmap.md#plan-045)和[合并顺序与修改边界](../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
+**第 3 批。** [043](043-source-editor-and-preview.md) 已交付，待 [044](044-versioned-atomic-save.md) 合入即可开始 T-01，与尚未完成的 [046](046-dual-format-workspace.md) 并行。T-04 前纳入 046 的正式提交，045 在 046 后、[047](../047-safe-workspace-mutations.md) 前合入。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-045)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 
@@ -43,13 +43,13 @@ touched_goals:
 
 ## 3. 技术栈
 
-Auto Store、草稿协议、真实文件后端、延迟响应夹具和子进程。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+Auto Store、草稿协议、真实文件后端、延迟响应夹具和子进程。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../../ARCHITECTURE.md#default-editor-design)核对。
 
 ## 4. 需求分析与背景调查
 
 旧版 `editor_store.at` 的 `.Save` 曾跨等待持有下标，`QuitSaveClose` 有独立流程。历史复现包括写 B 后读 C、清理请求带 `seq=2, erev=1`。043 已关闭旧写入口，须在 044 的新提交路径上验证同样的时序。`drafts.at::d_valid_src` 不接收绝对路径，`d_settle` 会按序号清理。
 
-沿用 031 独立恢复副本和 032 待核验保护。物理文件身份须与 044、050 共享。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-045)及[editor-safety](../specs/editor-safety.md)、[draft-recovery](../specs/draft-recovery.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+沿用 031 独立恢复副本和 032 待核验保护。物理文件身份须与 044、050 共享。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-045)及[editor-safety](../../specs/editor-safety.md)、[draft-recovery](../../specs/draft-recovery.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
 
 ## 5. 详细设计
 
@@ -74,7 +74,7 @@ Auto Store、草稿协议、真实文件后端、延迟响应夹具和子进程�
 
 ## 6. 测试设计
 
-**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](../057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
 沿用 041 已交付的选择器。work 在 `tests/default-editor/045/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 045` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 045 --desktop-only` 串行核验 V-02、V-03 的窗口关闭拦截和重启恢复。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
@@ -102,12 +102,12 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 统一 `QuitSaveClose` 与正常保存，在 `d_settle` 实施双端上界并验证真实关窗。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 落地库外草稿与 v1 兼容，重启验收跨代、损坏和拒写路径。046 合入后由实施者更新基线，核对调用点再提交复审。
 - [x] T-04（review · 依赖 T-03 · AC-04）在含 046 的主线上核对选定路径交给 `.Open` 后的身份一致性。按 §6 独立复核本案，冲突修复返回 work，失效的本案证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）在 046 后合入，向 047 交付标签身份、检查点状态和待核验保护的实际版本与回执。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）在 046 后合入，向 047 交付标签身份、检查点状态和待核验保护的实际版本与回执。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
 
 - 2026-12-24 · `stage: new` · PLAN-045 r2 · `outcome: pass` · `next: work`。开工依赖明确为 043 和 044。当前等 044 的版本读写回执，046 仅约束最终整合与合并。本次只修订调度、分工与交接，测试范围和验收标准不变。
-- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-045 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [044](archived/044-versioned-atomic-save.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-045 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [044](044-versioned-atomic-save.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 - 2026-12-24 · `stage: work` · PLAN-045 r2 · `outcome: start` · `next: work`（T-01）。授权交付开工。工作树 `/home/zpm/.codex/worktrees/jade-045/auto-jade`，分支 `codex/jade-045-tab-save-and-draft-recovery`，基点 `63b5abe`（main，含 043/044 归档）；本 r2 计划文本自主检出未提交 WIP 原样带入本树（单一 Plan 写者 = 本会话）。只读依赖：auto-down `c4c9e89`、auto-lang `86254dedd7`、auto-ui 主检出 `5245b313`（该检出在 `spark-desktop-parity` 带他人 WIP，不触碰）。暂存范围 `/home/zpm/autostack/plan-artifacts/plan-045/`。046 尚为 drafting，T-04 前须纳入其正式提交后复核。
 
