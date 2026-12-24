@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-044
-status: executing
+status: execution_done
 feature_name: 实现版本检查、原子保存和外改冲突处理
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-24T10:30:00Z
+updated_at: 2026-12-24T10:45:00Z
 plan_revision: 2
-current_step: 2
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-041]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -97,12 +97,27 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 拟用分支 `codex/jade-044-versioned-atomic-save`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-044/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-lang、auto-jade 核对 041 的 AV 与 Vue 实际 Rust 后端，交付平台能力表、版本读写及排他新建约定。V-01 的应用验证随 T-02 完成。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 接入 043 原文与版本读写，auto-ui 接冲突界面。用 042 固定样本完成 V-01、V-02，保留禁写退路。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 接入 043 原文与版本读写，auto-ui 接冲突界面。用 042 固定样本完成 V-01、V-02，保留禁写退路。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 对真实后端执行定点并发与中断，复开核对字节、权限及残留。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）在含 043 的主线合入版本读写，记录接口、实际提交和证据，通知 046 接安全新建、045 从 T-01 开工。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
+
+
+- 2026-12-24 · `stage: work` · PLAN-044 r2 · `outcome: repaired` · `next: review`（T-04 聚焦重审）。修复终审 F-01/F-02，重开 T-02 已完成。
+
+  **修复提交**：auto-jade `fix(plan-044): close review F-01/F-02`（包含 `src/front/{app,editor_store}.at`、`tests/default-editor/044/`、`docs/specs/editor-safety.md`、`docs/plans/044-versioned-atomic-save.md`）。
+
+  **F-01 关闭**：`044-v01-backend` 现在以真实 042 带 frontmatter 页面扩展出显式 `updated_at: 2026-08-27T00:40:36` 样本，读取、在标题处插入 X、保存、重开做无条件的整字节与时间戳行断言，验证不重写 YAML、不更新时间戳；原恒假 `if (f.name.includes('updated_at'))` 分支已删除。断言计数 813/813。
+
+  **F-02 关闭**：新增 `conflict_recheck_path`；`ConflictSaveCopy` 返回 `unknown` 时保存副本路径并保留恢复线索，`ConflictRecheck` 固定读取该路径（副本）而非原文件，副本未确认前不关闭弹窗、不清 `lc_review`/脏标、不结算草稿；副本确认后才切换 tab 路径/标题/版本并结算草稿。`044-v01-store` 增加“原冲突 → 副本 unknown → 原路径恰与本地一致也不得被当成核验 → 核验副本缺失保持待核验 → 副本实际存在后重新核验通过并切换”正反例（104/104）；同时移除 App `.ConflictSaveCopy` 对输入态的可覆盖同步，保留 store 默认副本路径。
+
+  **测试命令与结果（修复后重取）**（同一 Linux aarch64/Node 24.21.0/auto-ui-tool/同组后端准备环境；`editor-check-044-headless-repair.log`、`editor-check-044-desktop-repair.log`、`evidence/results/` 已由最新结果覆盖）：
+
+  - `node scripts/editor-check.mjs --plan 044` → **4/4 通过**：`044-v01-store` 104/104（215 ms）、`044-v01-backend` 813/813（658 ms）、`044-v02-backend` 27/27（854 ms）、`044-v03-backend` 63/63（5575 ms）。
+  - `node scripts/editor-check.mjs --plan 044 --desktop-only` → **4/4 通过**：`044-v01-av` 25/25（6912 ms，prep 10058 ms）、`044-v02-av` 12/12（7228 ms，prep 10044 ms）、`044-v01-vue` 30/30（4231 ms，prep 289 ms）、`044-v02-vue` 16/16（4817 ms，prep 292 ms）。
+  - 修复后 8 案本体 0.215–7.228 s，全部 ≤10 s；未运行全量套件。非阻断观察 O-2 已对齐：`cases.json` 期望断言数与实测一致（104/813/27/63/25/12/30/16）。
 
 - 2026-12-24 · `stage: review` · PLAN-044 r2 · `outcome: needs_fix` · `review_scope: final` · `next: work`（T-02 修复；T-04 待重审）。独立终审（与实现分离的评审上下文）在 auto-jade `24582a0` / auto-lang `0da6e29fa9` 上完成，两树干净；正式评审 [PLAN-044-review.md](../reviews/PLAN-044-review.md)。本会话未重跑 044 用例（PLAN-1450 nextest 占机 + 时间盒），复用已提交证据 8 案，最大 7441 ms（均 ≤10 s）。两项 needs_fix（均可复现/可核实）：F-01 `044-v01-backend` 的 `updated_at` 断言分支因夹具名不含 `updated_at` 恒假，§6 V-01 要求的 `updated_at` 原文保持未测试、回执结论无证据；F-02 `ConflictSaveCopy` 返回 `unknown` 后 `ConflictRecheck` 恒定读取 `.conflict_path`（原路径）而非副本路径，可能在副本未确认时清脏/清 `lc_review` 并丢失恢复线索。重开 T-02；T-01、T-03 保持完成。修复后须重取 `044-v01-backend`、`044-v01-store` 及受影响前端冲突桌面证据；T-03 后端故障证据不受影响。AC-02 主路径与后端交换回滚/失败/未知证据成立，未验证平台限制按回执保留。
 
