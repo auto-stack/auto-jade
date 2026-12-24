@@ -15,7 +15,7 @@
 //     双轨合法消费面——PLAN-081 T-06 结论沿用：合并根状态裸读仅 vm
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
-use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, draft_begin, draft_alloc, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
+use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
 
 // ".ad" 后缀剥离（tab 标题 = path 末段去扩展）。⚠ split 法（T-03 实勘）：
 // length+slice 在 CJK heap 串上字节/字符错位（.length 字节语义）——
@@ -167,6 +167,50 @@ fn str_to_int(s str) int {
     }
     if neg { return -acc }
     return acc
+}
+
+// PLAN-045 · 规范文件身份：同一磁盘文件只有一个身份串——绝对路径与
+// 工作区相对路径按 "/" 分段折叠空段和 "." 段（"a//b.ad"、"./a/b.ad"
+// 与 "a/b.ad" 同身份）；".." 段保留原样（不做越界折叠），"" = 未命名。
+// 只做词法折叠、不读盘；格式解析不在本函数（PLAN-046 决定后缀与归属）。
+fn tab_ident(path str) str {
+    if path == "" {
+        return ""
+    }
+    var out str = ""
+    var parts List<str> = path.split("/")
+    var i int = 0
+    while i < parts.len() {
+        var seg str = parts[i]
+        var take bool = true
+        if seg == "" {
+            take = false
+        }
+        if seg == "." {
+            take = false
+        }
+        if take {
+            if out != "" {
+                out = out + "/"
+            }
+            out = out + seg
+        }
+        i = i + 1
+    }
+    if path.starts_with("/") {
+        return "/" + out
+    }
+    return out
+}
+
+// 库外文件判定（PLAN-045 · 草稿分库）：绝对路径 = 工作区外文件，草稿
+// 记录落用户数据目录独立库（draft_alloc_ext）；"" = 未命名与相对路径
+// 沿用工作区本地 v1 库。
+fn tab_is_external(path str) bool {
+    if path.starts_with("/") {
+        return true
+    }
+    return false
 }
 
 store EditorStore {
@@ -385,6 +429,23 @@ store EditorStore {
         var conflict_saved_seq int = 0
         var conflict_saved_erev int = 0
         var conflict_copy_path str = ""
+        // —— PLAN-045 稳定身份与保存串行。open_focus = 界面焦点序号
+        //（Open 发起与 TabActivate 各递增；读盘等待后只激活期间无人
+        // 切页的请求——在途期切页不被迟到读回抢回）；open_inflight = 读盘在途身份清单（并发
+        // 打开同一文件只建一页）；save_busy_uid = 提交在途的实例
+        //（同文档保存串行，0 = 无）；save_result = SaveSeq 最近结论
+        //（saved|no-change|failed|conflict|unknown|cancelled|busy|gone|
+        // blocked——普通保存与保存退出共用）；save_as_used = 保存退出
+        // 中 AUTO_SAVE_PATH 只给首个未命名文档；quit_done = 保存退出链
+        // 已完成的实例 uid 清单（\u0001 分隔）。----
+        // 轨道注记：vue 轨对 store 自调用不等待（生成为裸调用），故保存
+        // 核心是链式 SaveSeq——每步的后续在下一步调用里，草稿结算内联。
+        var open_focus int = 0
+        var open_inflight str = ""
+        var save_busy_uid int = 0
+        var save_result str = ""
+        var save_as_used bool = false
+        var quit_done str = ""
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -416,6 +477,7 @@ store EditorStore {
         LcGate(str), LcDrift(str), LcResolve(str), LcBlockCancel,
         SrcEdit(str), SrcMode(str), PreviewFail(str, int, str), PreviewShown(str, int),
         ConflictCopyEdit(str), ConflictSaveCopy, ConflictCancel, ConflictReload, ConflictRecheck,
+        SaveSeq(int), SaveSeqNext,
     }
 
     on {
@@ -424,6 +486,7 @@ store EditorStore {
         // 世代递增（PLAN-036——切档/开新/关闭重排同口覆盖；构造走本口故
         // 新 tab 亦递增；A→B→A 往返后世代不回退——导航票据过期判据）----
         .TabActivate(i) -> {
+            .open_focus = .open_focus + 1
             .tab_count = .tabs.len()
             .tab = i
             .active_path = .tabs[i].path
@@ -443,7 +506,10 @@ store EditorStore {
 
         // ---- Open({path})：已开 tab 激活；否则 exists 守卫 + 读盘新 tab ----
         //（TreeSelect 语义收口于此——树选/菜单打开/旁路打开同口）。
-        .Open(path) -> {
+        .Open(path_in) -> {
+            // PLAN-045：入口即取规范身份；已开 tab 按身份激活；读盘在途
+            // 的身份登记在册，并发打开同一文件只走一次读盘、只建一页。
+            var path str = tab_ident(path_in)
             var found int = -1
             var i int = 0
             while i < .tabs.len() {
@@ -452,8 +518,28 @@ store EditorStore {
                 }
                 i = i + 1
             }
+            var pending bool = false
+            var fl List<str> = .open_inflight.split("\u0001")
+            i = 0
+            while i < fl.len() {
+                if fl[i] == path {
+                    if path != "" {
+                        pending = true
+                    }
+                }
+                i = i + 1
+            }
             if found < 0 {
-                if exists(path).wait {
+                if !pending {
+                    // 本次请求占用焦点序号：读盘等待期用户若切到别页
+                    //（TabActivate 递增序号），迟到的读回不再抢激活。
+                    .open_focus = .open_focus + 1
+                    var mine int = .open_focus
+                    if .open_inflight == "" {
+                        .open_inflight = path
+                    } else {
+                        .open_inflight = .open_inflight + "\u0001" + path
+                    }
                     // PLAN-044：一次版本化读取同时取得完整原文与磁盘版本。
                     // 只有 status=ok 才可编辑保存；undecodable 只读并说明原因；
                     // 其余失败保持拒绝，不把空串当空文档。
@@ -506,11 +592,31 @@ store EditorStore {
                         found = .tabs.len() - 1
                         console_log("open: " + path)
                     }
+                    // 读盘收尾：出在途册；激活权归最近一次 Open 请求
+                    //（在途期用户已切到别页则不抢回——页照开，留在后台）。
+                    var keep str = ""
+                    var fl2 List<str> = .open_inflight.split("\u0001")
+                    i = 0
+                    while i < fl2.len() {
+                        if fl2[i] != path {
+                            if keep != "" {
+                                keep = keep + "\u0001"
+                            }
+                            keep = keep + fl2[i]
+                        }
+                        i = i + 1
+                    }
+                    .open_inflight = keep
+                    if found >= 0 {
+                        if .open_focus == mine {
+                            store.TabActivate(found)
+                        }
+                    }
                 } else {
-                    .save_note = "not-found: " + path
+                    // 并发打开：首发请求读盘完成后负责激活，本次不重复读盘。
+                    console_log("open: in-flight " + path)
                 }
-            }
-            if found >= 0 {
+            } else {
                 store.TabActivate(found)
             }
             .console = console_lines()
@@ -573,7 +679,11 @@ store EditorStore {
                                     if .draft_epoch == 0 {
                                         .draft_epoch = str_to_int(draft_begin().wait)
                                     }
-                                    .tabs[j].doc_id = draft_alloc().wait
+                                    if tab_is_external(.tabs[j].path) {
+                                        .tabs[j].doc_id = draft_alloc_ext().wait
+                                    } else {
+                                        .tabs[j].doc_id = draft_alloc().wait
+                                    }
                                 } catch (ea) {
                                     console_log("draft-error: alloc exception")
                                 }
@@ -1160,176 +1270,386 @@ store EditorStore {
         // 完整写、同步、提交前复查、原子替换和读回。成功才更新原文
         // 基准与版本并结算对应草稿；冲突/失败/结果不明都保留缓冲、脏
         // 标和草稿。无改动由后端返回 no-change（零写）。----
-        .Save -> {
-            var j int = -1
-            var i int = 0
-            while i < .tabs.len() {
-                if .tabs[i].key == .active_key {
-                    if .tabs[i].path == .active_path {
+        // ---- 保存核心（PLAN-045）：普通保存、保存退出共用同一提交链。
+        // SaveSeq(0) = 保存活动页；SaveSeq(1) = 保存退出链的下一项：取
+        // 退出请求清单里尚未完成的第一个实例保存，成功即登记并续调
+        // SaveSeq(1)（链尾其后逻辑在下一步调用里——vue 轨自调用不等待，
+        // 不依赖返回），清单走完后重查全部标签再决定退出。
+        // 入口按实例 uid 定位并快照 tab_uid/doc_id/修订/序号/路径/磁盘
+        // 版本；后端负责独占临时文件、完整写、同步、提交前复查、原子替换
+        // 和读回（PLAN-044 原语不改）。等待后按 uid 重找原实例：
+        //   · 实例已关闭 → 回执只结算其草稿账，不改任何现存页；同路径的
+        //     新实例保持自己的缓冲与版本基准（下次保存走冲突流程）。
+        //   · 实例仍在 → 只前移持久化基准（original_body/disk_version），
+        //     等待期新输入保持脏标；投影只在该实例仍是活动页时同步
+        //     ——切到别页后迟到的回执不改写活动页。
+        // 结算上界 = 快照修订：后端只清理 seq ≤ 快照序号且修订 ≤ 快照修订
+        // 的检查点，已确认的更新修订保留。同实例提交在途时再次保存拒绝
+        // （save_result=busy）。结论写 save_result。
+        // ----
+        .SaveSeq(quit_mode) -> {
+            .save_result = ""
+            var for_quit int = quit_mode
+            var uid int = -1
+            if quit_mode == 0 {
+                var ja int = -1
+                var i0 int = 0
+                while i0 < .tabs.len() {
+                    if .tabs[i0].key == .active_key {
+                        if .tabs[i0].path == .active_path {
+                            ja = i0
+                        }
+                    }
+                    i0 = i0 + 1
+                }
+                if ja >= 0 {
+                    uid = .tabs[ja].tab_uid
+                }
+            } else {
+                // 退出链：请求清单（key 串）里第一个未完成的实例。
+                var ks List<str> = .quit_keys.split("\u0001")
+                var qi int = 0
+                while qi < ks.len() {
+                    var kk str = ks[qi]
+                    var f int = -1
+                    var j2 int = 0
+                    while j2 < .tabs.len() {
+                        if .tabs[j2].key == kk {
+                            f = j2
+                        }
+                        j2 = j2 + 1
+                    }
+                    if f >= 0 {
+                        var done bool = false
+                        var dn List<str> = .quit_done.split("\u0001")
+                        var di int = 0
+                        while di < dn.len() {
+                            if dn[di] == .tabs[f].tab_uid.str() {
+                                done = true
+                            }
+                            di = di + 1
+                        }
+                        if !done {
+                            if uid < 0 {
+                                uid = .tabs[f].tab_uid
+                            }
+                        }
+                    }
+                    qi = qi + 1
+                }
+            }
+            if uid >= 0 {
+                var j int = -1
+                var i int = 0
+                while i < .tabs.len() {
+                    if .tabs[i].tab_uid == uid {
                         j = i
                     }
+                    i = i + 1
                 }
-                i = i + 1
-            }
-            if j >= 0 {
-                if .tabs[j].lc_review {
-                    if .tabs[j].path != "" {
-                        .save_note = "此文档待核验——请先另存为新文件，或重新核验后再保存"
-                        console_log("save-blocked: review " + .tabs[j].path)
-                        if .conflict_path == .tabs[j].path {
-                            .conflict_open = true
-                        }
-                        .console = console_lines()
-                    }
-                }
-                var lc_gate_ok bool = true
-                if .tabs[j].lc_review {
-                    if .tabs[j].path != "" {
-                        lc_gate_ok = false
-                    }
-                }
-                if lc_gate_ok {
-                    var save_uid int = .tabs[j].tab_uid
-                    var save_doc str = .tabs[j].doc_id
-                    var save_seq int = .tabs[j].draft_seq
-                    var save_erev int = .tabs[j].draft_erev
-                    var save_body str = .tabs[j].body
-                    var save_path str = .tabs[j].path
-                    var save_version str = .tabs[j].disk_version
-                    if save_path == "" {
-                        var p str = env_str("AUTO_SAVE_PATH").wait
-                        if p == "" {
-                            p = dialog_save("untitled.ad")
-                        }
-                        if p != "" {
-                            save_path = p
-                            save_version = ""
-                        }
-                    }
-                    if save_path != "" {
-                        var save_mode str = "replace"
-                        if save_version == "" {
-                            save_mode = "create"
-                        }
-                        var raw str = ""
-                        var transport_ok bool = true
-                        try {
-                            raw = write_source_versioned(save_path, save_version, save_body, save_mode).wait
-                        } catch (e) {
-                            transport_ok = false
-                            raw = "failed\n\ntransport\n"
-                        }
-                        var pf = env_parse(raw)
-                        var status str = pf[0]
-                        var newver str = pf[1]
-                        var note str = pf[2]
-                        var disk_body str = pf[3]
-                        var k int = -1
-                        var m int = 0
-                        while m < .tabs.len() {
-                            if .tabs[m].tab_uid == save_uid {
-                                k = m
+                if j >= 0 {
+                    if .tabs[j].lc_review {
+                        if .tabs[j].path != "" {
+                            .save_note = "此文档待核验——请先另存为新文件，或重新核验后再保存"
+                            console_log("save-blocked: review " + .tabs[j].path)
+                            if .conflict_path == .tabs[j].path {
+                                .conflict_open = true
                             }
-                            m = m + 1
                         }
-                        if status == "saved" {
-                            if k >= 0 {
-                                if save_path != .tabs[k].path {
-                                    .tabs[k].path = save_path
-                                    .tabs[k].key = save_path
-                                    .tabs[k].title = strip_ad(save_path)
-                                    .tabs[k].lc_review = false
-                                }
-                                .tabs[k].original_body = save_body
-                                .tabs[k].disk_version = newver
-                                .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
-                                .active_path = .tabs[k].path
-                                .active_key = .tabs[k].key
-                                .active_title = .tabs[k].title
-                                .active_body = .tabs[k].body
-                                .active_dirty = .tabs[k].dirty
-                                if .tabs[k].draft_seq > 0 {
-                                    store.DraftSettleOf(.tabs[k].doc_id, .tabs[k].draft_seq, "saved", save_erev, "")
-                                }
-                                if .tabs[k].recover_src_doc != "" {
-                                    store.DraftSettleOf(.tabs[k].recover_src_doc, .tabs[k].recover_src_seq, "recovered", .tabs[k].recover_src_erev, .tabs[k].doc_id)
-                                }
-                            }
-                            .save_note = "saved: " + save_path
-                            console_log("saved: " + save_path)
+                    }
+                    var lc_gate_ok bool = true
+                    if .tabs[j].lc_review {
+                        if .tabs[j].path != "" {
+                            lc_gate_ok = false
+                            .save_result = "blocked"
+                        }
+                    }
+                    var save_ok bool = false
+                    if lc_gate_ok {
+                        if .save_busy_uid == uid {
+                            .save_result = "busy"
+                            .save_note = "保存进行中——请等待本次写入完成"
+                            console_log("save-busy: " + uid.str())
                         } else {
-                            if status == "no-change" {
-                                if k >= 0 {
-                                    if save_path != .tabs[k].path {
-                                        .tabs[k].path = save_path
-                                        .tabs[k].key = save_path
-                                        .tabs[k].title = strip_ad(save_path)
-                                        .tabs[k].lc_review = false
-                                    }
-                                    .tabs[k].original_body = save_body
-                                    .tabs[k].disk_version = newver
-                                    .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
-                                    .active_path = .tabs[k].path
-                                    .active_key = .tabs[k].key
-                                    .active_title = .tabs[k].title
-                                    .active_body = .tabs[k].body
-                                    .active_dirty = .tabs[k].dirty
-                                    if .tabs[k].draft_seq > 0 {
-                                        store.DraftSettleOf(.tabs[k].doc_id, .tabs[k].draft_seq, "saved", save_erev, "")
+                            var save_doc str = .tabs[j].doc_id
+                            var save_seq int = .tabs[j].draft_seq
+                            var save_erev int = .tabs[j].draft_erev
+                            var save_body str = .tabs[j].body
+                            var save_path str = .tabs[j].path
+                            var save_version str = .tabs[j].disk_version
+                            if save_path == "" {
+                                var p str = ""
+                                var use_env bool = true
+                                if for_quit != 0 {
+                                    use_env = !.save_as_used
+                                }
+                                if use_env {
+                                    p = env_str("AUTO_SAVE_PATH").wait
+                                }
+                                if p == "" {
+                                    p = dialog_save("untitled.ad")
+                                }
+                                if p != "" {
+                                    save_path = p
+                                    save_version = ""
+                                    if for_quit != 0 {
+                                        .save_as_used = true
                                     }
                                 }
-                                .save_note = "no-change: " + save_path
-                                console_log("no-change: " + save_path)
+                            }
+                            if save_path == "" {
+                                .save_result = "cancelled"
+                                .save_note = "save: cancelled"
+                                if for_quit != 0 {
+                                    .save_note = "另存取消——保持应用"
+                                }
+                                console_log("save: cancelled")
                             } else {
-                                if status == "failed" {
-                                    .save_note = "save-failed: " + status + " " + note + " " + save_path
-                                    console_log("save-failed: " + status + " " + note + " " + save_path)
-                                } else {
-                                    var local_now str = save_body
-                                    if k >= 0 {
-                                        local_now = .tabs[k].body
+                                var save_mode str = "replace"
+                                if save_version == "" {
+                                    save_mode = "create"
+                                }
+                                .save_busy_uid = uid
+                                var raw str = ""
+                                try {
+                                    raw = write_source_versioned(save_path, save_version, save_body, save_mode).wait
+                                } catch (e) {
+                                    raw = "failed\n\ntransport\n"
+                                }
+                                if .save_busy_uid == uid {
+                                    .save_busy_uid = 0
+                                }
+                                var pf = env_parse(raw)
+                                var status str = pf[0]
+                                var newver str = pf[1]
+                                var note str = pf[2]
+                                var disk_body str = pf[3]
+                                var k int = -1
+                                var m int = 0
+                                while m < .tabs.len() {
+                                    if .tabs[m].tab_uid == uid {
+                                        k = m
                                     }
-                                    .conflict_open = true
-                                    .conflict_kind = status
-                                    .conflict_uid = save_uid
-                                    .conflict_path = save_path
-                                    .conflict_disk_version = newver
-                                    .conflict_disk_body = disk_body
-                                    .conflict_local_body = local_now
-                                    .conflict_note = status + ": " + note
-                                    .conflict_recheck = false
-                                    .conflict_recheck_path = ""
-                                    .conflict_copy_path = save_path + ".copy"
-                                    .conflict_saved_doc = save_doc
-                                    .conflict_saved_seq = save_seq
-                                    .conflict_saved_erev = save_erev
-                                    if status == "unknown" {
-                                        if k >= 0 {
-                                            .tabs[k].lc_review = true
-                                        }
-                                        .conflict_recheck = true
-                                        .save_note = "保存结果不明待核验：" + note + "（草稿与恢复线索已保留）"
-                                        console_log("save-unknown: " + save_path + " " + note)
-                                    } else {
-                                        if status == "conflict-unknown" {
-                                            if k >= 0 {
-                                                .tabs[k].lc_review = true
+                                    m = m + 1
+                                }
+                                .save_result = status
+                                var committed bool = false
+                                if status == "saved" {
+                                    committed = true
+                                }
+                                if status == "no-change" {
+                                    committed = true
+                                }
+                                if committed {
+                                    save_ok = true
+                                    // 结算上界 = 快照序号与快照修订（内联——vue 轨
+                                    // 自调用不等待，账面须在本步内收尾）。
+                                    if save_seq > 0 {
+                                        if save_doc != "" {
+                                            var sr str = ""
+                                            var rok bool = true
+                                            try {
+                                                sr = draft_settle(save_doc, save_seq, "saved", "", save_erev).wait
+                                            } catch (es) {
+                                                rok = false
                                             }
-                                            .conflict_recheck = true
+                                            if !rok {
+                                                sr = "err:transport"
+                                            }
+                                            if sr == "ok" {
+                                                console_log("draft-settled: " + save_doc + ":" + save_seq.str() + " saved")
+                                                if k >= 0 {
+                                                    if .tabs[k].draft_conf <= save_erev {
+                                                        .tabs[k].draft_seq = 0
+                                                        .tabs[k].draft_conf = 0
+                                                        .tabs[k].draft_state = ""
+                                                    }
+                                                }
+                                            } else {
+                                                .save_note = "草稿结算失败（已保留恢复记录）"
+                                                console_log("draft-settle-failed: " + save_doc + ":" + save_seq.str() + " " + sr)
+                                            }
                                         }
-                                        .save_note = status + ": " + save_path + " — " + note
-                                        console_log("save-conflict: " + status + " " + save_path)
+                                    }
+                                }
+                                if k < 0 {
+                                    // 实例已关闭：回执只结算草稿账并如实记录；同路径的
+                                    // 新实例不接受本回执（保持自己的缓冲与版本基准）。
+                                    if committed {
+                                        console_log(status + " (closed instance): " + save_path)
+                                    } else {
+                                        console_log("save-" + status + " (closed instance): " + note + " " + save_path)
+                                    }
+                                    var same int = -1
+                                    m = 0
+                                    while m < .tabs.len() {
+                                        if .tabs[m].path == save_path {
+                                            same = m
+                                        }
+                                        m = m + 1
+                                    }
+                                    if same >= 0 {
+                                        .save_note = "已关闭实例的保存已落盘——本页需重新载入：" + save_path
+                                        console_log("save: stale instance receipt ignored " + save_path)
+                                    } else {
+                                        if committed {
+                                            .save_note = status + ": " + save_path
+                                        }
+                                    }
+                                } else {
+                                    if committed {
+                                        if save_path != .tabs[k].path {
+                                            .tabs[k].path = save_path
+                                            .tabs[k].key = save_path
+                                            .tabs[k].title = strip_ad(save_path)
+                                            .tabs[k].lc_review = false
+                                        }
+                                        .tabs[k].original_body = save_body
+                                        .tabs[k].disk_version = newver
+                                        .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
+                                        .save_note = status + ": " + save_path
+                                        console_log(status + ": " + save_path)
+                                        if status == "saved" {
+                                            if .tabs[k].recover_src_doc != "" {
+                                                store.DraftSettleOf(.tabs[k].recover_src_doc, .tabs[k].recover_src_seq, "recovered", .tabs[k].recover_src_erev, .tabs[k].doc_id)
+                                            }
+                                        }
+                                    } else {
+                                        if status == "failed" {
+                                            if for_quit == 0 {
+                                                .save_note = "save-failed: " + status + " " + note + " " + save_path
+                                            } else {
+                                                .save_note = "保存失败——保持应用：" + note + " " + save_path
+                                            }
+                                            console_log("save-failed: " + status + " " + note + " " + save_path)
+                                        } else {
+                                            .conflict_open = true
+                                            .conflict_kind = status
+                                            .conflict_uid = uid
+                                            .conflict_path = save_path
+                                            .conflict_disk_version = newver
+                                            .conflict_disk_body = disk_body
+                                            .conflict_local_body = .tabs[k].body
+                                            .conflict_note = status + ": " + note
+                                            .conflict_recheck = false
+                                            .conflict_recheck_path = ""
+                                            .conflict_copy_path = save_path + ".copy"
+                                            .conflict_saved_doc = save_doc
+                                            .conflict_saved_seq = save_seq
+                                            .conflict_saved_erev = save_erev
+                                            if status == "unknown" {
+                                                .tabs[k].lc_review = true
+                                                .conflict_recheck = true
+                                                .save_note = "保存结果不明待核验：" + note + "（草稿与恢复线索已保留）"
+                                                console_log("save-unknown: " + save_path + " " + note)
+                                            } else {
+                                                if status == "conflict-unknown" {
+                                                    .tabs[k].lc_review = true
+                                                    .conflict_recheck = true
+                                                }
+                                                .save_note = status + ": " + save_path + " — " + note
+                                                console_log("save-conflict: " + status + " " + save_path)
+                                            }
+                                        }
+                                    }
+                                    // 投影同步：只有该实例仍是活动页才改写活动投影。
+                                    if .active_uid == uid {
+                                        .active_path = .tabs[k].path
+                                        .active_key = .tabs[k].key
+                                        .active_title = .tabs[k].title
+                                        .active_body = .tabs[k].body
+                                        .active_dirty = .tabs[k].dirty
                                     }
                                 }
                             }
                         }
-                    } else {
-                        .save_note = "save: cancelled"
-                        console_log("save: cancelled")
+                    }
+                    if for_quit != 0 {
+                        if save_ok {
+                            if .quit_done == "" {
+                                .quit_done = uid.str()
+                            } else {
+                                .quit_done = .quit_done + "\u0001" + uid.str()
+                            }
+                            console_log("quit-save: done " + .tabs[j].key)
+                        } else {
+                            var res str = .save_result
+                            if res == "busy" {
+                                .save_note = "保存进行中——保持应用，请等待写入完成后重新退出"
+                                console_log("quit-save: busy " + .tabs[j].key)
+                            } else {
+                                if res == "blocked" {
+                                    .save_note = "存在待核验文档（" + .tabs[j].title + "）——保持应用，请先另存或核验"
+                                    console_log("quit-save: review blocked " + .tabs[j].path)
+                                } else {
+                                    if res == "gone" {
+                                        .save_note = "文档实例已变化——保持应用，请重新退出"
+                                        console_log("quit-save: instance gone " + .tabs[j].key)
+                                    } else {
+                                        console_log("quit-save: stopped " + res + " " + .tabs[j].key)
+                                    }
+                                }
+                            }
+                            // 停链：保持应用，退出确认层收起（冲突/失败提示另呈）。
+                            .quit_confirm_open = false
+                            .quit_keys = ""
+                            .quit_done = ""
+                            .console = console_lines()
+                        }
+                    }
+                    if for_quit != 0 {
+                        if save_ok {
+                            store.SaveSeqNext()
+                        }
                     }
                 }
             }
-            .console = console_lines()
+            if uid < 0 {
+                if for_quit != 0 {
+                    // 清单走完：退出前重查全部标签（PLAN-045）——等待期的
+                    // 新输入、尚未确认的草稿检查点都不得被退出越过。
+                    var fail bool = false
+                    var i2 int = 0
+                    while i2 < .tabs.len() {
+                        if .tabs[i2].dirty {
+                            fail = true
+                            .save_note = "等待中出现新输入——保持应用"
+                            console_log("quit-save: newer input " + .tabs[i2].key)
+                        } else {
+                            if .tabs[i2].draft_state != "" {
+                                fail = true
+                                .save_note = "草稿检查点未全部结算——保持应用"
+                                console_log("quit-save: draft unsettled " + .tabs[i2].key + " " + .tabs[i2].draft_state)
+                            }
+                        }
+                        i2 = i2 + 1
+                    }
+                    if !fail {
+                        console_log("quit: saved & exit")
+                        Process.exit(0)
+                    }
+                    .quit_confirm_open = false
+                    .quit_keys = ""
+                    .quit_done = ""
+                    .console = console_lines()
+                }
+            }
+            if for_quit == 0 {
+                .console = console_lines()
+            }
+        }
+
+        // ---- 保存退出链续步（PLAN-045）：本项已确认落盘 → 取下一项。
+        // 独立处理器是链式续调的落点（处理器不直接自递归）。
+        // ----
+        .SaveSeqNext -> {
+            store.SaveSeq(1)
+        }
+
+        // ---- Save：活动页保存 = 进入保存链（与保存退出同一提交核心）。
+        // ----
+        .Save -> {
+            store.SaveSeq(0)
         }
 
         // ---- Reload：强制重读激活 tab（六检查「保存落盘 → 重载可见」通道）。
@@ -1694,22 +2014,38 @@ store EditorStore {
                 }
                 if f >= 0 {
                     if .tabs[f].body == .close_target_body {
-                        var doc str = .tabs[f].doc_id
-                        if doc == "" {
+                        var keep_uid int = .tabs[f].tab_uid
+                        if .tabs[f].doc_id == "" {
                             if !.draft_allocating {
                                 .draft_allocating = true
                                 try {
                                     if .draft_epoch == 0 {
                                         .draft_epoch = str_to_int(draft_begin().wait)
                                     }
-                                    .tabs[f].doc_id = draft_alloc().wait
-                                } catch (eb) {
+                                    if tab_is_external(.tabs[f].path) {
+                                        .tabs[f].doc_id = draft_alloc_ext().wait
+                                    } else {
+                                        .tabs[f].doc_id = draft_alloc().wait
+                                    }
+                                } catch (ec) {
                                     console_log("draft-error: alloc exception (keep-close)")
                                 }
                                 .draft_allocating = false
-                                doc = .tabs[f].doc_id
                             }
                         }
+                        var doc str = ""
+                        var qf int = -1
+                        var qi int = 0
+                        while qi < .tabs.len() {
+                            if .tabs[qi].tab_uid == keep_uid {
+                                qf = qi
+                            }
+                            qi = qi + 1
+                        }
+                        if qf >= 0 {
+                            doc = .tabs[qf].doc_id
+                        }
+                        f = qf
                         if doc != "" {
                             store.DraftDrainOf(doc)
                             var g int = -1
@@ -1934,22 +2270,38 @@ store EditorStore {
                     j = j + 1
                 }
                 if f >= 0 {
-                    var doc str = .tabs[f].doc_id
-                    if doc == "" {
+                    var keep_uid int = .tabs[f].tab_uid
+                    if .tabs[f].doc_id == "" {
                         if !.draft_allocating {
                             .draft_allocating = true
                             try {
                                 if .draft_epoch == 0 {
                                     .draft_epoch = str_to_int(draft_begin().wait)
                                 }
-                                .tabs[f].doc_id = draft_alloc().wait
+                                if tab_is_external(.tabs[f].path) {
+                                    .tabs[f].doc_id = draft_alloc_ext().wait
+                                } else {
+                                    .tabs[f].doc_id = draft_alloc().wait
+                                }
                             } catch (ec) {
                                 console_log("draft-error: alloc exception (quit-keep)")
                             }
                             .draft_allocating = false
-                            doc = .tabs[f].doc_id
                         }
                     }
+                    var doc str = ""
+                    var qf int = -1
+                    var qi int = 0
+                    while qi < .tabs.len() {
+                        if .tabs[qi].tab_uid == keep_uid {
+                            qf = qi
+                        }
+                        qi = qi + 1
+                    }
+                    if qf >= 0 {
+                        doc = .tabs[qf].doc_id
+                    }
+                    f = qf
                     if doc == "" {
                         fail = true
                         .save_note = "草稿身份分配失败——保持应用"
@@ -1996,163 +2348,14 @@ store EditorStore {
         // 请求）：有路径逐项保存；未命名逐项排他另存；任一冲突/失败/
         // 结果不明都保持应用、保留缓冲与草稿，不谎报成功。全部当前修订
         // 确认落盘才退出。----
+        // ---- 保存并退出（§5.4 表第五行；PLAN-045 汇入 SaveSeq 保存链）：
+        // 有路径逐项保存；未命名逐项排他另存；任一冲突/失败/结果不明/
+        // 另存取消都保持应用、保留缓冲与草稿，不谎报成功。全部当前修订
+        // 确认落盘且草稿账结清才退出（链尾重查全部标签）。----
         .QuitSaveClose -> {
-            var fail bool = false
-            var ks = .quit_keys.split("\u0001")
-            var i int = 0
-            while i < ks.len() {
-                if fail {
-                    i = ks.len()
-                } else {
-                    var k str = ks[i]
-                    var f int = -1
-                    var j int = 0
-                    while j < .tabs.len() {
-                        if .tabs[j].key == k {
-                            f = j
-                        }
-                        j = j + 1
-                    }
-                    if f >= 0 {
-                        if .tabs[f].lc_review {
-                            if .tabs[f].path != "" {
-                                fail = true
-                                .save_note = "存在待核验文档（" + .tabs[f].title + "）——保持应用，请先另存或核验"
-                                console_log("quit-save: review blocked " + .tabs[f].path)
-                            }
-                        }
-                        if !fail {
-                            var uid int = .tabs[f].tab_uid
-                            var body str = .tabs[f].body
-                            var path str = .tabs[f].path
-                            var ver str = .tabs[f].disk_version
-                            if path == "" {
-                                var p str = ""
-                                if i == 0 {
-                                    p = env_str("AUTO_SAVE_PATH").wait
-                                }
-                                if p == "" {
-                                    p = dialog_save("untitled.ad")
-                                }
-                                if p == "" {
-                                    fail = true
-                                    .save_note = "另存取消——保持应用"
-                                    console_log("quit-save: save-as cancelled " + k)
-                                } else {
-                                    path = p
-                                    ver = ""
-                                }
-                            }
-                            if !fail {
-                                var mode str = "replace"
-                                if ver == "" {
-                                    mode = "create"
-                                }
-                                var raw str = ""
-                                var transport_ok bool = true
-                                try {
-                                    raw = write_source_versioned(path, ver, body, mode).wait
-                                } catch (e) {
-                                    transport_ok = false
-                                    raw = "failed\n\ntransport\n"
-                                }
-                                var pf = env_parse(raw)
-                                var status str = pf[0]
-                                var newver str = pf[1]
-                                var note str = pf[2]
-                                var disk_body str = pf[3]
-                                var g int = -1
-                                var m int = 0
-                                while m < .tabs.len() {
-                                    if .tabs[m].tab_uid == uid {
-                                        g = m
-                                    }
-                                    m = m + 1
-                                }
-                                if status == "saved" {
-                                    if g >= 0 {
-                                        if path != .tabs[g].path {
-                                            .tabs[g].path = path
-                                            .tabs[g].key = path
-                                            .tabs[g].title = strip_ad(path)
-                                            .tabs[g].lc_review = false
-                                        }
-                                        .tabs[g].original_body = body
-                                        .tabs[g].disk_version = newver
-                                        .tabs[g].dirty = .tabs[g].body != body
-                                        if .tabs[g].draft_seq > 0 {
-                                            store.DraftSettleOf(.tabs[g].doc_id, .tabs[g].draft_seq, "saved", .tabs[g].draft_erev, "")
-                                        }
-                                    }
-                                    console_log("quit-save: saved " + path)
-                                } else {
-                                    if status == "no-change" {
-                                        if g >= 0 {
-                                            if path != .tabs[g].path {
-                                                .tabs[g].path = path
-                                                .tabs[g].key = path
-                                                .tabs[g].title = strip_ad(path)
-                                                .tabs[g].lc_review = false
-                                            }
-                                            .tabs[g].original_body = body
-                                            .tabs[g].disk_version = newver
-                                            .tabs[g].dirty = .tabs[g].body != body
-                                        }
-                                        console_log("quit-save: no-change " + path)
-                                    } else {
-                                        if status == "failed" {
-                                            fail = true
-                                            .save_note = "保存失败——保持应用：" + note + " " + path
-                                            console_log("quit-save: failed " + note + " " + path)
-                                        } else {
-                                            fail = true
-                                            .conflict_open = true
-                                            .conflict_kind = status
-                                            .conflict_uid = uid
-                                            .conflict_path = path
-                                            .conflict_disk_version = newver
-                                            .conflict_disk_body = disk_body
-                                            .conflict_local_body = body
-                                            .conflict_note = status + ": " + note
-                                            .conflict_recheck = false
-                                            .conflict_recheck_path = ""
-                                            .conflict_copy_path = path + ".copy"
-                                            if g >= 0 {
-                                                .conflict_saved_doc = .tabs[g].doc_id
-                                                .conflict_saved_seq = .tabs[g].draft_seq
-                                                .conflict_saved_erev = .tabs[g].draft_erev
-                                            }
-                                            if status == "unknown" {
-                                                if g >= 0 {
-                                                    .tabs[g].lc_review = true
-                                                }
-                                                .conflict_recheck = true
-                                            } else {
-                                                if status == "conflict-unknown" {
-                                                    if g >= 0 {
-                                                        .tabs[g].lc_review = true
-                                                    }
-                                                    .conflict_recheck = true
-                                                }
-                                            }
-                                            .save_note = status + ": " + path + " — " + note
-                                            console_log("quit-save: conflict " + status + " " + path)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    i = i + 1
-                }
-            }
-            if !fail {
-                console_log("quit: saved & exit")
-                Process.exit(0)
-            }
-            .quit_confirm_open = false
-            .quit_keys = ""
-            .console = console_lines()
+            .save_as_used = false
+            .quit_done = ""
+            store.SaveSeq(1)
         }
         // ---- 放弃修改并退出（§5.4 表第六行）：逐目标修订明确结算
         //（seq==0 = 从未保护过 → 无记录面如实记成功）；全部成功才 VM
