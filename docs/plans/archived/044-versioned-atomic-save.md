@@ -4,7 +4,7 @@ status: archived
 feature_name: 实现版本检查、原子保存和外改冲突处理
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-24T11:15:00Z
+updated_at: 2026-12-24T11:30:00Z
 completion_kind: delivered
 plan_revision: 2
 current_step: 5
@@ -73,7 +73,7 @@ Auto 文件 API、各平台本地文件系统、故障注入、原生及 Vue Sto
 
 ## 6. 测试设计
 
-**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](../057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
 沿用 041 已交付的选择器。work 在 `tests/default-editor/044/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 044` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 044 --desktop-only` 串行核验 V-01、V-02 的保存入口和冲突弹窗。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
@@ -105,6 +105,25 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-24 · `stage: merge` · PLAN-044 r2 · checkpoints `prepared` / `landed` / `canonical_verified` / `archived` / `cleaned` · `outcome: pass`。
+
+  **受审基线**：auto-jade 实现 `859f020`（修复后）、文档复核 `8154281`（聚焦重审 pass）；auto-lang `0da6e29fa9`。审阅记录 [PLAN-044-review.md](../../reviews/PLAN-044-review.md)（初审判定 `needs_fix` F-01/F-02，聚焦重审后 `pass`）。受影响 AC：AC-01..AC-04 关闭；AC-05（merge）本回执关闭。
+
+  **landed**
+  - auto-lang：将 `0da6e29fa9` 变基到当时 `master` `b49e2b148c`，新提交 `454230e382`；`git range-diff 830db65d38..0da6e29fa9 b49e2b148c..454230e382` 显示 `1: 0da6e29fa9 = 1: 454230e382`（补丁内容恒等）。`git merge --ff-only plan-044-dev` 将 `master` `b49e2b148c..454230e382` fast-forward；之后无关的 Plan-1450 文档提交推进至 `544ba329aa`，已核对 `454230e382` 仍为其祖先。落盘文件：`crates/auto-host-runtime/src/versioned_save.rs`（新增）、`a2r_std.rs`、`lib.rs`、`Cargo.toml`/`Cargo.lock`、`stdlib/auto/fs.at`。
+  - auto-jade：`git merge --ff-only codex/jade-044-versioned-atomic-save` 将 `main` `81f9eff..f50e378` fast-forward；`f50e378` 为归档提交。核对 `git diff --stat 859f020..f50e378 -- src tests .gitignore` 为空，即受审实现/测试与落盘来源一致；文档提交 `8f8f87d`→`b7691fa`→`8154281`→`f50e378` 为受审文档增量与归档书签。
+  - 主线并行 WIP 保留：`main` 的 `045/046/047` r2 规划档保持未提交，仅把其中指向 044 的链接回正为 `archived/044-versioned-atomic-save.md`；`roadmap` r2 已合入归档提交并更新 044/045/046 状态；原 `044` 草稿由归档版取代。
+
+  **canonical_verified**
+  - 规范：`docs/specs/editor-safety.md` §5 与实际接口/事务一致（版本信封、无改动零写、同目录独占临时 + 完整写 + sync + 权限位 + 交换后旧件核验/回滚、排他 create、冲突 UI、分阶段失败/unknown、平台能力表与非 Linux/网络盘限制；扩展属性未验证保留已在 §5.3/§5.7 声明）。
+  - 路线/链接：`docs/analysis/2026-12-22-default-editor-roadmap.md` 已把 P0 批次表 044 行改为 `archived 5/5`、顶部当前项指向 046 与 045 可开工、合并顺序更新为前四项合入；`docs/README.md` 归档行加入 044；045/046/047 中 044 引用均指向归档路径；`docs/reviews/PLAN-044-review.md` 链接正常（相对 `../../reviews/`）。
+  - 证据：修复后 `editor-check.mjs --plan 044` 无头 **4/4**（104、813、27、63 断言；max 5575 ms）与 `--desktop-only` **4/4**（25、12、30、16；max 7228 ms），全部 ≤10 s；日志 `plan-artifacts/plan-044/editor-check-044-{headless,desktop}-repair.log`；结果/截图在 `plan-artifacts/plan-044/evidence/`（已从最终运行复制）。按 §6 未跑全量功能套件。
+
+  **archived / cleaned**
+  - 计划已 `git mv` 至 `docs/plans/archived/044-versioned-atomic-save.md`，`status: archived`、`completion_kind: delivered`、5/5；T-01..T-05 全勾选；保留 2 条 needs_fix 与聚焦 pass 复审历史及 O-3 限制。
+  - 清理：`/home/zpm/.codex/worktrees/jade-044`（auto-jade、auto-lang、auto-ui、auto-web、auto-parser、auto-down 六个工作树）已移除；`auto-jade` 分支 `codex/jade-044-versioned-atomic-save` 与 `auto-lang` 分支 `plan-044-dev` 已删除（tip 均为默认分支祖先）；`plan-artifacts/plan-044/target-ui`（6.3 GB）移除，scope 820 KB 保留证据/日志/包装器/规划文档备份；`.retention/policy.json` 登记 PLAN-044 为 `cleaned`。主检出保留 045/046/047 未提交 WIP，未触碰其他仓工作树。
+  - 剩余限制（沿用）：Linux aarch64 本地文件系统实测；macOS/Windows、网络盘、符号链接/非普通文件只返回不支持或拒绝原地写，仅允许排他另存；ACL/xattr 未验证；原生 AV V-01 关闭重开由后端/Vue 覆盖；文件树 `.md` 留给 046；完整功能回归仅在 057 T-05。通知交接：046 从该主线接安全排他新建，045 已可从 044 回执开工。
+
 - 2026-12-24 · `stage: review` · PLAN-044 r2 · `outcome: pass` · `review_scope: final`（聚焦重审）· `next: merge`（T-05）。同一独立终审上下文复核修复提交 `859f020`（原受审 `24582a0`；当前 HEAD `b7691fa` 含修复与 Plan 回执），两树干净；正式评审 [PLAN-044-review.md](../../reviews/PLAN-044-review.md) §7。本会话仅检查 `git diff 24582a0..859f020`、最新 18:31–18:32 证据与断言，未重跑长/桌面套件（产品测试本会话 NOT RUN，复用最新修复证据）。**F-01 关闭**：显式 `updated_at` 样本与无条件整字节/时间戳行断言加入 `044-v01-backend`（813/813，658 ms），原恒假分支删除；**F-02 关闭**：`conflict_recheck_path` 指向副本路径，副本未确认前保持弹窗/`lc_review`/脏标/草稿与原 tab，仅副本确认后切换，`044-v01-store` 正反例 104/104（215 ms）。无头 4/4 + 桌面 4/4 全过，本体最大 7228 ms（均 ≤10 s）；制备物时间戳与生成 Vue 均晚于修复源，后端未改。AC-01..AC-04 通过；无新增 finding，O-3 保留为已声明限制。仅余 T-05 merge/归档/规范/路线与关闭回执（AC-05）。
 
 - 2026-12-24 · `stage: work` · PLAN-044 r2 · `outcome: repaired` · `next: review`（T-04 聚焦重审）。修复终审 F-01/F-02，重开 T-02 已完成。
@@ -118,7 +137,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   **测试命令与结果（修复后重取）**（同一 Linux aarch64/Node 24.21.0/auto-ui-tool/同组后端准备环境；`editor-check-044-headless-repair.log`、`editor-check-044-desktop-repair.log`、`evidence/results/` 已由最新结果覆盖）：
 
   - `node scripts/editor-check.mjs --plan 044` → **4/4 通过**：`044-v01-store` 104/104（215 ms）、`044-v01-backend` 813/813（658 ms）、`044-v02-backend` 27/27（854 ms）、`044-v03-backend` 63/63（5575 ms）。
-  - `node scripts/editor-check.mjs --plan 044 --desktop-only` → **4/4 通过**：`044-v01-av` 25/25（6912 ms，prep 10058 ms）、`044-v02-av` 12/12（7228 ms，prep 10044 ms）、`044-v01-vue` 30/30（4231 ms，prep 289 ms）、`044-v02-vue` 16/16（4817 ms，prep 292 ms）。
+  - `node scripts/editor-check.mjs --plan 044 --desktop-only` → **4/4 通过**：`044-v01-av` 25/25（6912 ms，prep 10058 ms）、`044-v02-av` 12/12（7228 ms，prep 10044 ms）、`044-v01-vue` 30/30（4231 ms，prep 289 ms）、`044-v02-vue` 16/16（4817 ms，prep 230 ms）。
   - 修复后 8 案本体 0.215–7.228 s，全部 ≤10 s；未运行全量套件。非阻断观察 O-2 已对齐：`cases.json` 期望断言数与实测一致（104/813/27/63/25/12/30/16）。
 
 - 2026-12-24 · `stage: review` · PLAN-044 r2 · `outcome: needs_fix` · `review_scope: final` · `next: work`（T-02 修复；T-04 待重审）。独立终审（与实现分离的评审上下文）在 auto-jade `24582a0` / auto-lang `0da6e29fa9` 上完成，两树干净；正式评审 [PLAN-044-review.md](../../reviews/PLAN-044-review.md)。本会话未重跑 044 用例（PLAN-1450 nextest 占机 + 时间盒），复用已提交证据 8 案，最大 7441 ms（均 ≤10 s）。两项 needs_fix（均可复现/可核实）：F-01 `044-v01-backend` 的 `updated_at` 断言分支因夹具名不含 `updated_at` 恒假，§6 V-01 要求的 `updated_at` 原文保持未测试、回执结论无证据；F-02 `ConflictSaveCopy` 返回 `unknown` 后 `ConflictRecheck` 恒定读取 `.conflict_path`（原路径）而非副本路径，可能在副本未确认时清脏/清 `lc_review` 并丢失恢复线索。重开 T-02；T-01、T-03 保持完成。修复后须重取 `044-v01-backend`、`044-v01-store` 及受影响前端冲突桌面证据；T-03 后端故障证据不受影响。AC-02 主路径与后端交换回滚/失败/未知证据成立，未验证平台限制按回执保留。
