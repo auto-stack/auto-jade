@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-044
-status: reviewed
+status: archived
 feature_name: 实现版本检查、原子保存和外改冲突处理
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-24T11:00:00Z
+updated_at: 2026-12-24T11:15:00Z
+completion_kind: delivered
 plan_revision: 2
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-041]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -23,7 +24,7 @@ touched_goals:
 
 **auto-jade、auto-lang 牵头。** 保存成功可重开，冲突和失败不会静默覆盖、截断或谎报成功。
 
-**第 2 批。** [041](archived/041-editor-runtime-and-scoped-checks.md) 已交付，可与 [046](046-dual-format-workspace.md) 同时开始 T-01。T-02 使用 [042](archived/042-source-ranges-and-fixtures.md) 样本和 [043](archived/043-source-editor-and-preview.md) 原文缓冲，两项均已交付。044 在 043 后合入，先于 046 和 [045](045-tab-save-and-draft-recovery.md)。见[四批路线](../analysis/2026-12-22-default-editor-roadmap.md#plan-044)和[合并顺序与修改边界](../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
+**第 2 批。** [041](041-editor-runtime-and-scoped-checks.md) 已交付，可与 [046](../046-dual-format-workspace.md) 同时开始 T-01。T-02 使用 [042](042-source-ranges-and-fixtures.md) 样本和 [043](043-source-editor-and-preview.md) 原文缓冲，两项均已交付。044 在 043 后合入，先于 046 和 [045](../045-tab-save-and-draft-recovery.md)。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-044)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 
@@ -42,13 +43,13 @@ touched_goals:
 
 ## 3. 技术栈
 
-Auto 文件 API、各平台本地文件系统、故障注入、原生及 Vue Store。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+Auto 文件 API、各平台本地文件系统、故障注入、原生及 Vue Store。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../../ARCHITECTURE.md#default-editor-design)核对。
 
 ## 4. 需求分析与背景调查
 
 `write_wiki(path, body)` 返回布尔值。`wsys.at::write_body` 重读并合成正文，可能更新 `updated_at`。`auto-lang/stdlib/ace/sys/file.at` 已有调用 `pf_flush` 的 `write_bytes` 及 `replace_atomic`，实际服务端可达性待证。
 
-按 041 锁定的执行路径逐平台确认语义。限制为可验证的本地普通文件，网络盘和链接目标策略未证实则禁原地写。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-044)及[editor-safety](../specs/editor-safety.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+按 041 锁定的执行路径逐平台确认语义。限制为可验证的本地普通文件，网络盘和链接目标策略未证实则禁原地写。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-044)及[editor-safety](../../specs/editor-safety.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
 
 ## 5. 详细设计
 
@@ -100,11 +101,11 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 接入 043 原文与版本读写，auto-ui 接冲突界面。用 042 固定样本完成 V-01、V-02，保留禁写退路。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 对真实后端执行定点并发与中断，复开核对字节、权限及残留。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）在含 043 的主线合入版本读写，记录接口、实际提交和证据，通知 046 接安全新建、045 从 T-01 开工。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）在含 043 的主线合入版本读写，记录接口、实际提交和证据，通知 046 接安全新建、045 从 T-01 开工。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-24 · `stage: review` · PLAN-044 r2 · `outcome: pass` · `review_scope: final`（聚焦重审）· `next: merge`（T-05）。同一独立终审上下文复核修复提交 `859f020`（原受审 `24582a0`；当前 HEAD `b7691fa` 含修复与 Plan 回执），两树干净；正式评审 [PLAN-044-review.md](../reviews/PLAN-044-review.md) §7。本会话仅检查 `git diff 24582a0..859f020`、最新 18:31–18:32 证据与断言，未重跑长/桌面套件（产品测试本会话 NOT RUN，复用最新修复证据）。**F-01 关闭**：显式 `updated_at` 样本与无条件整字节/时间戳行断言加入 `044-v01-backend`（813/813，658 ms），原恒假分支删除；**F-02 关闭**：`conflict_recheck_path` 指向副本路径，副本未确认前保持弹窗/`lc_review`/脏标/草稿与原 tab，仅副本确认后切换，`044-v01-store` 正反例 104/104（215 ms）。无头 4/4 + 桌面 4/4 全过，本体最大 7228 ms（均 ≤10 s）；制备物时间戳与生成 Vue 均晚于修复源，后端未改。AC-01..AC-04 通过；无新增 finding，O-3 保留为已声明限制。仅余 T-05 merge/归档/规范/路线与关闭回执（AC-05）。
+- 2026-12-24 · `stage: review` · PLAN-044 r2 · `outcome: pass` · `review_scope: final`（聚焦重审）· `next: merge`（T-05）。同一独立终审上下文复核修复提交 `859f020`（原受审 `24582a0`；当前 HEAD `b7691fa` 含修复与 Plan 回执），两树干净；正式评审 [PLAN-044-review.md](../../reviews/PLAN-044-review.md) §7。本会话仅检查 `git diff 24582a0..859f020`、最新 18:31–18:32 证据与断言，未重跑长/桌面套件（产品测试本会话 NOT RUN，复用最新修复证据）。**F-01 关闭**：显式 `updated_at` 样本与无条件整字节/时间戳行断言加入 `044-v01-backend`（813/813，658 ms），原恒假分支删除；**F-02 关闭**：`conflict_recheck_path` 指向副本路径，副本未确认前保持弹窗/`lc_review`/脏标/草稿与原 tab，仅副本确认后切换，`044-v01-store` 正反例 104/104（215 ms）。无头 4/4 + 桌面 4/4 全过，本体最大 7228 ms（均 ≤10 s）；制备物时间戳与生成 Vue 均晚于修复源，后端未改。AC-01..AC-04 通过；无新增 finding，O-3 保留为已声明限制。仅余 T-05 merge/归档/规范/路线与关闭回执（AC-05）。
 
 - 2026-12-24 · `stage: work` · PLAN-044 r2 · `outcome: repaired` · `next: review`（T-04 聚焦重审）。修复终审 F-01/F-02，重开 T-02 已完成。
 
@@ -120,7 +121,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   - `node scripts/editor-check.mjs --plan 044 --desktop-only` → **4/4 通过**：`044-v01-av` 25/25（6912 ms，prep 10058 ms）、`044-v02-av` 12/12（7228 ms，prep 10044 ms）、`044-v01-vue` 30/30（4231 ms，prep 289 ms）、`044-v02-vue` 16/16（4817 ms，prep 292 ms）。
   - 修复后 8 案本体 0.215–7.228 s，全部 ≤10 s；未运行全量套件。非阻断观察 O-2 已对齐：`cases.json` 期望断言数与实测一致（104/813/27/63/25/12/30/16）。
 
-- 2026-12-24 · `stage: review` · PLAN-044 r2 · `outcome: needs_fix` · `review_scope: final` · `next: work`（T-02 修复；T-04 待重审）。独立终审（与实现分离的评审上下文）在 auto-jade `24582a0` / auto-lang `0da6e29fa9` 上完成，两树干净；正式评审 [PLAN-044-review.md](../reviews/PLAN-044-review.md)。本会话未重跑 044 用例（PLAN-1450 nextest 占机 + 时间盒），复用已提交证据 8 案，最大 7441 ms（均 ≤10 s）。两项 needs_fix（均可复现/可核实）：F-01 `044-v01-backend` 的 `updated_at` 断言分支因夹具名不含 `updated_at` 恒假，§6 V-01 要求的 `updated_at` 原文保持未测试、回执结论无证据；F-02 `ConflictSaveCopy` 返回 `unknown` 后 `ConflictRecheck` 恒定读取 `.conflict_path`（原路径）而非副本路径，可能在副本未确认时清脏/清 `lc_review` 并丢失恢复线索。重开 T-02；T-01、T-03 保持完成。修复后须重取 `044-v01-backend`、`044-v01-store` 及受影响前端冲突桌面证据；T-03 后端故障证据不受影响。AC-02 主路径与后端交换回滚/失败/未知证据成立，未验证平台限制按回执保留。
+- 2026-12-24 · `stage: review` · PLAN-044 r2 · `outcome: needs_fix` · `review_scope: final` · `next: work`（T-02 修复；T-04 待重审）。独立终审（与实现分离的评审上下文）在 auto-jade `24582a0` / auto-lang `0da6e29fa9` 上完成，两树干净；正式评审 [PLAN-044-review.md](../../reviews/PLAN-044-review.md)。本会话未重跑 044 用例（PLAN-1450 nextest 占机 + 时间盒），复用已提交证据 8 案，最大 7441 ms（均 ≤10 s）。两项 needs_fix（均可复现/可核实）：F-01 `044-v01-backend` 的 `updated_at` 断言分支因夹具名不含 `updated_at` 恒假，§6 V-01 要求的 `updated_at` 原文保持未测试、回执结论无证据；F-02 `ConflictSaveCopy` 返回 `unknown` 后 `ConflictRecheck` 恒定读取 `.conflict_path`（原路径）而非副本路径，可能在副本未确认时清脏/清 `lc_review` 并丢失恢复线索。重开 T-02；T-01、T-03 保持完成。修复后须重取 `044-v01-backend`、`044-v01-store` 及受影响前端冲突桌面证据；T-03 后端故障证据不受影响。AC-02 主路径与后端交换回滚/失败/未知证据成立，未验证平台限制按回执保留。
 
 - 2026-12-24 · `stage: work` · PLAN-044 r2 · `outcome: done` · `next: review`（T-04）。
 
@@ -148,7 +149,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   **未覆盖与限制（如实保留）**：条件替换实测仅 Linux aarch64 本地文件系统；macOS/Windows/网络盘条件写与目录同步未实测，代码返回 `unsupported` 并只允许排他另存；原生 V-01 的关闭后重开独立核对由后端/Vue 用例覆盖（同一后端与生成状态契约）；文件树仍只打开 `.ad`（PLAN-046）；原生 AV 准备启动约 9.8 s/案（不计用例预算）。
 
 - 2026-12-24 · `stage: new` · PLAN-044 r2 · `outcome: pass` · `next: work`。开工依赖从 043 调整为 041，043 约束原文接线。现在可执行 T-01，先与 046 对齐排他新建接口。本次只修订调度、分工与交接，测试范围和验收标准不变。
-- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-044 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [043](archived/043-source-editor-and-preview.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-044 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [043](043-source-editor-and-preview.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 
