@@ -380,6 +380,7 @@ store EditorStore {
         var conflict_local_body str = ""
         var conflict_note str = ""
         var conflict_recheck bool = false
+        var conflict_recheck_path str = ""
         var conflict_saved_doc str = ""
         var conflict_saved_seq int = 0
         var conflict_saved_erev int = 0
@@ -775,6 +776,8 @@ store EditorStore {
                         }
                     }
                     .conflict_open = false
+                    .conflict_recheck = false
+                    .conflict_recheck_path = ""
                     .save_note = "已另存副本：" + copy_path
                     console_log("conflict-copy-saved: " + copy_path)
                 } else {
@@ -804,6 +807,8 @@ store EditorStore {
                             }
                         }
                         .conflict_open = false
+                        .conflict_recheck = false
+                        .conflict_recheck_path = ""
                         .save_note = "已另存副本：" + copy_path
                     } else {
                         .conflict_kind = status
@@ -823,6 +828,11 @@ store EditorStore {
                                 .tabs[k3].lc_review = true
                             }
                             .conflict_recheck = true
+                            .conflict_recheck_path = copy_path
+                            .conflict_note = status + ": " + note + "（副本：" + copy_path + "）"
+                        } else {
+                            .conflict_recheck = false
+                            .conflict_recheck_path = ""
                         }
                         console_log("conflict-copy-refused: " + status + " " + copy_path)
                     }
@@ -832,7 +842,16 @@ store EditorStore {
         }
 
         .ConflictRecheck -> {
-            var cp str = .conflict_path
+            var cp str = .conflict_recheck_path
+            var checking_copy bool = false
+            if cp != "" {
+                if cp != .conflict_path {
+                    checking_copy = true
+                }
+            }
+            if cp == "" {
+                cp = .conflict_path
+            }
             if cp != "" {
                 var raw str = ""
                 var transport_ok bool = true
@@ -859,11 +878,21 @@ store EditorStore {
                         }
                         if k >= 0 {
                             var can_settle bool = .tabs[k].draft_erev == .conflict_saved_erev
+                            if checking_copy {
+                                .tabs[k].path = cp
+                                .tabs[k].key = cp
+                                .tabs[k].title = strip_ad(cp)
+                            }
                             .tabs[k].original_body = content
                             .tabs[k].disk_version = ver
                             .tabs[k].lc_review = false
                             .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
                             if .active_uid == .conflict_uid {
+                                if checking_copy {
+                                    .active_path = .tabs[k].path
+                                    .active_key = .tabs[k].key
+                                    .active_title = .tabs[k].title
+                                }
                                 .active_body = .tabs[k].body
                                 .active_dirty = .tabs[k].dirty
                             }
@@ -873,18 +902,34 @@ store EditorStore {
                                 }
                             }
                             .conflict_open = false
-                            .save_note = "重新核验通过：磁盘已是本地版本"
-                            console_log("conflict-recheck: verified " + cp)
+                            .conflict_recheck = false
+                            .conflict_recheck_path = ""
+                            if checking_copy {
+                                .save_note = "重新核验通过：副本已是本地版本"
+                                console_log("conflict-recheck: verified copy " + cp)
+                            } else {
+                                .save_note = "重新核验通过：磁盘已是本地版本"
+                                console_log("conflict-recheck: verified " + cp)
+                            }
                         }
                     } else {
                         .conflict_kind = "conflict"
                         .conflict_disk_version = ver
                         .conflict_disk_body = content
-                        .conflict_note = "conflict: 磁盘版本与本地仍不相同"
-                        console_log("conflict-recheck: still differs " + cp)
+                        if checking_copy {
+                            .conflict_note = "conflict: 副本磁盘版本与本地仍不相同（" + cp + "）"
+                            console_log("conflict-recheck: copy still differs " + cp)
+                        } else {
+                            .conflict_note = "conflict: 磁盘版本与本地仍不相同"
+                            console_log("conflict-recheck: still differs " + cp)
+                        }
                     }
                 } else {
-                    .conflict_note = status + ": " + note
+                    if checking_copy {
+                        .conflict_note = status + ": " + note + "（副本：" + cp + "）"
+                    } else {
+                        .conflict_note = status + ": " + note
+                    }
                     console_log("conflict-recheck: read failed " + status + " " + cp)
                 }
             }
@@ -1253,6 +1298,7 @@ store EditorStore {
                                     .conflict_local_body = local_now
                                     .conflict_note = status + ": " + note
                                     .conflict_recheck = false
+                                    .conflict_recheck_path = ""
                                     .conflict_copy_path = save_path + ".copy"
                                     .conflict_saved_doc = save_doc
                                     .conflict_saved_seq = save_seq
@@ -2069,6 +2115,7 @@ store EditorStore {
                                             .conflict_local_body = body
                                             .conflict_note = status + ": " + note
                                             .conflict_recheck = false
+                                            .conflict_recheck_path = ""
                                             .conflict_copy_path = path + ".copy"
                                             if g >= 0 {
                                                 .conflict_saved_doc = .tabs[g].doc_id

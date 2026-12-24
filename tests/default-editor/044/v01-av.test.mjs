@@ -28,7 +28,7 @@ for (let i = 0; i < 3; i++) {
   const expected = withX(f)
   const lc = lineCol(f.bytes, f.start)
   steps.push(
-    { op: 'open', row: i, path: rel, settle: 0.2, name: `${entry}-open` },
+    { op: 'open', row: i, path: rel, settle: 0.15, name: `${entry}-open` },
     { op: 'goto', line: lc.line, col: lc.col, path: rel },
     { op: 'type', text: 'X', path: rel, name: `${entry}-type` },
     { op: 'wait', path: rel, name: `${entry}-wait` },
@@ -36,12 +36,12 @@ for (let i = 0; i < 3; i++) {
   const saveSteps = (tag) => {
     if (entry === 'menu') {
       return [
-        { op: 'click', x: 20, y: 16, settle: 0.15, name: `${tag}-menu-open` },
-        { op: 'click', x: 60, y: 133, settle: 0.2, path: rel, name: `${tag}-save` },
+        { op: 'click', x: 20, y: 16, settle: 0.1, name: `${tag}-menu-open` },
+        { op: 'click', x: 60, y: 133, settle: 0.15, path: rel, name: `${tag}-save` },
       ]
     }
     if (entry === 'toolbar') {
-      return [{ op: 'click', x: 968, y: 16, settle: 0.25, path: rel, name: `${tag}-save` }]
+      return [{ op: 'click', x: 968, y: 16, settle: 0.2, path: rel, name: `${tag}-save` }]
     }
     return [{ op: 'key', keys: ['s+ctrl'], path: rel, name: `${tag}-save` }]
   }
@@ -52,7 +52,7 @@ for (let i = 0; i < 3; i++) {
   )
   steps.push(...saveSteps(`${entry}-save2`))
   steps.push(
-    { op: 'pause', seconds: 0.2, path: rel, name: `${entry}-noop-pause` },
+    { op: 'pause', seconds: 0.15, path: rel, name: `${entry}-noop-pause` },
     { op: 'file', path: rel, name: `${entry}-stat2` },
   )
   info.push({ entry, rel, expected })

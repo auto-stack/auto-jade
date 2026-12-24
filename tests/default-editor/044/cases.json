@@ -5,26 +5,26 @@
       "id": "044-v01-store",
       "plan": "044",
       "repo": "auto-jade",
-      "case": "V-01/V-02/V-03 host: versioned read, no-change zero-write save, conflict/cancel/copy/reload/recheck, unknown review, failed writes and untitled exclusive create",
+      "case": "V-01/V-02/V-03 host: versioned read, no-change zero-write save, conflict/cancel/copy/reload/recheck, normal and copy-unknown review, failed writes and untitled exclusive create",
       "track": "vue host (generated EditorStore + API client, in-memory workspace)",
       "desktop": false,
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/044/v01-store.test.mjs"],
-      "expected_assertions": 80,
+      "expected_assertions": 104,
       "result_file": "tests/default-editor/044/.results/044-v01-store.json"
     },
     {
       "id": "044-v01-backend",
       "plan": "044",
       "repo": "auto-jade",
-      "case": "V-01/AC-01: every 042 fixture round-trips byte-exact through versioned read/write; no-change is zero-write; permissions preserved; exclusive create refuses existing; old write_wiki blocked",
+      "case": "V-01/AC-01: every 042 fixture plus an explicit updated_at YAML sample round-trips byte-exact through versioned read/write; no-change is zero-write; permissions preserved; exclusive create refuses existing; old write_wiki blocked",
       "track": "generated Rust backend (prebuilt binary)",
       "desktop": false,
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/044/v01-backend.test.mjs"],
-      "expected_assertions": 730,
+      "expected_assertions": 813,
       "result_file": "tests/default-editor/044/.results/044-v01-backend.json"
     },
     {
@@ -37,7 +37,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/044/v02-backend.test.mjs"],
-      "expected_assertions": 25,
+      "expected_assertions": 27,
       "result_file": "tests/default-editor/044/.results/044-v02-backend.json"
     },
     {
@@ -50,7 +50,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/044/v03-backend.test.mjs"],
-      "expected_assertions": 60,
+      "expected_assertions": 63,
       "result_file": "tests/default-editor/044/.results/044-v03-backend.json"
     },
     {
@@ -63,7 +63,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/044/v01-av.test.mjs"],
-      "expected_assertions": 24,
+      "expected_assertions": 25,
       "result_file": "tests/default-editor/044/.results/044-v01-av.json"
     },
     {
@@ -89,7 +89,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/044/v01-vue.test.mjs"],
-      "expected_assertions": 28,
+      "expected_assertions": 30,
       "result_file": "tests/default-editor/044/.results/044-v01-vue.json"
     },
     {

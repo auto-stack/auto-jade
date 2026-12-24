@@ -37,9 +37,7 @@ try {
     r.eq(reopened[0], 'ok', `${f.name}: read after close/reopen ok`)
     r.eq(Buffer.from(reopened[3], 'utf8'), expected, `${f.name}: reopened bytes carry only the expected one-byte edit`)
     r.eq(reopened[1], saved[1], `${f.name}: version stable across reopen`)
-    if (f.name.includes('updated_at')) {
-      r.check(reopened[3].includes('updated_at:'), `${f.name}: YAML updated_at text stays as source`)
-    }
+    r.check(!reopened[3].includes('updated_at:'), `${f.name}: no YAML key is invented by a raw source save`)
     const before = fs.statSync(file)
     const again = await p.write(rel, reopened[1], expected.toString('utf8'), 'replace')
     const after = fs.statSync(file)
@@ -50,6 +48,35 @@ try {
     i += 1
   }
   r.eq(i, fx.length, 'all 042 fixtures exercised')
+
+  // Explicit updated_at sample: 042 provides no fixture with that YAML key,
+  // so extend a real 042 page's frontmatter with the documented key and check
+  // that saving the raw source keeps the line byte-exact (no timestamp bump or
+  // YAML rewrite).  This is an unconditional assertion, not a name guard.
+  const fmBase = fx.find((f) => f.bytes.subarray(0, 4).equals(Buffer.from('---\n')) && f.start >= 4)
+  if (!fmBase) {
+    console.error('[044] preparation missing: no 042 page starts with plain YAML frontmatter')
+    process.exit(3)
+  }
+  const updatedLine = Buffer.from('updated_at: 2026-08-27T00:40:36\n')
+  const withUpdated = Buffer.concat([fmBase.bytes.subarray(0, 4), updatedLine, fmBase.bytes.subarray(4)])
+  const at = fmBase.start + updatedLine.length
+  const expectedUpdated = Buffer.concat([withUpdated.subarray(0, at), Buffer.from('X'), withUpdated.subarray(at)])
+  const uRel = 'wiki/044-updated-at.ad'
+  const uFile = path.join(ws, uRel)
+  fs.writeFileSync(uFile, withUpdated, { mode: 0o640 })
+  const uo = await p.read(uRel)
+  r.eq(uo[0], 'ok', 'updated_at: versioned read ok')
+  r.eq(Buffer.from(uo[3], 'utf8'), withUpdated, 'updated_at: whole source round-trips with the key intact')
+  const us = await p.write(uRel, uo[1], expectedUpdated.toString('utf8'), 'replace')
+  r.eq(us[0], 'saved', 'updated_at: raw source save succeeds')
+  const uDisk = fs.readFileSync(uFile)
+  r.eq(uDisk, expectedUpdated, 'updated_at: disk = original + only the typed X')
+  r.eq(uDisk.toString('utf8').split('updated_at: 2026-08-27T00:40:36\n').length - 1, 1, 'updated_at: line appears once and byte-exact')
+  const ur = await p.read(uRel)
+  r.eq(ur[0], 'ok', 'updated_at: reopened ok')
+  r.eq(Buffer.from(ur[3], 'utf8'), expectedUpdated, 'updated_at: reopened bytes still carry the original timestamp')
+  r.eq(tempFiles(path.dirname(uFile)).length, 0, 'updated_at: no temp residue')
 
   // Exclusive create: missing target only; existing target or empty new file
   // is never overwritten.  The old write_wiki endpoint is blocked.

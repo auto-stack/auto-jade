@@ -181,6 +181,54 @@ ws.files.set(path, Buffer.from(original))
   r.eq(v(store.active_dirty), false, 'recheck: clean after verified')
 }
 
+// 5b. Copy Save As returns unknown: recheck must inspect the copy path, not
+// the original conflicted path; original matching local must not clear the
+// review/draft.  Once the copy itself is confirmed, the tab switches to it.
+{
+  await clearTabs()
+  const path5 = `wiki/${sample.name}`
+  ws.files.set(path5, Buffer.from(original))
+  await run(() => store.Open(path5))
+  await run(() => store.SrcEdit(editedText))
+  const tab5 = v(store.tabs).find((t) => t.path === path5)
+  ws.setExternal(path5, Buffer.from(editedText.replace('X', 'Y')), { keepStat: true })
+  await run(() => store.Save())
+  r.eq(v(store.conflict_open), true, 'copy unknown: original conflict opened')
+  const copyUnknown = 'wiki/copy-unknown.ad'
+  await run(() => store.ConflictCopyEdit(copyUnknown))
+  ws.faults.set('write', 'unknown\n\nreadback-failed; recovery: .copy.tmp\n\n')
+  await run(() => store.ConflictSaveCopy())
+  r.eq(v(store.conflict_kind), 'unknown', 'copy unknown: unknown reported')
+  r.eq(tab5.lc_review, true, 'copy unknown: tab marked for review')
+  r.eq(v(store.conflict_recheck), true, 'copy unknown: recheck offered')
+  r.eq(v(store.conflict_recheck_path), copyUnknown, 'copy unknown: recheck target is the copy path')
+  r.eq(v(store.active_dirty), true, 'copy unknown: dirty kept')
+  r.check(ws.drafts.get(tab5.doc_id)?.event === 'checkpoint', 'copy unknown: draft kept')
+  // The original path now happens to equal the local bytes.  A buggy recheck
+  // reading the original would close the dialog and clear review/dirty.
+  ws.faults.delete('write')
+  ws.setExternal(path5, Buffer.from(editedText))
+  await run(() => store.ConflictRecheck())
+  const readCall = ws.calls.filter((c) => c.route === 'read_source_versioned').at(-1)
+  r.eq(readCall.body.path, copyUnknown, 'copy recheck: reads the copy path, not the original')
+  r.eq(v(store.conflict_open), true, 'copy recheck missing: dialog stays open')
+  r.eq(tab5.lc_review, true, 'copy recheck missing: review stays set')
+  r.eq(v(store.active_dirty), true, 'copy recheck missing: dirty stays set')
+  r.eq(tab5.path, path5, 'copy recheck missing: tab does not switch'
+  )
+  r.eq(ws.drafts.get(tab5.doc_id)?.event, 'checkpoint', 'copy recheck missing: draft stays checkpoint')
+  // Now the copy exists with the local bytes: recheck confirms and switches.
+  ws.files.set(copyUnknown, Buffer.from(editedText))
+  await run(() => store.ConflictRecheck())
+  r.eq(v(store.conflict_open), false, 'copy recheck ok: dialog closes')
+  r.eq(tab5.path, copyUnknown, 'copy recheck ok: tab switches to copy')
+  r.eq(tab5.key, copyUnknown, 'copy recheck ok: tab key switches to copy')
+  r.eq(tab5.lc_review, false, 'copy recheck ok: review cleared')
+  r.eq(v(store.active_dirty), false, 'copy recheck ok: clean after verification')
+  r.eq(tab5.disk_version, ws.files.get(copyUnknown).version, 'copy recheck ok: copy version recorded')
+  r.eq(ws.drafts.get(tab5.doc_id)?.event, 'saved', 'copy recheck ok: draft settled')
+}
+
 // 6. A failed save (read-only / sync etc.) reports failure, keeps dirty and
 // draft, and does not open a conflict dialog.
 {

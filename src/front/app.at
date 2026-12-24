@@ -4130,7 +4130,6 @@ widget App {
         .ConflictReload -> { store.ConflictReload() }
         .ConflictRecheck -> { store.ConflictRecheck() }
         .ConflictSaveCopy -> {
-            store.ConflictCopyEdit(.conflict_q)
             store.ConflictSaveCopy()
             .TreeRefresh()
             .LinksRefreshOf(.store.active_path)
