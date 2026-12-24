@@ -22,6 +22,7 @@
 // autodown_* 内建（041④ 坏字节码红线）。
 
 use editor_store: EditorStore
+use doc_format: strip_doc_ext, doc_ext_of, doc_fmt_label_of, file_label_of, doc_fmt_of
 use status_bar: StatusBar
 use console_panel: ConsolePanel
 use backlinks_panel: BacklinksPanel
@@ -34,7 +35,7 @@ use bps.navigation.filetree.tree_icon: TreeIcon
 // themes` 声明使包可解析，本 use 把包内 pub 主题收进收集链；无此行 themes
 // 树不注册，design.theme/follow 宿主候选都会在 C-11 未注册拒绝）。
 use themes.themes: Auto
-use back.api: tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_source, read_source_versioned, lc_plan_b, lc_commit_b, resolve_wiki_link
+use back.api: tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_source, read_source_versioned, lc_plan_b, lc_commit_b, resolve_wiki_link, create_document
 
 style warn_label = "text-[12px] text-amber-400 mr-1"
 
@@ -257,7 +258,7 @@ fn mentions_of(results List, active str, linked List) List {
 // —— 查找面板派生（PLAN-004 T-02）。纯内存面（快开零 back 增量）；数据
 // 态在 App 模型（D-20④ 同款裁定——链接态先例）。
 
-/// 快开数据源：ft_nodes 全量 .ad 路径。栈式 while 展开（禁递归——C-4/
+/// 快开数据源：ft_nodes 全量文档路径（.ad/.md，PLAN-046 双格式）。栈式 while 展开（禁递归——C-4/
 /// P614 家族纪律；flatten_tree 同族消费先例 bps tree_util）；兄弟倒序
 /// 压栈保 fs.tree 遍历序（dirs-first + 名称 casefold——与 back
 /// collect_ad_pages walk 序同源，快开/检索/链接三面覆盖一致）。
@@ -278,7 +279,8 @@ fn collect_ad_paths(nodes List) List {
         var kind str = n.kind
         if kind == "file" {
             var nid str = n.id
-            if nid.ends_with(".ad") {
+            // PLAN-046：文档 = kind file 且扩展名 .ad/.md（ASCII 不分大小写）。
+            if doc_ext_of(nid) != "" {
                 out.push(nid)
             }
         } else {
@@ -1029,6 +1031,209 @@ fn path_stem(path str) str {
     return fname
 }
 
+/// 节点种类查表（PLAN-046）：ft_nodes 中 id 相符节点的 kind；未命中 = ""。
+/// 文件树点击分流先读节点种类再看扩展名——目录可以叫 `dir.ad`，仍按
+/// 目录展开；非文档文件行不是打开目标。
+fn node_kind_of(nodes List, path str) str {
+    var stack List = []
+    var i int = nodes.len()
+    while i > 0 {
+        i = i - 1
+        // ⚠ D-20②：列表元素先拷局部变量再入栈。
+        var n0 = nodes[i]
+        stack.push(n0)
+    }
+    var si int = 0
+    while si < stack.len() {
+        // ⚠ D-20②：列表元素先拷局部变量再取字段。
+        var n = stack[si]
+        si = si + 1
+        var nid str = n.id
+        if nid == path {
+            var k str = n.kind
+            return k
+        }
+        var kind str = n.kind
+        if kind != "file" {
+            var kids List = n.children
+            var k int = kids.len()
+            while k > 0 {
+                k = k - 1
+                // ⚠ D-20②：列表元素先拷局部变量再入栈。
+                var c = kids[k]
+                stack.push(c)
+            }
+        }
+    }
+    return ""
+}
+
+/// 树行文本（PLAN-046）：文档行始终露出**含后缀的文件名**——显示名与
+/// stem 相同时直接显示文件名；有自定义显示名时「显示名 · 文件名」。
+/// 先看节点种类：目录行与非文档文件行原样（目录可以叫 `dir.ad`）。
+/// 同名双格式文档（A.ad / A.md）在树里一眼可分。
+fn tree_label_of(rows List, path str, fallback str, kind str) str {
+    if kind != "file" {
+        return fallback
+    }
+    if doc_ext_of(path) == "" {
+        return fallback
+    }
+    var dt str = dtitle_of(rows, path, fallback)
+    var label str = file_label_of(path)
+    if dt == strip_doc_ext(path) {
+        return label
+    }
+    return dt + " · " + label
+}
+
+/// tab 标题（PLAN-046）：默认显示名；同一标题已有**另一路径**的 tab
+/// （A.ad 与 A.md 同 stem）时改用含后缀的文件名，保证两个 tab 可区分。
+/// ⚠ 参数名避开模型名（D-30① vue codegen 阴影面）。
+fn tab_text_of(tab_list List, path str, fallback str) str {
+    var i int = 0
+    while i < tab_list.len() {
+        // ⚠ D-20②：列表元素先拷局部变量再取字段。
+        var t = tab_list[i]
+        var tp str = t.path
+        var tt str = t.title
+        if tp != path {
+            if tt == fallback {
+                return file_label_of(path)
+            }
+        }
+        i = i + 1
+    }
+    return fallback
+}
+
+/// JSON 字符串数组 → 字符串列表（resolve_wiki_link 的 candidates 字段；
+/// json.to_value 嵌套数组消费先例 = links/aliases）。
+fn str_list_of(items List) List<str> {
+    var out List<str> = []
+    var i int = 0
+    while i < items.len() {
+        // ⚠ D-20②：列表元素先拷局部变量。
+        var it str = items[i]
+        out.push(it)
+        i = i + 1
+    }
+    return out
+}
+
+/// 标准 Markdown 相对链接 → 库内目标（PLAN-046）：以**来源文件目录**为
+/// 基准换算成工作区相对路径，`.`/`..` 段归一。返回 [target, anchor,
+/// kind]：kind = "doc"（库内文档目标，target 交 resolve_wiki_link；
+/// anchor = 路径之后的原样后缀——查询串与 # 锚点都保留）、"self"
+/// （纯 #锚点，target = 来源路径）、"external"（http(s)/mailto 等，
+/// 不进库）。带扩展名 = 显式路径精确匹配；不带 = 该目录下裸名。
+fn rel_link_target(src_path str, href str) List<str> {
+    if href.starts_with("#") {
+        return link_out(src_path, "", "self")
+    }
+    if href.contains("://") {
+        return link_out("", "", "external")
+    }
+    if href.starts_with("mailto:") {
+        return link_out("", "", "external")
+    }
+    var hparts = href.split("#")
+    var pathpart str = hparts[0]
+    var frag str = ""
+    if hparts.len() > 1 {
+        frag = hparts[1]
+    }
+    var psegs = pathpart.split("?")
+    var ppath str = psegs[0]
+    var query str = ""
+    if psegs.len() > 1 {
+        query = psegs[1]
+    }
+    var anchor str = frag
+    if query != "" {
+        anchor = "?" + query + "#" + frag
+    }
+    var segs = src_path.split("/")
+    var stack List<str> = []
+    var i int = 0
+    var m int = segs.len() - 1
+    while i < m {
+        // ⚠ D-20②：列表元素先拷局部变量。
+        var sg str = segs[i]
+        stack.push(sg)
+        i = i + 1
+    }
+    var parts = ppath.split("/")
+    var j int = 0
+    while j < parts.len() {
+        // ⚠ D-20②：列表元素先拷局部变量。
+        var part str = parts[j]
+        if part != "" {
+            if part != "." {
+                if part == ".." {
+                    if stack.len() > 0 {
+                        var kept List<str> = []
+                        var q int = 0
+                        var last int = stack.len() - 1
+                        while q < last {
+                            // ⚠ D-20②：列表元素先拷局部变量。
+                            var keep str = stack[q]
+                            kept.push(keep)
+                            q = q + 1
+                        }
+                        stack = kept
+                    }
+                } else {
+                    stack.push(part)
+                }
+            }
+        }
+        j = j + 1
+    }
+    var target str = ""
+    var k int = 0
+    while k < stack.len() {
+        // ⚠ D-20②：列表元素先拷局部变量。
+        var seg str = stack[k]
+        if k > 0 {
+            target = target + "/"
+        }
+        target = target + seg
+        k = k + 1
+    }
+    if target == "" {
+        return link_out("", "", "external")
+    }
+    return link_out(target, anchor, "doc")
+}
+
+/// rel_link_target 的三元组装配（target, anchor, kind）。
+fn link_out(a str, b str, c str) List<str> {
+    var out List<str> = []
+    out.push(a)
+    out.push(b)
+    out.push(c)
+    return out
+}
+
+/// 预览格式（PLAN-046）：视图经本地函数转调 doc_format（组件/根视图只
+/// 解析本文件函数）。
+fn preview_fmt_of(path str) str {
+    return doc_fmt_of(path)
+}
+
+/// 分格式新建的落盘名预览（PLAN-046；仅弹层显示，权威在 back
+/// create_document）：清洗镜像 + 显式格式的扩展名。
+fn new_path_preview(title str, format str) str {
+    var base str = title_to_path(title)
+    var segs = base.split(".ad")
+    var stem str = segs[0]
+    if format == "md" {
+        return stem + ".md"
+    }
+    return stem + ".ad"
+}
+
 /// 重命名影响面预览纯函数（PLAN-006 T-02）——link_pages 全页面出链扫
 /// target == stem **精确相等**（G3 同口径；与 back rewrite_links 匹配语
 /// 义一致）。返回「将改写 N 页 M 处链接」/「无入链」。**仅弹层显示用**
@@ -1322,6 +1527,8 @@ widget App {
         ActBacklinks, LinksRefresh, OpenLink(str),
         MentionsRefreshOf(str), LinkifyGo(str),
         OpenWikiLink(str, str),
+        // PLAN-046：预览标准链接点击 / 新建格式选择 / 链接目标消歧。
+        OpenDocLink(str), NewFmt(str), AmbPick(str), AmbCancel,
         SrcEdit(str), ActSrcMode, ActSrcBack, PreviewFail(str, int, str), PreviewShown(str, int),
         FindEdit(str), FindRun, ActFindFiles, ActFindText, FindPick(str),
         QuickEdit(str), QuickPick(str), QuickConfirm, QuickCancel,
@@ -1530,6 +1737,19 @@ widget App {
         var quick_busy bool = false
         var quick_seq int = 0
         var __focus_result str = ""
+        // —— 分格式新建（PLAN-046）：显式格式选择，缺省 .ad（旧库模式）。
+        var new_fmt str = "ad"
+        // —— 链接目标消歧（PLAN-046；SD-0201）：同优先级多解时列出候选
+        // 全量路径，用户选定后才导航；取消 = 零写零导航。来源票据在
+        // 选取期复核（切档/新输入使候选失效——与 navc_* 同族）。
+        var amb_open bool = false
+        var amb_target str = ""
+        var amb_rows List = []
+        var amb_anchor str = ""
+        var amb_uid int = 0
+        var amb_gen int = 0
+        var amb_key str = ""
+        var amb_body str = ""
     }
 
     computed {
@@ -1537,6 +1757,8 @@ widget App {
         // 悬空建页弹层路径预览（PLAN-005）：title_to_path 镜像消费
         // .store.create_target（widget computed——ft_rows 同族先例）。
         create_preview => title_to_path(.store.create_target)
+        // 分格式新建预览（PLAN-046）：显式格式的落盘名（权威在 back）。
+        new_preview => new_path_preview(.new_q, .new_fmt)
         // 重命名影响面预览（PLAN-006）：link_pages × 现 stem 精确计数
         //（rename_impact_text 纯函数——仅弹层显示，权威在 back）。
         rename_preview => rename_impact_text(.link_pages, path_stem(.store.active_path))
@@ -1816,7 +2038,7 @@ widget App {
                             // handler 按 .ad 后缀判别）。行文本 = 显示名覆盖
                             //（PLAN-013——dtitle_of 显示期纯函数；fallback
                             // = r.label 恒文件名，无 title 档现状零变化）。
-                            button (text: dtitle_of(.titles, r.id, r.label), variant: "ghost") {
+                            button (text: tree_label_of(.titles, r.id, r.label, node_kind_of(.ft_nodes, r.id)), variant: "ghost") {
                                 onclick: .OpenFile(r.id)
                                 style: "flex-1 px-1 text-left text-sm"
                             }
@@ -1835,7 +2057,7 @@ widget App {
                                     // tab 标题 = 显示名覆盖（PLAN-013——t.title
                                     // 恒 stem 面 store 零改动；dtitle_of fallback
                                     // = t.title，无 title 档现状零变化）。
-                                    button (text: dtitle_of(.titles, t.path, t.title), variant: "text") {
+                                    button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
                                         style: "h-8 px-3 text-[12px] text-foreground font-medium"
                                     }
@@ -1851,7 +2073,7 @@ widget App {
                             }
                             if i != .store.tab {
                                 row (style: "items-center") {
-                                    button (text: dtitle_of(.titles, t.path, t.title), variant: "text") {
+                                    button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
                                         style: "h-8 px-3 text-[12px] text-muted-foreground"
                                     }
@@ -1913,8 +2135,15 @@ widget App {
                         }
                         // 只读预览（PLAN-043）：只消费进入预览时的原文快照，
                         // 没有任何输入或保存通道；实例按 key#rev 绑定。
+                        // PLAN-046：按文档格式声明文法——`.ad` 的 [[双链]] 仍是
+                        // 链接（走 .OpenWikiLink）；`.md` 保留字面双链，只有
+                        // 相对标准链接把原始 href 交给 .OpenDocLink（只读导航，
+                        // 零写）。外部 URL 不进库。
                         if .store.preview {
-                            autodown (key: .preview_key, content: .store.preview_src, final: true, style: "flex-1 w-full") {}
+                            autodown (key: .preview_key, content: .store.preview_src, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "flex-1 w-full") {
+                                on "open-doc-link": .OpenDocLink,
+                                on "open-wiki-link": .OpenWikiLink
+                            }
                         }
                     }
                     if .store.tab_count == 0 {
@@ -2383,6 +2612,29 @@ widget App {
                 }
             }
 
+            // —— 链接目标消歧（PLAN-046；SD-0201）：同优先级多解时列出
+            // 候选的完整路径（含后缀），选定才导航；取消零写。行身份 =
+            // 路径本身（与树/快开同一目标身份）。——
+            dialog (open: .amb_open) {
+                dialog-content {
+                    dialog-header {
+                        dialog-title "选择链接目标"
+                        dialog-description "“${.amb_target}”匹配多个文档，请选择要打开的文件"
+                    }
+                    col (style: "w-full max-h-64 overflow-y-auto") {
+                        for c in .amb_rows {
+                            button (text: c, variant: "ghost") {
+                                onclick: .AmbPick(c)
+                                style: "w-full justify-start px-3 h-7 text-left text-[12px]"
+                            }
+                        }
+                    }
+                    dialog-footer {
+                        button (text: "取消", variant: "outline") { onclick: .AmbCancel }
+                    }
+                }
+            }
+
             // —— 外部修改冲突（PLAN-044）：比较本地缓冲与磁盘版本；
             // 取消保留编辑，重新载入走受保护确认，另存副本仅排他新建，
             // 结果不明可重新核验（不自动重试原路径保存）。——
@@ -2442,6 +2694,36 @@ widget App {
                         placeholder: "页面名…"
                         style: "w-full h-7 px-2 text-[12px] border rounded bg-background"
                     }
+                    // 显式格式（PLAN-046）：AutoDown (.ad) / Markdown (.md)
+                    // 二选一——同名两格式是两份独立文档，不隐式转换。
+                    row (style: "items-center gap-2 px-1") {
+                        text "格式" { style: "text-[12px] text-muted-foreground" }
+                        if .new_fmt == "ad" {
+                            button (text: "AutoDown (.ad)", variant: "ghost") {
+                                onclick: .NewFmt("ad")
+                                style: "h-6 px-2 text-[11px] bg-accent"
+                            }
+                        }
+                        if .new_fmt != "ad" {
+                            button (text: "AutoDown (.ad)", variant: "outline") {
+                                onclick: .NewFmt("ad")
+                                style: "h-6 px-2 text-[11px]"
+                            }
+                        }
+                        if .new_fmt == "md" {
+                            button (text: "Markdown (.md)", variant: "ghost") {
+                                onclick: .NewFmt("md")
+                                style: "h-6 px-2 text-[11px] bg-accent"
+                            }
+                        }
+                        if .new_fmt != "md" {
+                            button (text: "Markdown (.md)", variant: "outline") {
+                                onclick: .NewFmt("md")
+                                style: "h-6 px-2 text-[11px]"
+                            }
+                        }
+                    }
+                    text "将创建：${.new_preview}" { style: "text-[12px] text-muted-foreground px-1" }
                     dialog-footer {
                         button (text: "取消", variant: "outline") { onclick: .NewCancel }
                         button (text: "创建", variant: "ghost") { onclick: .NewGo }
@@ -2989,13 +3271,31 @@ widget App {
             .ft_expanded = toggle_id(.ft_expanded, id)
         }
 
-        // 行点击分流：无 .ad 尾 = 目录行 → 展开/折叠；有 .ad 尾 = 文件行 →
-        // store Open（单按钮面——vue 兄弟模板作用域 workaround，见 view 注记；
-        // 非 .ad 文件行落 toggle 为无害 no-op，v0 容忍）。
+        // 行点击分流（PLAN-046：先读节点种类，再看扩展名）：目录行 →
+        // 展开/折叠（目录可以叫 `dir.ad`，仍按目录处理）；文档行（.ad/.md）
+        // → store Open；非文档文件行不打开（console 注记）。节点未在树中
+        //（理论不发生）按扩展名兜底。
         .OpenFile(path) -> {
-            var parts = path.split(".ad")
-            if parts.len() == 1 {
-                .FtToggle(path)
+            var kind str = node_kind_of(.ft_nodes, path)
+            if kind == "" {
+                if doc_ext_of(path) == "" {
+                    kind = "dir"
+                } else {
+                    kind = "file"
+                }
+            }
+            var openable bool = false
+            if kind == "file" {
+                if doc_ext_of(path) != "" {
+                    openable = true
+                }
+            }
+            if !openable {
+                if kind == "dir" {
+                    .FtToggle(path)
+                } else {
+                    console_log("tree: not a document: " + path)
+                }
             } else {
                 .ft_sel = path
                 store.Open(path)
@@ -3402,27 +3702,56 @@ widget App {
                             tp = ""
                         }
                         if tp == "" {
-                            // 正常 missing（T-04；§5.3）：票据复检有效才开
-                            // 既有确认（复用 store.CreateConfirmOpen——零
-                            // create_page 调用）；票据入 App（CreateGo 来
-                            // 源失效门）；无效/跨行不进本支（行缺臂）。
-                            var g0 bool = true
-                            if .nav_seq != myseq { g0 = false }
-                            if .store.active_uid != t_uid { g0 = false }
-                            if .store.sel_gen != t_gen { g0 = false }
-                            if .store.active_key != t_key { g0 = false }
-                            if .store.active_body != t_body { g0 = false }
-                            if !g0 {
-                                console_log("nav: missing stale dropped " + target)
+                            // PLAN-046 SD-0201：同优先级多解——列候选全量路径
+                            // 交用户消歧；不取首项、不建页、不建确定反链。
+                            // 先按标志判别再读候选（旧响应无该字段时保持缺失流程）。
+                            var cands List = []
+                            if r0.ambiguous == true {
+                                cands = r0.candidates
+                            }
+                            if cands.len() > 1 {
+                                var g0a bool = true
+                                if .nav_seq != myseq { g0a = false }
+                                if .store.active_uid != t_uid { g0a = false }
+                                if .store.sel_gen != t_gen { g0a = false }
+                                if .store.active_key != t_key { g0a = false }
+                                if .store.active_body != t_body { g0a = false }
+                                if !g0a {
+                                    console_log("nav: ambiguous stale dropped " + target)
+                                } else {
+                                    .amb_target = target
+                                    .amb_rows = cands
+                                    .amb_anchor = anc
+                                    .amb_uid = t_uid
+                                    .amb_gen = t_gen
+                                    .amb_key = t_key
+                                    .amb_body = t_body
+                                    .amb_open = true
+                                    console_log("nav: ambiguous " + target + " x" + cands.len().str())
+                                }
                             } else {
-                                .navc_uid = t_uid
-                                .navc_gen = t_gen
-                                .navc_key = t_key
-                                .navc_body = t_body
-                                .navc_anchor = anc
-                                .navc_active = true
-                                store.CreateConfirmOpen(target)
-                                console_log("nav: missing confirm " + target)
+                                // 正常 missing（T-04；§5.3）：票据复检有效才开
+                                // 既有确认（复用 store.CreateConfirmOpen——零
+                                // create_page 调用）；票据入 App（CreateGo 来
+                                // 源失效门）；无效/跨行不进本支（行缺臂）。
+                                var g0 bool = true
+                                if .nav_seq != myseq { g0 = false }
+                                if .store.active_uid != t_uid { g0 = false }
+                                if .store.sel_gen != t_gen { g0 = false }
+                                if .store.active_key != t_key { g0 = false }
+                                if .store.active_body != t_body { g0 = false }
+                                if !g0 {
+                                    console_log("nav: missing stale dropped " + target)
+                                } else {
+                                    .navc_uid = t_uid
+                                    .navc_gen = t_gen
+                                    .navc_key = t_key
+                                    .navc_body = t_body
+                                    .navc_anchor = anc
+                                    .navc_active = true
+                                    store.CreateConfirmOpen(target)
+                                    console_log("nav: missing confirm " + target)
+                                }
                             }
                         } else {
                             // —— 门①（解析后）：请求号 + 来源身份 + 世代 ——
@@ -3488,6 +3817,233 @@ widget App {
                     }
                 }
             }
+        }
+
+        // —— 预览标准链接导航（PLAN-046；接 043 只读预览的实际点击）：
+        // 只读预览把相对链接的原始 href 交给本口；以来源文件目录为基准
+        // 换算为工作区相对目标（rel_link_target：./ 与 ../ 归一、查询与
+        // 锚点原样保留），之后与正文双链同一条解析/读盘/提交链（多解消
+        // 歧、缺失确认、过期票据拒绝全部同款）。外部 URL 不进库。
+        .OpenDocLink(link_href) -> {
+            var rawh str = "" + link_href
+            if rawh != "" {
+                if rawh != "undefined" {
+                    // 来源票据在下方导航链内单次捕获（与 OpenWikiLink 同款）。
+                    var src_path str = .store.active_path
+                    var lk List<str> = rel_link_target(src_path, rawh)
+                    var lk_kind str = lk[2]
+                    if lk_kind == "external" {
+                        console_log("nav: external link ignored " + rawh)
+                    } else {
+                        var target str = lk[0]
+                        var anchor str = lk[1]
+                        .nav_seq = .nav_seq + 1
+                        var myseq int = .nav_seq
+                        var rawa str = "" + anchor
+                        var anc str = rawa
+                        if rawa == "undefined" {
+                            anc = ""
+                        }
+                        var t_uid int = .store.active_uid
+                        var t_gen int = .store.sel_gen
+                        var t_key str = .store.active_key
+                        var t_path str = .store.active_path
+                        var t_body str = .store.active_body
+                        // —— 等待窗①：单目标解析（T-02 只读口——无效 [] 行缺与
+                        // missing 行严格区分；目录现读未保存来源同面可解析）——
+                        var res List = []
+                        var rok bool = true
+                        try {
+                            res = json.to_value(resolve_wiki_link(target).wait)
+                        } catch (e) {
+                            rok = false
+                        }
+                        if !rok {
+                            store.NavNote("链接解析失败，请重试")
+                            console_log("nav: resolve failed")
+                        } else {
+                            if res.len() < 1 {
+                                console_log("nav: invalid target")
+                            } else {
+                                // ⚠ D-20②：行元素先拷局部变量再取字段。
+                                var r0 = res[0]
+                                var ex bool = r0.exists
+                                var tp str = r0.target_path
+                                if !ex {
+                                    tp = ""
+                                }
+                                if tp == "" {
+                                    // PLAN-046 SD-0201：同优先级多解——列候选全量路径
+                                    // 交用户消歧；不取首项、不建页、不建确定反链。
+                                    // 先按标志判别再读候选（旧响应无该字段时保持缺失流程）。
+                                    var cands List = []
+                                    if r0.ambiguous == true {
+                                        cands = r0.candidates
+                                    }
+                                    if cands.len() > 1 {
+                                        var g0a bool = true
+                                        if .nav_seq != myseq { g0a = false }
+                                        if .store.active_uid != t_uid { g0a = false }
+                                        if .store.sel_gen != t_gen { g0a = false }
+                                        if .store.active_key != t_key { g0a = false }
+                                        if .store.active_body != t_body { g0a = false }
+                                        if !g0a {
+                                            console_log("nav: ambiguous stale dropped " + target)
+                                        } else {
+                                            .amb_target = target
+                                            .amb_rows = cands
+                                            .amb_anchor = anc
+                                            .amb_uid = t_uid
+                                            .amb_gen = t_gen
+                                            .amb_key = t_key
+                                            .amb_body = t_body
+                                            .amb_open = true
+                                            console_log("nav: ambiguous " + target + " x" + cands.len().str())
+                                        }
+                                    } else {
+                                            // PLAN-046：相对链接的缺失目标只提示，不进建页
+                                            // 确认——相对路径带目录段，根落位的建页流程会得
+                                            // 到另一个名字（误建页）；建页仍走双链确认与
+                                            // 新建弹层。票据失效则零提示。
+                                            var gm bool = true
+                                            if .nav_seq != myseq { gm = false }
+                                            if .store.active_uid != t_uid { gm = false }
+                                            if .store.sel_gen != t_gen { gm = false }
+                                            if .store.active_key != t_key { gm = false }
+                                            if .store.active_body != t_body { gm = false }
+                                            if gm {
+                                                store.NavNote("链接目标不存在：" + target)
+                                                console_log("nav: relative link missing " + target)
+                                            }
+                                    }
+                                } else {
+                                    // —— 门①（解析后）：请求号 + 来源身份 + 世代 ——
+                                    var g1 bool = true
+                                    if .nav_seq != myseq { g1 = false }
+                                    if .store.active_uid != t_uid { g1 = false }
+                                    if .store.sel_gen != t_gen { g1 = false }
+                                    if .store.active_key != t_key { g1 = false }
+                                    if .store.active_body != t_body { g1 = false }
+                                    if !g1 {
+                                        console_log("nav: stale-after-resolve")
+                                    } else {
+                                        if tp == t_path {
+                                            // 目标 = 源页：同步激活自身（零读盘）
+                                            store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, t_body, "")
+                                        } else {
+                                            // —— 等待窗②：目标版本化读盘（只读）——
+                                            var body2 str = ""
+                                            var ver2 str = ""
+                                            var dok bool = true
+                                            try {
+                                                var nraw str = read_source_versioned(tp).wait
+                                                var npf = env_parse(nraw)
+                                                if npf[0] == "ok" {
+                                                    body2 = npf[3]
+                                                    ver2 = npf[1]
+                                                } else {
+                                                    dok = false
+                                                }
+                                            } catch (e2) {
+                                                dok = false
+                                            }
+                                            if !dok {
+                                                store.NavNote("页面读取失败，请重试")
+                                                console_log("nav: read failed " + tp)
+                                            } else {
+                                                // —— 门②（读盘后、提交前）——
+                                                var g2 bool = true
+                                                if .nav_seq != myseq { g2 = false }
+                                                if .store.active_uid != t_uid { g2 = false }
+                                                if .store.sel_gen != t_gen { g2 = false }
+                                                if .store.active_key != t_key { g2 = false }
+                                                if .store.active_body != t_body { g2 = false }
+                                                if !g2 {
+                                                    console_log("nav: stale-after-read")
+                                                } else {
+                                                    store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, body2, ver2)
+                                                }
+                                            }
+                                        }
+                                        if .store.active_path == tp {
+                                            // 真实提交成功回执（同步读回——store 门
+                                            // 通过后 active 即目标）：最近文件 + 链接
+                                            // 行 + 提及刷新（成功目标 path 显式）。
+                                            .recent_paths = push_recent(.recent_paths, tp)
+                                            .RecentsPersist()
+                                            .bl_rows = backlink_rows_of(.link_pages, tp)
+                                            .ol_rows = outlink_rows_of(.link_pages, tp)
+                                            .MentionsRefreshOf(tp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // —— 链接目标消歧（PLAN-046）：选定候选才读盘导航；来源票据
+        //（uid/gen/key/body）复核，选取期切档或新输入 = 过期拒绝（零读
+        // 盘零导航）；取消零写。成功提交后的最近文件/链接行刷新与
+        // OpenWikiLink 成功支同款（同步读回 active == 目标）。
+        .AmbPick(cand) -> {
+            .amb_open = false
+            .amb_rows = []
+            var anc str = .amb_anchor
+            var t_uid int = .amb_uid
+            var t_gen int = .amb_gen
+            var t_key str = .amb_key
+            var t_body str = .amb_body
+            var t_path str = .store.active_path
+            var gok bool = true
+            if .store.active_uid != t_uid { gok = false }
+            if .store.sel_gen != t_gen { gok = false }
+            if .store.active_key != t_key { gok = false }
+            if .store.active_body != t_body { gok = false }
+            if !gok {
+                store.NavNote("链接目标选择已过期——请重新点击链接")
+                console_log("nav-amb: stale pick rejected")
+            } else {
+                if cand == t_path {
+                    store.NavCommit(t_uid, t_gen, t_key, t_body, cand, anc, t_body, "")
+                } else {
+                    var body2 str = ""
+                    var ver2 str = ""
+                    var dok bool = true
+                    try {
+                        var nraw str = read_source_versioned(cand).wait
+                        var npf = env_parse(nraw)
+                        if npf[0] == "ok" {
+                            body2 = npf[3]
+                            ver2 = npf[1]
+                        } else {
+                            dok = false
+                        }
+                    } catch (e) {
+                        dok = false
+                    }
+                    if !dok {
+                        store.NavNote("页面读取失败，请重试")
+                        console_log("nav-amb: read failed " + cand)
+                    } else {
+                        store.NavCommit(t_uid, t_gen, t_key, t_body, cand, anc, body2, ver2)
+                        if .store.active_path == cand {
+                            .recent_paths = push_recent(.recent_paths, cand)
+                            .RecentsPersist()
+                            .bl_rows = backlink_rows_of(.link_pages, cand)
+                            .ol_rows = outlink_rows_of(.link_pages, cand)
+                            .MentionsRefreshOf(cand)
+                        }
+                    }
+                }
+            }
+        }
+        .AmbCancel -> {
+            .amb_open = false
+            .amb_rows = []
+            console_log("nav-amb: cancelled")
         }
 
         // —— 标签索引重取共享口（PLAN-008 T-02；触发集 = 链接域 v5 同口
@@ -3922,7 +4478,9 @@ widget App {
                 var r str = ""
                 var ok bool = true
                 try {
-                    r = create_page(.store.create_target).wait
+                    // PLAN-046：悬空双链只出自 `.ad` 来源（Markdown 保留
+                    // 字面双链，不出导航）——按 AutoDown 格式建页。
+                    r = create_document(.store.create_target, "ad").wait
                 } catch (e) {
                     ok = false
                 }
@@ -3983,6 +4541,14 @@ widget App {
         .NewCancel -> {
             store.NewClose()
         }
+        // 格式选择（PLAN-046）：仅记显式选择，落盘在 NewGo。
+        .NewFmt(fmt) -> {
+            if fmt == "md" {
+                .new_fmt = "md"
+            } else {
+                .new_fmt = "ad"
+            }
+        }
         // NewGo 流（§2.3；CreateGo 四步流同构——back 半直承 PLAN-005）：
         // ①back 契约直调 create_page（try/catch 落 console——backend-
         //   offline 不炸；幂等守卫/清洗/模板/根落位全套在册）
@@ -3997,7 +4563,7 @@ widget App {
             var r str = ""
             var ok bool = true
             try {
-                r = create_page(.new_q).wait
+                r = create_document(.new_q, .new_fmt).wait
             } catch (e) {
                 ok = false
             }

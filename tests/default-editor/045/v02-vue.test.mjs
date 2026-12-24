@@ -33,7 +33,7 @@ const openApp = async () => {
   const tree = page.locator('.ash-scroll.w-56').first()
   await tree.getByText('wiki', { exact: true }).first().waitFor({ state: 'visible', timeout: 15000 })
   await tree.getByText('wiki', { exact: true }).first().click()
-  await tree.getByText('q', { exact: true }).first().click()
+  await tree.getByText('q.ad', { exact: true }).first().click()
   for (let till = Date.now() + 8000; Date.now() < till; ) {
     if (await page.locator('.cm-content').count()) break
     await page.waitForTimeout(20)

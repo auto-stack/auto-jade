@@ -1,0 +1,262 @@
+// back/document_catalog.at — PLAN-046 文档目录与链接归属。
+//
+// 工作区内 `.md` 与 `.ad` 的唯一判定点：文件类型、stem、候选目录与链接
+// 目标消歧都从这里出。只读零写面——不建页、不改写、不触碰磁盘内容。
+//
+// - 类型判定：文件名末尾的扩展名按 ASCII 不区分大小写识别（`.MD`/`.Ad`
+//   同为文档），展示与落盘保留原拼写；目录、`.ad.bak` 与其他扩展名不是
+//   文档。目录不在这里判断——调用方先看节点种类再看扩展名。
+// - 候选目录：fs.tree 同源遍历（忽略面/depth 钳制/walk 序与文件树一致），
+//   两种格式共用一份候选。
+// - 链接归属：显式目标（带扩展名或含目录段）按路径精确匹配；裸名沿用
+//   stem 精确 → 别名精确 → stem 折叠 → 别名折叠四级，取首个非空级的
+//   **全部**命中——恰一则确定，多解交还调用方消歧，绝不取遍历首项。
+//
+// 本件不依赖 wsys（wsys 依赖本件）：目录遍历以 fs.tree 的 JSON 为入参，
+// 路径解析留在 wsys。
+
+use util
+
+/// 文档扩展名："ad" / "md"；非文档 = ""。只看文件名末三字符，ASCII
+/// 折叠后比较（`x.ad.bak` → ""；`B.AD` → "ad"；`.md` 点文件非文档）。
+pub fn doc_ext_of(path str) str {
+    var segs = path.split("/")
+    var fname str = segs[segs.len() - 1]
+    var n int = fname.len()
+    if n < 4 {
+        return ""
+    }
+    var tail str = fname.slice(n - 3, n)
+    if !is_pure_ascii(tail) {
+        return ""
+    }
+    var l str = tail.lower()
+    if l == ".ad" {
+        return "ad"
+    }
+    if l == ".md" {
+        return "md"
+    }
+    return ""
+}
+
+/// 纯 ASCII 判定（wsys.is_pure_ascii 同构——char_at 码点扫描；末三字符
+/// 若落进多字节字符即读出 0，判非扩展名）。
+fn is_pure_ascii(s str) bool {
+    var i int = 0
+    var ok bool = true
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c < 1 {
+            ok = false
+        }
+        if c > 127 {
+            ok = false
+        }
+        i = i + 1
+    }
+    return ok
+}
+
+/// 是否文档路径（仅按扩展名；目录身份由调用方的节点种类决定）。
+pub fn is_document(path str) bool {
+    return doc_ext_of(path) != ""
+}
+
+/// 文档 stem：文件名去掉末尾文档扩展名（`wiki/A.MD` → "A"；`a.b.ad` →
+/// "a.b"）。非文档路径原样返回文件名。
+pub fn doc_stem_of(path str) str {
+    var segs = path.split("/")
+    var fname str = segs[segs.len() - 1]
+    if doc_ext_of(path) == "" {
+        return fname
+    }
+    var n int = fname.len()
+    var stem str = fname.slice(0, n - 3)
+    return stem
+}
+
+/// 目录段（"sub/A.md" → "sub/"；根档 → ""）。
+pub fn cat_dir_of(path str) str {
+    var segs = path.split("/")
+    if segs.len() < 2 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    var m int = segs.len() - 1
+    while i < m {
+        // ⚠ D-20②：列表元素先拷局部变量再拼接。
+        var seg str = segs[i]
+        out = out + seg + "/"
+        i = i + 1
+    }
+    return out
+}
+
+/// 目录条目：stem（去扩展名）、rel（工作区根相对路径，/ 分隔）、
+/// ext（"ad" / "md"——落盘与展示保留原拼写，此处为折叠后的格式名）。
+pub type DocPage = {
+    stem: str
+    rel: str
+    fmt: str
+}
+
+/// 文档目录：fs.tree JSON 的 file 节点中扩展名为文档者，walk 序 = fs.tree
+///（dirs-first + 名称 casefold，确定性）。点前缀目录（.trash/.auto-jade
+/// 等）由 fs.tree 的忽略面排除，内部数据目录不进目录。树 JSON 段标记法
+/// 同 wsys collect_ad_pages：file 节点为叶子，自身 `"kind":"file"` 落在
+/// 本段内；带引号壳的 id 用 split 法去壳。stem 为空的点文件不收。
+pub fn collect_documents_in_tree(tree_json str) List<DocPage> {
+    var pages List<DocPage> = []
+    var segs List<str> = tree_json.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        // ⚠ D-20②：列表元素先拷局部变量再调方法。
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var idq str = head[0]
+                var qparts = idq.split("\"")
+                if qparts.len() >= 2 {
+                    var rel str = qparts[1]
+                    var fx str = doc_ext_of(rel)
+                    if fx != "" {
+                        var stem str = doc_stem_of(rel)
+                        if stem != "" {
+                            pages.push(DocPage { stem: stem, rel: rel, fmt: fx })
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return pages
+}
+
+/// 候选去重追加（同一页经多条别名命中只列一次）。
+fn add_once(out List<str>, rel str) List<str> {
+    var seen bool = false
+    var i int = 0
+    while i < out.len() {
+        // ⚠ D-20②：列表元素先拷局部变量再比较。
+        var o str = out[i]
+        if o == rel {
+            seen = true
+        }
+        i = i + 1
+    }
+    if !seen {
+        out.push(rel)
+    }
+    return out
+}
+
+/// 链接目标 → 候选路径集（walk 序）。返回 0 项 = 缺失；1 项 = 确定；
+/// 多项 = 歧义（同优先级多解）。stems/aliases/rels 为目录的平行表。
+/// - 显式目标（带文档扩展名，或含 "/" 目录段）：带扩展名按工作区相对
+///   路径**精确**匹配（后缀大小写不折叠——`[[A.MD]]` 不命中 `A.md`）；
+///   只含目录段的裸名在该目录下按 stem 精确匹配。
+/// - 裸名：四级有序，取首个非空级的全部命中。
+pub fn resolve_candidates(stems List<str>, aliases List<List<str>>, rels List<str>, target str) List<str> {
+    var out List<str> = []
+    if target == "" {
+        return out
+    }
+    var tex str = doc_ext_of(target)
+    if tex != "" {
+        var e int = 0
+        while e < rels.len() {
+            // ⚠ D-20②：列表元素先拷局部变量再比较。
+            var rel str = rels[e]
+            if rel == target {
+                out = add_once(out, rel)
+            }
+            e = e + 1
+        }
+        return out
+    }
+    if target.contains("/") {
+        var tsegs = target.split("/")
+        var tstem str = tsegs[tsegs.len() - 1]
+        var tdir str = cat_dir_of(target)
+        var d int = 0
+        while d < rels.len() {
+            // ⚠ D-20②：列表元素先拷局部变量再比较。
+            var rel str = rels[d]
+            var st str = stems[d]
+            if cat_dir_of(rel) == tdir {
+                if st == tstem {
+                    out = add_once(out, rel)
+                }
+            }
+            d = d + 1
+        }
+        return out
+    }
+    // ① stem 精确
+    var i int = 0
+    while i < stems.len() {
+        // ⚠ D-20②：列表元素先拷局部变量再比较。
+        var s str = stems[i]
+        if s == target {
+            out = add_once(out, rels[i])
+        }
+        i = i + 1
+    }
+    if out.len() > 0 {
+        return out
+    }
+    // ② alias 精确
+    var p int = 0
+    while p < aliases.len() {
+        // ⚠ D-20②：嵌套列表元素先拷局部变量。
+        var als List<str> = aliases[p]
+        var a int = 0
+        while a < als.len() {
+            // ⚠ D-20②：列表元素先拷局部变量再比较。
+            var al str = als[a]
+            if al == target {
+                out = add_once(out, rels[p])
+            }
+            a = a + 1
+        }
+        p = p + 1
+    }
+    if out.len() > 0 {
+        return out
+    }
+    // ③ stem 折叠（两侧 to_lower——CJK 恒等）
+    var tl str = target.lower()
+    var i2 int = 0
+    while i2 < stems.len() {
+        // ⚠ D-20②：列表元素先拷局部变量再调方法。
+        var s2 str = stems[i2]
+        if s2.lower() == tl {
+            out = add_once(out, rels[i2])
+        }
+        i2 = i2 + 1
+    }
+    if out.len() > 0 {
+        return out
+    }
+    // ④ alias 折叠
+    var p2 int = 0
+    while p2 < aliases.len() {
+        // ⚠ D-20②：嵌套列表元素先拷局部变量。
+        var als2 List<str> = aliases[p2]
+        var a2 int = 0
+        while a2 < als2.len() {
+            // ⚠ D-20②：列表元素先拷局部变量再调方法。
+            var al2 str = als2[a2]
+            if al2.lower() == tl {
+                out = add_once(out, rels[p2])
+            }
+            a2 = a2 + 1
+        }
+        p2 = p2 + 1
+    }
+    return out
+}

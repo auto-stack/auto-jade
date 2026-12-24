@@ -97,10 +97,6 @@ export async function avDown() {
 export async function ensureAv(setId, files, opts = {}) {
   const want = files.map((f) => f.name).join('|')
   if (fs.existsSync(SESSION)) await avDown()
-  for (let till = Date.now() + 8000; Date.now() < till && windows().length; ) {
-    // a window of the previous session that was killed may still be mapped
-    await sleep(100)
-  }
   if (windowId()) {
     console.error(`[045] preparation missing: another AutoJade window is already on DISPLAY=${DISPLAY}; close it first`)
     process.exit(3)

@@ -34,7 +34,6 @@ process.env.AUTO_OPEN_PATH = X
 process.env.AUTO_JADE_DATA_DIR = data
 process.env.AUTO_JADE_DRAFT_ROOTS = data
 process.env.AUTO_SAVE_PATH = recovered
-const sleep = (ms) => new Promise((res) => setTimeout(res, ms))
 
 // Session 1: edit the outside file, then the process is killed.
 const s1 = await ensureAv('v03-av', [], { ws })
@@ -51,7 +50,8 @@ const first = await drive(s1, [
   { op: 'kill9', name: 'crash' },
 ], '045-v03-av-crash')
 const byName = (n) => first.steps.find((s) => s.name === n)
-for (let i = 0; i < 20 && windows().length; i++) await sleep(150)
+// SIGKILL needs a moment before the X server unmaps the window.
+for (let i = 0; i < 10 && windows().length; i++) await new Promise((res) => setTimeout(res, 120))
 r.eq(windows().length, 0, 'crash: the window is gone')
 r.eq(byName('crash')?.killed, true, 'crash: the process was killed, not asked to quit')
 r.eq(buf(byName('checkpoint')?.drafts?.[0]?.body), EDITED, 'protect: the edit reached a checkpoint')
@@ -78,7 +78,7 @@ const second = await drive(s2, [
   { op: 'click', x: 121, y: 16, settle: 0.6, name: 'view-menu' },
   { op: 'click', x: 168, y: 328, settle: 0.8, name: 'recover-menu' },
   { op: 'shot', name: '045-v03-av-panel' },
-  { op: 'click', x: 426, y: 468, settle: 0.9, name: 'recover-copy' },
+  { op: 'click', x: 426, y: 433, settle: 0.9, name: 'recover-copy' },
   { op: 'click', x: 600, y: 300, settle: 0.3 },
   { op: 'key', keys: ['s+ctrl'], name: 'save-copy' },
   { op: 'waitbytes', path: recovered, b64: EDITED.toString('base64'), timeout: 8.0, name: 'copy-saved' },

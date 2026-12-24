@@ -31,6 +31,12 @@ export async function ensureVue(setId, files, opts = {}) {
   fs.mkdirSync(path.join(ws, 'wiki'), { recursive: true })
   for (const f of files) fs.writeFileSync(path.join(ws, 'wiki', f.name), f.bytes)
 
+  // A server left behind by an earlier run must never be mistaken for this
+  // session's (it would answer with another workspace and environment).
+  const taken = (port) => (spawnSync('ss', ['-ltnH', `sport = :${port}`], { encoding: 'utf8' }).stdout ?? '').trim().length > 0
+  if (taken(BACK_PORT) || taken(FRONT_PORT)) {
+    missing(`port ${BACK_PORT}/${FRONT_PORT} is already in use by a leftover server`, 'stop it and run again')
+  }
   const backLog = path.join(RUNTIME, `vue-${setId}-back.log`)
   const back = spawn(bin, [], { env: { ...process.env, AUTO_JADE_WORKSPACE: ws, AUTO_HTTP_PORT: String(BACK_PORT) }, stdio: ['ignore', 'pipe', 'pipe'] })
   back.stdout.on('data', (d) => fs.appendFileSync(backLog, d))

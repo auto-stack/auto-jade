@@ -15,22 +15,8 @@
 //     双轨合法消费面——PLAN-081 T-06 结论沿用：合并根状态裸读仅 vm
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
+use doc_format: strip_doc_ext
 use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
-
-// ".ad" 后缀剥离（tab 标题 = path 末段去扩展）。⚠ split 法（T-03 实勘）：
-// length+slice 在 CJK heap 串上字节/字符错位（.length 字节语义）——
-// ends_with 判定 + split(".ad")[0] 剥尾（文件名内嵌 ".ad" 病理形态不支
-// 持——与 wsys stem 同限）。【PLAN-031 T-01 勘注 2026-09-30：现役工具链
-// .length/.char_at 已为字符（标量）语义（auto-lang PLAN-055，探针
-// "中中".length=2 实证）——split 法保留（行为等价且免 slice 语义纠缠），
-// 字节面需求走 fs.size（back 侧）；本注释历史形态不抹】。
-fn strip_ad(path str) str {
-    if path.ends_with(".ad") {
-        var parts = path.split(".ad")
-        return parts[0]
-    }
-    return path
-}
 
 // PLAN-044 envelope parser.  Backend envelopes are:
 //   status \n version \n note \n content   (content is raw and may contain \n)
@@ -571,7 +557,7 @@ store EditorStore {
                         .tabs.push({
                             key: path,
                             path: path,
-                            title: strip_ad(path),
+                            title: strip_doc_ext(path),
                             body: body,
                             original_body: body,
                             disk_version: ver,
@@ -869,7 +855,7 @@ store EditorStore {
                     if k >= 0 {
                         .tabs[k].path = copy_path
                         .tabs[k].key = copy_path
-                        .tabs[k].title = strip_ad(copy_path)
+                        .tabs[k].title = strip_doc_ext(copy_path)
                         .tabs[k].original_body = local_body
                         .tabs[k].disk_version = ver
                         .tabs[k].lc_review = false
@@ -903,7 +889,7 @@ store EditorStore {
                         if k2 >= 0 {
                             .tabs[k2].path = copy_path
                             .tabs[k2].key = copy_path
-                            .tabs[k2].title = strip_ad(copy_path)
+                            .tabs[k2].title = strip_doc_ext(copy_path)
                             .tabs[k2].original_body = local_body
                             .tabs[k2].disk_version = ver
                             .tabs[k2].lc_review = false
@@ -991,7 +977,7 @@ store EditorStore {
                             if checking_copy {
                                 .tabs[k].path = cp
                                 .tabs[k].key = cp
-                                .tabs[k].title = strip_ad(cp)
+                                .tabs[k].title = strip_doc_ext(cp)
                             }
                             .tabs[k].original_body = content
                             .tabs[k].disk_version = ver
@@ -1501,7 +1487,7 @@ store EditorStore {
                                         if save_path != .tabs[k].path {
                                             .tabs[k].path = save_path
                                             .tabs[k].key = save_path
-                                            .tabs[k].title = strip_ad(save_path)
+                                            .tabs[k].title = strip_doc_ext(save_path)
                                             .tabs[k].lc_review = false
                                         }
                                         .tabs[k].original_body = save_body
@@ -2604,7 +2590,7 @@ store EditorStore {
                     .tabs.push({
                         key: path,
                         path: path,
-                        title: strip_ad(path),
+                        title: strip_doc_ext(path),
                         body: body2,
                         original_body: body2,
                         disk_version: version2,
@@ -2989,7 +2975,7 @@ store EditorStore {
                             if .tabs[f].path == po {
                                 .tabs[f].path = pn
                                 .tabs[f].key = pn
-                                .tabs[f].title = strip_ad(pn)
+                                .tabs[f].title = strip_doc_ext(pn)
                                 moved = true
                             }
                         }
@@ -3174,17 +3160,18 @@ store EditorStore {
                 if .tabs[i].path == old_path {
                     .tabs[i].path = new_path
                     .tabs[i].key = new_path
-                    .tabs[i].title = strip_ad(new_path)
+                    .tabs[i].title = strip_doc_ext(new_path)
                 }
                 i = i + 1
             }
             if .active_path == old_path {
                 .active_path = new_path
                 .active_key = new_path
-                .active_title = strip_ad(new_path)
+                .active_title = strip_doc_ext(new_path)
             }
             console_log("renamed: " + old_path + " -> " + new_path)
             .console = console_lines()
         }
     }
 }
+
