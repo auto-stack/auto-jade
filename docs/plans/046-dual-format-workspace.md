@@ -4,7 +4,7 @@ status: executing
 feature_name: 统一 Markdown 和 AutoDown 文件识别与链接归属
 author: [codex]
 created_at: 2026-12-22T08:09:20Z
-updated_at: 2026-12-24T15:48:20Z
+updated_at: 2026-12-24T16:12:00Z
 plan_revision: 2
 current_step: 3
 total_steps: 5
@@ -142,7 +142,8 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
   **未覆盖与限制（如实保留）**
 
-  - **原生 AV 轨未验证，预览点击无通道**：auto-ui 的原生只读渲染（`autodown_render.rs`）把链接画成纯文本，`autodown` 元件不发 `open-doc-link`/`open-wiki-link`；本案只在 Vue 轨打通并实测了预览点击导航。原生轨的树/标签/状态栏/分格式新建/消歧弹层也没有本案定向用例。§6 要求原生与 Vue 分别验证，这一半未满足。
+  - **原生 AV 轨未验证，预览点击无通道**：auto-ui 的原生只读渲染把段落作为整段 `View::Rich` 绘制，链接是纯文本、没有逐 span 的点击目标，`autodown` 元件不发 `open-doc-link`/`open-wiki-link`；补它要改 View 模型与富文本渲染器的命中测试（auto-ui 运行时），不在本案给 auto-ui 的分工内。本案只在 Vue 轨打通并实测了预览点击导航。原生轨的树/标签/状态栏/分格式新建/消歧弹层也没有本案定向用例。§6 要求原生与 Vue 分别验证，这一半未满足。
+  - 原生轨尝试记录（2026-12-25，未成立）：用 043 的 XTest 驱动在 `:99` 启动原生窗口成功，树行显示 `dir.ad`（目录图标）与 `A.ad`/`A.md`/`B.AD`/`x.ad.bak`（截图 `plan-artifacts/plan-046/evidence/shots/native-tree-*.png`，仅作目视证据，不计通过）；但本机窗口为 2 倍缩放、位于 (28, 98)、大于虚拟屏，与早先会话的 1100×750 原点窗口不同，XTest 点击（含菜单栏对照）均未送达，用例撤下。
   - 显式路径后缀精确匹配；大小写不敏感卷未实测。相对链接 href 不做百分号解码。`.md` 页的标准链接不进 `link_index`。改名/提及转换/回收站/受检生命周期仍只处理 `.ad`（归 047）。
 
   **待决策**（需用户裁定后才能继续）
