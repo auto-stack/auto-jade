@@ -26,12 +26,13 @@
 | --- | --- | --- | --- | --- |
 | auto-jade | `codex/jade-046-dual-format-workspace` | `63b5abe`（main，含 044） | **`e78c729`**（11 提交：`69a377b`→`e78c729`） | 干净 |
 | auto-down | `plan-046-dev` | `c4c9e89`（master） | **`9805c15`**（`1f95f33` + `9805c15`） | 干净 |
-| auto-ui | `plan-046-ui` | `808a8d9b`（master） | **`defea55f`**（`1481582e` + `defea55f`） | 干净 |
+| auto-ui | `plan-046-ui` | `808a8d9b`（master） | **`defea55f`**（`1481582e` + `defea55f`）；后续跟进 **`623c6138`**（见 O-1，§2 注） | 干净 |
 | auto-lang / auto-web / auto-parser | 只读依赖 | `86254de` / `f5ea253` / `c72274c` | 无改动（diff 为空） | — |
 
 - 提交链与 §9 回执一致：auto-jade `69a377b`（catalog+歧义+新建）→ `d6eb544`（预览格式与链接路由）→ `80ba7a6`/`b04f47c`（V-01/V-02 用例与 candidates 恒发）→ `6e3c740`/`c848e0c`/`7d7d1fa`（规范与回执）→ `30aa819`/`840fa17`（AV 用例）→ `2d62b16`（裁定记录）→ `e78c729`（原生预览点击 AV 用例）。
 - 语义基线：PLAN-046 r2（`docs/plans/046-dual-format-workspace.md`）§5–§7，含 2026-12-25 用户裁定（原生预览链接点击归本案供给）。
 - 制备物身份（mtime 核对，2026-12-24/25 时间线）：生成后端 `auto-jade-56082d47-back`（12-24 23:34:20）晚于最晚 back 源 `wsys.at`（23:34:11）；`gen/front/vue/src/App.vue`（23:44:53）晚于 `app.at`（23:44:21）；`auto-ui-tool`（12-25 01:08:21，plan-artifacts/target-ui）晚于 auto-ui 末提交 `defea55f`（01:06:30）；末提交 `e78c729`（01:23:12）仅补 AV 用例与文档。`lib/backend.mjs:30` 对早于 `src/back/*.at` 的二进制以具名 preparation failure 拒绝——测试体内无编译路径（§3.5）。
+- **auto-ui 跟进提交 `623c6138`**（O-1 关闭，复审同日核验）：父提交 `defea55f`，diff 恰为 `crates/auto-ui-runtime/src/ui/autodown_render.rs` 删除 13 行（`mod zz_probe046` 调试探针模块，仅 eprintln、零断言），无其他改动，树干净；属 test-only 删除、无行为面。本审复跑定向单测 `cargo test -p auto-ui-runtime --features autodown,ace-bridge --lib -- plan046 test_rich_on_link` → 8/8 通过，过滤池由 1597 降为 1596（恰少探针一个）。**auto-ui 的合并候选 = `623c6138`**（内容与受审 `defea55f` 一致，仅去探针）。
 
 ## 3. 验收 → 证据映射
 
@@ -100,7 +101,7 @@
 - **最小后续**：T-05 沉淀规范/路线时同步改三处措辞（如「原生预览点击已由本案在 auto-ui 运行时供给并验证（v03/v04/v05-av）；原生侧差异=双链显示为目标名、弹层出现即点被丢弃」），保留仍然成立的限制（大小写不敏感卷、百分号解码、047 批量操作）。纯文档提交，无需重取任何用例证据；不改则 AC-05 可追溯性不成立，不得归档。
 
 ### 非阻断观察
-- **O-1**（low · auto-ui 卫生）：`crates/auto-ui-runtime/src/ui/autodown_render.rs` 末尾提交了调试探针 `mod zz_probe046 { #[test] fn probe() … }`（仅 eprintln、零断言恒过，feature=autodown 门控）。建议 auto-ui 侧后续提交删除；不影响本案验收（通道供给本体有 8 个真断言单测覆盖）。
+- **O-1**（low · auto-ui 卫生）——**已关闭（2026-12-25 复审核验）**：原发现为 `crates/auto-ui-runtime/src/ui/autodown_render.rs` 末尾提交的调试探针 `mod zz_probe046 { #[test] fn probe() … }`（仅 eprintln、零断言恒过，feature=autodown 门控），建议后续提交删除。auto-ui `623c6138`（父 `defea55f`）已删除该模块（恰 13 行、无其他改动，test-only）；本审复跑定向单测 8/8 通过、过滤池 1597→1596，行为面零变化。**auto-ui 合并候选更新为 `623c6138`**。
 - **O-2**（low · 仅显示）：`src/front/app.at` `new_path_preview` 以 `title_to_path(title).split(".ad")[0]` 取 stem——标题含 `.ad`（如 `X.ad Y`）时弹层预览名（`X.md`）与权威落盘名（`X.ad Y.md`）漂移。后端排他创建为准，无写风险；后端注释已声明「漂移=观感非正确性」。
 - **O-3**（low · 边角）：`.md` 预览纯 `#anchor` 链接经 `rel_link_target` 归 kind `self` 且锚丢弃（回到本文顶部），`b.md#sec` 形锚点已保留并有断言。V-01..V-03 未涉此形；留为已声明边界即可。
 - **O-4**（low · 交接备注）：`collect_ad_pages` 经统一目录后也收纳大写 `.AD`（基点仅 `ends_with(".ad")` 小写）——与 AC-01 全入口一致识别一致、属计划本意；但「lifecycle 改写行为逐字节不变」仅在纯小写 `.ad` 库成立，且无新用例断言 `B.AD` 在批量改写面的参与。PLAN-047 动 `rewrite_links`/`lifecycle` 时应把此扩大面纳入预检。
@@ -114,5 +115,5 @@
 
 ## 7. 冻结文档增量与待办门
 - **冻结增量**（受审提交内）：`docs/specs/name-search.md` §5（SD-01，判定单点/共享目录/`ext` 字段/显示/排他新建——与实现一致）、`docs/specs/wiki-link-navigation.md` §5（SD-0201，显式/四级/候选响应/消歧/相对链接/两文法/缺失——规则与实现一致，仅末行「未验证」句失效=F-1）、`docs/ARCHITECTURE.md` PLAN-046 段（同上 F-1）、路线表 plan-046 行（F-1）、`tests/default-editor/046/`（README+cases.json+10 案）。`supersedes_spec_components` 与实际相符，无 legacy `specs.json` 写入，`new_spec_components` 为空属实。
-- **merge（T-05）待办门**：① F-1 三处文档更正（文档提交）；② 在 044 后合入并记录合并路径；③ 归档、路线行置已归档 5/5、关闭回执；④ 045 接打开流程、047 消费改写范围与 O-4 备注的交接。
+- **merge（T-05）待办门**：① F-1 三处文档更正（文档提交）；② 在 044 后合入并记录合并路径（auto-jade 候选 `e78c729` + 本审文档提交；auto-down 候选 `9805c15`；**auto-ui 候选 `623c6138`**，内容与受审 `defea55f` 一致仅去探针）；③ 归档、路线行置已归档 5/5、关闭回执；④ 045 接打开流程、047 消费改写范围与 O-4 备注的交接。
 - 本审提交：`docs/reviews/PLAN-046-review.md`（documentation-only 提交）。
