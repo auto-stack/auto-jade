@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-045
-status: executing
+status: reviewed
 feature_name: 消除标签竞态，按已保存修订结算草稿
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-25T02:05:00Z
+updated_at: 2026-12-25T03:00:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-043, PLAN-044]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -101,7 +101,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 核对 043 原文修订和 044 版本结果，在 `.Open`、`.Save` 和回调引入稳定身份及去重，加入 A/B/C 可控调度。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 统一 `QuitSaveClose` 与正常保存，在 `d_settle` 实施双端上界并验证真实关窗。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 落地库外草稿与 v1 兼容，重启验收跨代、损坏和拒写路径。046 合入后由实施者更新基线，核对调用点再提交复审。
-- [ ] T-04（review · 依赖 T-03 · AC-04）在含 046 的主线上核对选定路径交给 `.Open` 后的身份一致性。按 §6 独立复核本案，冲突修复返回 work，失效的本案证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）在含 046 的主线上核对选定路径交给 `.Open` 后的身份一致性。按 §6 独立复核本案，冲突修复返回 work，失效的本案证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）在 046 后合入，向 047 交付标签身份、检查点状态和待核验保护的实际版本与回执。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
@@ -126,6 +126,8 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 - 2026-12-25 · `stage: work` · PLAN-045 r2 · `outcome: execution_done`（纳入 046 后的基线）· `next: review`（T-04 终审）。046 已合入 main `7568cff`（归档 `docs/plans/archived/046-dual-format-workspace.md`）；main 并入本分支，调用点对齐：`.Open` 仍是树/链接/今日笔记/打开各口的唯一入口（`app.at` 四处 `store.Open`），树行、正文链接（`on "open-wiki-link": .OpenWikiLink`）与快速打开选定的路径都直接交给 `store.Open`，身份折叠在其后生效，`.Open` 内未再实现格式解析；标签标题改用 046 的 `strip_doc_ext`；`api.at` 在 046 的 `create_document_impl` 之上带 `draft_alloc_ext`。冲突仅 `.gitignore`、`api.at` 导入行、`editor_store.at` 被保存链取代的旧 `.Save`/`.QuitSaveClose`（取本案）。auto-ui 依赖提交变基到 auto-ui master `918d2648`（含 046 的 `623c6138`）后为 `313ec2cb`，工具按此重建。合并提交 `74512de`。
   - **对齐后重取**（机器另有构建，负载 4~9）：无头 5/5（65/65、68/68、44/44、35/35、50/50）；桌面 4/4——`045-v02-av` 14/14（本体 4425 ms）、`045-v03-av` 18/18（7410 ms）、`045-v02-vue` 16/16（7448 ms）、`045-v03-vue` 17/17（4619 ms）。首轮重跑失败的原因是上一次超时运行遗留的 Vite/后端进程占着测试端口（后续用例连到旧服务）以及 046 树行改为带扩展名显示、恢复行少一行高度导致的选择器/坐标失效；已修（会话库端口被占时具名失败，不再复用旧服务）。负载 9 时曾测得 9630/9683 ms，仍 ≤10 s。
+
+- 2026-12-25 · `stage: review` · PLAN-045 r2 · `outcome: pass` · `review_scope: final` · `next: merge`（T-05）。独立终审上下文（与实现、预审分离）在 auto-jade `0785af0`（实现止于合并提交 `74512de`，其后两提交仅文档）与 auto-ui `313ec2cb` 上完成，正式评审 [PLAN-045-review.md](../../reviews/PLAN-045-review.md)（评审提交 `e3b3493`，仅文档），两树干净。评审自跑：无头 5/5、桌面 4/4（本体最大 7417 ms，均 ≤10 s），另以两项探针（16/16、24/24）复核 AC-01 与 AC-02/AC-03；制备物按时间晚于源码核对。AC-01、AC-02、AC-03 通过；预审 F-01~F-03 确认关闭。四项观察（O-1 auto-ui 改动无本地单测，“未声明处理器的窗口照旧关闭”分支只有代码审读；O-2 上一条预审回执对 `c7200b7` 的归属不够精确——该提交相对 `405cc68` 在 `editor_store.at` 的实现增量是 F-03 两处 `sending` 门与删除不可达分支，F-01/F-02 的双端上界与激活让回自 `dd1bae4` 起已在，`c7200b7` 为二者补的是回归断言；O-3 结算列目录与账面清理之间落地的检查点仍可能留下一条安全方向的活记录；O-4 Vue 轨保存在途时“保留草稿并关闭”要等保存落地，为既有形态）均不阻断。仅余 T-05 merge：归档、规范链接、路线与架构范围、auto-ui 依赖折叠、关闭回执。
 
 ## 10. 待澄清事项
 
