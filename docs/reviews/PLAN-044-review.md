@@ -2,8 +2,8 @@
 
 - plan_id: PLAN-044 · plan_revision: 2 · feature_name: 实现版本检查、原子保存和外改冲突处理
 - review_scope: **final**
-- verdict: **needs_fix**（2 条可复现/可核实缺陷：F-01、F-02；unaffected 主路径证据采信，见 §5）
-- 审阅日期：2026-12-24
+- verdict: **pass**（聚焦重审，见 §7；原 needs_fix F-01/F-02 已关闭并保留 §5 历史）
+- 审阅日期：2026-12-24（初审判定 needs_fix；同日聚焦重审判定 pass）
 
 ## 1. 审阅者与边界
 
@@ -91,6 +91,17 @@
 ## 6. 剩余限制与关闭门
 
 - 未实测平台：macOS/Windows 条件替换与目录同步、网络盘、符号链接/非普通文件路径；代码显式返回 `unsupported` 或拒绝原地写，能力表与回执已如实保留，不签署未验证能力（非阻断）。
-- **T-04 重审**：修复 F-01/F-02 后需重新复审（本 verdict 绑定 `24582a0`，修复提交将产生新受审提交；受影响证据重取后更新本文或新 Review 记录）。
-- **T-05 merge**：归档/合并、规范沉淀、路线/证据链接与关闭回执仍由 T-05 负责；本审未合并、未归档。
-- 本审提交：`docs/reviews/PLAN-044-review.md`（文档提交，见本分支后续 commit；实现 `reviewed_commit` 保持 `24582a0`）。
+- 本审提交：`docs/reviews/PLAN-044-review.md`（初审判定绑定 `24582a0`；聚焦重审见 §7）。
+
+## 7. 聚焦重审（2026-12-24，修复后）
+
+- **范围**：仅复核修复提交 `859f020`（`fix(plan-044): close review F-01/F-02 and strengthen targeted cases`）相对原受审 `24582a0` 的差值、Plan/回执文档提交 `b7691fa`，以及修复后重取的 `plan-artifacts/plan-044/` 证据与 `tests/default-editor/044/` 断言。未修改实现/测试，未运行长套件/桌面套件；本会话产品测试 **NOT RUN**，使用 18:31–18:32 最新已提交证据（`editor-check-044-headless-repair.log`、`editor-check-044-desktop-repair.log`、`evidence/results/*.json`）核对。
+- **基线**：auto-jade 当前 HEAD `b7691fa`（修复实现 `859f020`；树干净），auto-lang `0da6e29fa9` 未变；前端生成物 `gen/front/vue/src/stores/useEditorStore.ts` mtime 18:28:04 晚于 `editor_store.at` 18:24:44 / `app.at` 18:27:48，且包含 `conflict_recheck_path`（10 处）；后端源未在修复中改动，沿用已绑定预构建二进制。
+- **F-01 关闭核验**：
+  - 差值确认：`tests/default-editor/044/v01-backend.test.mjs` 删除恒假 `if (f.name.includes('updated_at'))` 分支；新增显式样本（取 042 带 frontmatter 页，在 `---\n` 后插入 `updated_at: 2026-08-27T00:40:36\n`，在标题处插入 X），无条件断言 `read_source_versioned` 整字节往返、保存后磁盘 = 原文 + X、`updated_at:` 行出现恰一次且逐字节不变、重开后时间戳保持、无临时残留；并对每个 042 夹具无条件断言原始源码保存不会凭空引入 `updated_at:` 键。
+  - 证据：`044-v01-backend` **813/813**（658 ms），原断言数 761 → 813，符合新增断言量；无跳过/条件分支。
+- **F-02 关闭核验**：
+  - 差值确认：`editor_store.at` 新增 `conflict_recheck_path`；`ConflictSaveCopy` 的 `unknown` 分支写入副本路径并在 note 保留副本路径/恢复线索，成功/`no-change` 与新的普通保存冲突均清空该字段；`ConflictRecheck` 以该路径为读取目标（为空时回退原路径），仅在副本内容与本地缓冲一致时切换 tab 路径/键/标题/版本、清 `lc_review`（并只按既有修订条件结算草稿）；副本缺失/不同/读失败时保持弹窗、`lc_review`、脏标、草稿与当前 tab 路径。`app.at` 仅移除 `.ConflictSaveCopy` 中重复的输入同步（`oninput` 已维护输入态），不改变排他 create 请求语义。
+  - 证据：`044-v01-store` 新增 5b 正反例（原路径被改为与本地一致仍不得被当作核验；副本缺失时弹窗/`lc_review`/脏标/tab/草稿全保持；副本实际存在后才核验通过并切换）**104/104**（215 ms），覆盖上述不变量；代码审读与生成 Vue 文件一致。
+- **回归与耗时**：修复后 `--plan 044` 无头 **4/4**（104/104 215 ms、813/813 658 ms、27/27 854 ms、63/63 5575 ms）；`--desktop-only` **4/4**（25/25 6912 ms、12/12 7228 ms、30/30 4231 ms、16/16 4817 ms）。8 案本体最大 **7.228 s ≤10 s**；AV 准备 10.058/10.044 s、Vue 准备 0.289/0.292 s 单列不计本体。`cases.json` 期望断言已对齐（104/813/27/63/25/12/30/16）。未运行全量套件，无证据表明回归。
+- **重审结论**：F-01、F-02 均已实际关闭，无新增 finding；O-1/O-2 随修复关闭，O-3 保留为已声明限制。AC-01..AC-04 通过；Plan 可置 `reviewed` / `current_step: 4`、勾选 T-04，仅余 T-05 merge/归档/规范/路线与关闭回执。本聚焦重审 verdict：**pass**。

@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-044
-status: execution_done
+status: reviewed
 feature_name: 实现版本检查、原子保存和外改冲突处理
 author: [codex]
 created_at: 2026-12-22T08:08:22Z
-updated_at: 2026-12-24T10:45:00Z
+updated_at: 2026-12-24T11:00:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-041]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -99,11 +99,12 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-lang、auto-jade 核对 041 的 AV 与 Vue 实际 Rust 后端，交付平台能力表、版本读写及排他新建约定。V-01 的应用验证随 T-02 完成。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 接入 043 原文与版本读写，auto-ui 接冲突界面。用 042 固定样本完成 V-01、V-02，保留禁写退路。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-lang 对真实后端执行定点并发与中断，复开核对字节、权限及残留。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）在含 043 的主线合入版本读写，记录接口、实际提交和证据，通知 046 接安全新建、045 从 T-01 开工。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-24 · `stage: review` · PLAN-044 r2 · `outcome: pass` · `review_scope: final`（聚焦重审）· `next: merge`（T-05）。同一独立终审上下文复核修复提交 `859f020`（原受审 `24582a0`；当前 HEAD `b7691fa` 含修复与 Plan 回执），两树干净；正式评审 [PLAN-044-review.md](../reviews/PLAN-044-review.md) §7。本会话仅检查 `git diff 24582a0..859f020`、最新 18:31–18:32 证据与断言，未重跑长/桌面套件（产品测试本会话 NOT RUN，复用最新修复证据）。**F-01 关闭**：显式 `updated_at` 样本与无条件整字节/时间戳行断言加入 `044-v01-backend`（813/813，658 ms），原恒假分支删除；**F-02 关闭**：`conflict_recheck_path` 指向副本路径，副本未确认前保持弹窗/`lc_review`/脏标/草稿与原 tab，仅副本确认后切换，`044-v01-store` 正反例 104/104（215 ms）。无头 4/4 + 桌面 4/4 全过，本体最大 7228 ms（均 ≤10 s）；制备物时间戳与生成 Vue 均晚于修复源，后端未改。AC-01..AC-04 通过；无新增 finding，O-3 保留为已声明限制。仅余 T-05 merge/归档/规范/路线与关闭回执（AC-05）。
 
 - 2026-12-24 · `stage: work` · PLAN-044 r2 · `outcome: repaired` · `next: review`（T-04 聚焦重审）。修复终审 F-01/F-02，重开 T-02 已完成。
 
