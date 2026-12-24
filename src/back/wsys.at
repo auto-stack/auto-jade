@@ -25,6 +25,10 @@ pub fn root_dir() str {
     return root
 }
 
+pub fn resolve_path(path str) str {
+    return resolve(path)
+}
+
 /// 路径归一：相对路径（树行 id 等）拼工作区根；绝对路径（盘符/根斜杠）
 /// 直通。VM 渲染期进程 CWD 会切到 src/front（automan 注记），相对路径
 /// 绝不能裸用。

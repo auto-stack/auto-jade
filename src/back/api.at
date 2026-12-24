@@ -26,6 +26,7 @@
 use wsys: create_dir_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
 use drafts: d_alloc, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl
+use versioned_save: read_source_versioned_impl, write_source_versioned_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -73,12 +74,32 @@ pub fn source_state(path str) str {
     return source_state_of(path)
 }
 
-/// 写 wiki 文档（back 侧保留磁盘 frontmatter 原文 + 拼入新 body；无
-/// frontmatter 文件 = 新建直写 body）
+/// 读文档**完整原文 + 版本**（PLAN-044）：一个请求同时取得完整原文、文件
+/// 身份与内容指纹。信封四段：status / version / note / content（content
+/// 原样保留换行与空字节序）。保存前必须持有该请求返回的 version。
+/// POST /api/read_source_versioned
+#[api(method = "POST", path = "/api/read_source_versioned")]
+pub fn read_source_versioned(path str) str {
+    return read_source_versioned_impl(path)
+}
+
+/// 版本化保存（PLAN-044）：`mode = "replace"` 要求 expected_version 与磁盘
+/// 一致，同目录独占临时文件 + 完整写 + 同步 + 原子替换 + 读回；`mode =
+/// "create"` 仅排他新建，目标已存在拒绝覆盖。status: saved / no-change /
+/// conflict / exists / missing / unsupported / failed / unknown /
+/// conflict-binary / conflict-unknown。
+/// POST /api/write_source_versioned
+#[api(method = "POST", path = "/api/write_source_versioned")]
+pub fn write_source_versioned(path str, expected_version str, body str, mode str) str {
+    return write_source_versioned_impl(path, expected_version, body, mode)
+}
+
+/// 兼容读取：旧写接口保留签名但不再允许绕过版本门落盘（PLAN-044）。
+/// 正常编辑保存一律走 `write_source_versioned`。
 /// POST /api/write_wiki
 #[api(method = "POST", path = "/api/write_wiki")]
 pub fn write_wiki(path str, body str) bool {
-    return write_body(path, body)
+    return false
 }
 
 /// 路径存在性（目录节点不命中 → 静默忽略语义）

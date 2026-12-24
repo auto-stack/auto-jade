@@ -15,7 +15,7 @@
 //     双轨合法消费面——PLAN-081 T-06 结论沿用：合并根状态裸读仅 vm
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
-use back.api: read_source, source_state, write_wiki, exists, env_str, draft_begin, draft_alloc, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
+use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, draft_begin, draft_alloc, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
 
 // ".ad" 后缀剥离（tab 标题 = path 末段去扩展）。⚠ split 法（T-03 实勘）：
 // length+slice 在 CJK heap 串上字节/字符错位（.length 字节语义）——
@@ -30,6 +30,38 @@ fn strip_ad(path str) str {
         return parts[0]
     }
     return path
+}
+
+// PLAN-044 envelope parser.  Backend envelopes are:
+//   status \n version \n note \n content   (content is raw and may contain \n)
+// Returns [status, version, note, content]; missing fields become "".
+fn env_parse(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var at int = -1
+        var k int = 0
+        while k < rest.len() {
+            if rest.substr(k, 1) == "\n" {
+                if at < 0 {
+                    at = k
+                    k = rest.len()
+                }
+            }
+            k = k + 1
+        }
+        if at < 0 {
+            out.push(rest)
+            rest = ""
+        } else {
+            out.push(rest.substr(0, at))
+            rest = rest.substr(at + 1, rest.len() - at - 1)
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
 }
 
 // 受影响域包含判定（lp1 记录域解析伴生件——PLAN-032 T-03）：items 表内
@@ -336,6 +368,22 @@ store EditorStore {
         var preview_dropped int = 0
         var edits_refused int = 0
         var writes_refused int = 0
+        // —— PLAN-044 外部修改冲突与另存副本。冲突只呈现选择，不改缓冲、
+        // 不清脏、不结算草稿；另存副本仅排他新建。unknown = 替换后校验
+        // 不明，保留草稿与恢复线索并标记 lc_review，禁止无条件重试。----
+        var conflict_open bool = false
+        var conflict_kind str = ""
+        var conflict_uid int = 0
+        var conflict_path str = ""
+        var conflict_disk_version str = ""
+        var conflict_disk_body str = ""
+        var conflict_local_body str = ""
+        var conflict_note str = ""
+        var conflict_recheck bool = false
+        var conflict_saved_doc str = ""
+        var conflict_saved_seq int = 0
+        var conflict_saved_erev int = 0
+        var conflict_copy_path str = ""
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -363,9 +411,10 @@ store EditorStore {
         DelDirOpen, DelDirClose, RenDirOpen, RenDirClose,
         MoveDirOpen, MoveDirClose,
         WsWarn(str),
-        NavCommit(int, int, str, str, str, str, str), NavNote(str),
+        NavCommit(int, int, str, str, str, str, str, str), NavNote(str),
         LcGate(str), LcDrift(str), LcResolve(str), LcBlockCancel,
         SrcEdit(str), SrcMode(str), PreviewFail(str, int, str), PreviewShown(str, int),
+        ConflictCopyEdit(str), ConflictSaveCopy, ConflictCancel, ConflictReload, ConflictRecheck,
     }
 
     on {
@@ -404,24 +453,31 @@ store EditorStore {
             }
             if found < 0 {
                 if exists(path).wait {
-                    // PLAN-043：读完整原文。先问可读状态——非 UTF-8 文件读回
-                    // 的是空串而非内容，必须显式只读并说明原因，不得当作空文档。
+                    // PLAN-044：一次版本化读取同时取得完整原文与磁盘版本。
+                    // 只有 status=ok 才可编辑保存；undecodable 只读并说明原因；
+                    // 其余失败保持拒绝，不把空串当空文档。
                     var body str = ""
+                    var ver str = ""
                     var ok bool = true
                     var ro str = ""
                     try {
-                        var st str = source_state(path).wait
+                        var raw str = read_source_versioned(path).wait
+                        var pf = env_parse(raw)
+                        var st str = pf[0]
+                        ver = pf[1]
                         if st == "ok" {
-                            body = read_source(path).wait
+                            body = pf[3]
                         } else {
                             if st == "undecodable" {
                                 ro = "文件不是 UTF-8 文本，无法解码——以只读打开，内容未载入"
                             } else {
                                 ok = false
+                                .save_note = "read-failed: " + path + " (" + st + ")"
                             }
                         }
                     } catch (e) {
                         ok = false
+                        .save_note = "read-failed: " + path
                     }
                     if ok {
                         .tab_seq = .tab_seq + 1
@@ -431,6 +487,7 @@ store EditorStore {
                             title: strip_ad(path),
                             body: body,
                             original_body: body,
+                            disk_version: ver,
                             src_rev: 0,
                             src_ro: ro,
                             dirty: false,
@@ -447,8 +504,6 @@ store EditorStore {
                         })
                         found = .tabs.len() - 1
                         console_log("open: " + path)
-                    } else {
-                        .save_note = "read-failed: " + path
                     }
                 } else {
                     .save_note = "not-found: " + path
@@ -635,6 +690,205 @@ store EditorStore {
             } else {
                 .preview_dropped = .preview_dropped + 1
             }
+        }
+
+        // ---- 冲突对话框（PLAN-044）：取消不清缓冲/脏标/草稿；重载走
+        // 既有受保护流（脏则先确认）；另存副本只发 create；重新核验只
+        // 读取并比较，不重试原路径保存。----
+        .ConflictCopyEdit(p) -> {
+            .conflict_copy_path = p
+        }
+
+        .ConflictCancel -> {
+            .conflict_open = false
+            .save_note = "冲突未处理——编辑内容与草稿保持"
+            console_log("conflict: cancelled " + .conflict_path)
+            .console = console_lines()
+        }
+
+        .ConflictReload -> {
+            var idx int = -1
+            var i int = 0
+            while i < .tabs.len() {
+                if .tabs[i].tab_uid == .conflict_uid {
+                    idx = i
+                }
+                i = i + 1
+            }
+            .conflict_open = false
+            if idx >= 0 {
+                store.TabActivate(idx)
+                store.RequestReload()
+            } else {
+                .save_note = "冲突目标已关闭——无法重载"
+                console_log("conflict-reload: target gone")
+            }
+            .console = console_lines()
+        }
+
+        .ConflictSaveCopy -> {
+            var copy_path str = .conflict_copy_path
+            if copy_path == "" {
+                .conflict_note = "请填写副本路径"
+            } else {
+                var local_body str = .conflict_local_body
+                var uid int = .conflict_uid
+                var raw str = ""
+                var transport_ok bool = true
+                try {
+                    raw = write_source_versioned(copy_path, "", local_body, "create").wait
+                } catch (e) {
+                    transport_ok = false
+                    raw = "failed\n\ncopy-transport\n"
+                }
+                var pf = env_parse(raw)
+                var status str = pf[0]
+                var ver str = pf[1]
+                var note str = pf[2]
+                var disk_body str = pf[3]
+                if status == "saved" {
+                    var k int = -1
+                    var m int = 0
+                    while m < .tabs.len() {
+                        if .tabs[m].tab_uid == uid {
+                            k = m
+                        }
+                        m = m + 1
+                    }
+                    if k >= 0 {
+                        .tabs[k].path = copy_path
+                        .tabs[k].key = copy_path
+                        .tabs[k].title = strip_ad(copy_path)
+                        .tabs[k].original_body = local_body
+                        .tabs[k].disk_version = ver
+                        .tabs[k].lc_review = false
+                        .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
+                        if .active_uid == uid {
+                            .active_path = .tabs[k].path
+                            .active_key = .tabs[k].key
+                            .active_title = .tabs[k].title
+                            .active_body = .tabs[k].body
+                            .active_dirty = .tabs[k].dirty
+                        }
+                        if .tabs[k].draft_seq > 0 {
+                            store.DraftSettleOf(.tabs[k].doc_id, .tabs[k].draft_seq, "saved", .tabs[k].draft_erev, "")
+                        }
+                    }
+                    .conflict_open = false
+                    .save_note = "已另存副本：" + copy_path
+                    console_log("conflict-copy-saved: " + copy_path)
+                } else {
+                    if status == "no-change" {
+                        var k2 int = -1
+                        var m2 int = 0
+                        while m2 < .tabs.len() {
+                            if .tabs[m2].tab_uid == uid {
+                                k2 = m2
+                            }
+                            m2 = m2 + 1
+                        }
+                        if k2 >= 0 {
+                            .tabs[k2].path = copy_path
+                            .tabs[k2].key = copy_path
+                            .tabs[k2].title = strip_ad(copy_path)
+                            .tabs[k2].original_body = local_body
+                            .tabs[k2].disk_version = ver
+                            .tabs[k2].lc_review = false
+                            .tabs[k2].dirty = .tabs[k2].body != .tabs[k2].original_body
+                            if .active_uid == uid {
+                                .active_path = .tabs[k2].path
+                                .active_key = .tabs[k2].key
+                                .active_title = .tabs[k2].title
+                                .active_body = .tabs[k2].body
+                                .active_dirty = .tabs[k2].dirty
+                            }
+                        }
+                        .conflict_open = false
+                        .save_note = "已另存副本：" + copy_path
+                    } else {
+                        .conflict_kind = status
+                        .conflict_disk_version = ver
+                        .conflict_disk_body = disk_body
+                        .conflict_note = status + ": " + note
+                        if status == "unknown" {
+                            var k3 int = -1
+                            var m3 int = 0
+                            while m3 < .tabs.len() {
+                                if .tabs[m3].tab_uid == uid {
+                                    k3 = m3
+                                }
+                                m3 = m3 + 1
+                            }
+                            if k3 >= 0 {
+                                .tabs[k3].lc_review = true
+                            }
+                            .conflict_recheck = true
+                        }
+                        console_log("conflict-copy-refused: " + status + " " + copy_path)
+                    }
+                }
+            }
+            .console = console_lines()
+        }
+
+        .ConflictRecheck -> {
+            var cp str = .conflict_path
+            if cp != "" {
+                var raw str = ""
+                var transport_ok bool = true
+                try {
+                    raw = read_source_versioned(cp).wait
+                } catch (e) {
+                    transport_ok = false
+                    raw = "failed\n\ntransport\n"
+                }
+                var pf = env_parse(raw)
+                var status str = pf[0]
+                var ver str = pf[1]
+                var note str = pf[2]
+                var content str = pf[3]
+                if status == "ok" {
+                    if content == .conflict_local_body {
+                        var k int = -1
+                        var m int = 0
+                        while m < .tabs.len() {
+                            if .tabs[m].tab_uid == .conflict_uid {
+                                k = m
+                            }
+                            m = m + 1
+                        }
+                        if k >= 0 {
+                            var can_settle bool = .tabs[k].draft_erev == .conflict_saved_erev
+                            .tabs[k].original_body = content
+                            .tabs[k].disk_version = ver
+                            .tabs[k].lc_review = false
+                            .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
+                            if .active_uid == .conflict_uid {
+                                .active_body = .tabs[k].body
+                                .active_dirty = .tabs[k].dirty
+                            }
+                            if can_settle {
+                                if .tabs[k].draft_seq > 0 {
+                                    store.DraftSettleOf(.tabs[k].doc_id, .tabs[k].draft_seq, "saved", .conflict_saved_erev, "")
+                                }
+                            }
+                            .conflict_open = false
+                            .save_note = "重新核验通过：磁盘已是本地版本"
+                            console_log("conflict-recheck: verified " + cp)
+                        }
+                    } else {
+                        .conflict_kind = "conflict"
+                        .conflict_disk_version = ver
+                        .conflict_disk_body = content
+                        .conflict_note = "conflict: 磁盘版本与本地仍不相同"
+                        console_log("conflict-recheck: still differs " + cp)
+                    }
+                } else {
+                    .conflict_note = status + ": " + note
+                    console_log("conflict-recheck: read failed " + status + " " + cp)
+                }
+            }
+            .console = console_lines()
         }
 
         // 待恢复条数提示（App Init 单写口；DiscoverReload 行集变化后同刷）。
@@ -828,6 +1082,7 @@ store EditorStore {
                     title: dt + "（恢复副本）",
                     body: body,
                     original_body: "",
+                    disk_version: "",
                     src_rev: 0,
                     src_ro: "",
                     dirty: body != "",
@@ -855,14 +1110,11 @@ store EditorStore {
             .console = console_lines()
         }
 
-        // ---- Save：untitled 先落路径（AUTO_SAVE_PATH 旁路 → dialog_save）；
-        // write_wiki 的 back 侧保 frontmatter（front 零 JsonAny）。
-        // PLAN-031 T-03 保存快照门：写入前捕获身份/路径/正文/修订四元
-        // 快照；写盘成功后**读回核验**（read_wiki == 提交正文——存在性
-        // 不再作为成功判据，AC-08）；核验通过才更新原文基准并重算脏标
-        // （较新输入经比较自动保持 dirty——旧成功不清新脏）；绑定结算
-        // saved（settle_erev = 保存快照修订——等待期新输入的检查点不被
-        // 结算）；取消/写失败/核验失败均保留编辑态与草稿。----
+        // ---- Save（PLAN-044）：所有正常保存口汇到一次版本化请求。
+        // 先取身份/路径/正文/修订/磁盘版本快照；后端负责独占临时文件、
+        // 完整写、同步、提交前复查、原子替换和读回。成功才更新原文
+        // 基准与版本并结算对应草稿；冲突/失败/结果不明都保留缓冲、脏
+        // 标和草稿。无改动由后端返回 no-change（零写）。----
         .Save -> {
             var j int = -1
             var i int = 0
@@ -877,74 +1129,100 @@ store EditorStore {
             if j >= 0 {
                 if .tabs[j].lc_review {
                     if .tabs[j].path != "" {
-                        // 待核验门（PLAN-032 T-03，AC-10）：未知结果/正文外
-                        // 改差异标记接入 Save——禁按原路径覆盖；出口 = 另存
-                        //（path 置空态走既有 Save As）或重新核验。
                         .save_note = "此文档待核验——请先另存为新文件，或重新核验后再保存"
                         console_log("save-blocked: review " + .tabs[j].path)
+                        if .conflict_path == .tabs[j].path {
+                            .conflict_open = true
+                        }
                         .console = console_lines()
                     }
                 }
-            }
-            if j >= 0 {
                 var lc_gate_ok bool = true
                 if .tabs[j].lc_review {
                     if .tabs[j].path != "" {
                         lc_gate_ok = false
                     }
                 }
-                // PLAN-043：保存接口在 044 接通。缓冲现在是完整原文，而
-                // write_wiki 按「保留磁盘 frontmatter + 拼正文」落盘——把原文
-                // 交给它会重复 frontmatter，且没有版本检查。044 前保存入口一律
-                // 关闭：零写请求，原文只留在缓冲与草稿检查点里。
                 if lc_gate_ok {
-                    lc_gate_ok = false
-                    .writes_refused = .writes_refused + 1
-                    .save_note = "保存尚未接通（PLAN-044）——修改只在缓冲与草稿中，未写入磁盘"
-                    console_log("save-closed: plan-044 " + .tabs[j].path)
-                }
-                if lc_gate_ok {
-                var save_doc str = .tabs[j].doc_id
-                var save_erev int = .tabs[j].draft_erev
-                var save_body str = .tabs[j].body
-                if .tabs[j].path == "" {
-                    var p str = env_str("AUTO_SAVE_PATH").wait
-                    if p == "" {
-                        p = dialog_save("untitled.ad")
-                    }
-                    if p != "" {
-                        .tabs[j].path = p
-                        .tabs[j].key = p
-                        .tabs[j].title = strip_ad(p)
-                        .tabs[j].lc_review = false
-                    }
-                }
-                if .tabs[j].path != "" {
-                    var saved bool = write_wiki(.tabs[j].path, save_body).wait
-                    if saved {
-                        var back str = ""
-                        var okb bool = true
-                        try {
-                            back = read_source(.tabs[j].path).wait
-                        } catch (e) {
-                            okb = false
+                    var save_uid int = .tabs[j].tab_uid
+                    var save_doc str = .tabs[j].doc_id
+                    var save_seq int = .tabs[j].draft_seq
+                    var save_erev int = .tabs[j].draft_erev
+                    var save_body str = .tabs[j].body
+                    var save_path str = .tabs[j].path
+                    var save_version str = .tabs[j].disk_version
+                    if save_path == "" {
+                        var p str = env_str("AUTO_SAVE_PATH").wait
+                        if p == "" {
+                            p = dialog_save("untitled.ad")
                         }
-                        if okb {
-                            if back == save_body {
-                                // 读回一致 = 该快照保存成功：原文基准 = 提交快照，
-                                // 脏标重算（较新输入自动保持 dirty——AC-08）
-                                var k int = -1
-                                var m int = 0
-                                while m < .tabs.len() {
-                                    if .tabs[m].key == .active_key {
-                                        if .tabs[m].path == .tabs[j].path {
-                                            k = m
-                                        }
-                                    }
-                                    m = m + 1
+                        if p != "" {
+                            save_path = p
+                            save_version = ""
+                        }
+                    }
+                    if save_path != "" {
+                        var save_mode str = "replace"
+                        if save_version == "" {
+                            save_mode = "create"
+                        }
+                        var raw str = ""
+                        var transport_ok bool = true
+                        try {
+                            raw = write_source_versioned(save_path, save_version, save_body, save_mode).wait
+                        } catch (e) {
+                            transport_ok = false
+                            raw = "failed\n\ntransport\n"
+                        }
+                        var pf = env_parse(raw)
+                        var status str = pf[0]
+                        var newver str = pf[1]
+                        var note str = pf[2]
+                        var disk_body str = pf[3]
+                        var k int = -1
+                        var m int = 0
+                        while m < .tabs.len() {
+                            if .tabs[m].tab_uid == save_uid {
+                                k = m
+                            }
+                            m = m + 1
+                        }
+                        if status == "saved" {
+                            if k >= 0 {
+                                if save_path != .tabs[k].path {
+                                    .tabs[k].path = save_path
+                                    .tabs[k].key = save_path
+                                    .tabs[k].title = strip_ad(save_path)
+                                    .tabs[k].lc_review = false
                                 }
+                                .tabs[k].original_body = save_body
+                                .tabs[k].disk_version = newver
+                                .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
+                                .active_path = .tabs[k].path
+                                .active_key = .tabs[k].key
+                                .active_title = .tabs[k].title
+                                .active_body = .tabs[k].body
+                                .active_dirty = .tabs[k].dirty
+                                if .tabs[k].draft_seq > 0 {
+                                    store.DraftSettleOf(.tabs[k].doc_id, .tabs[k].draft_seq, "saved", save_erev, "")
+                                }
+                                if .tabs[k].recover_src_doc != "" {
+                                    store.DraftSettleOf(.tabs[k].recover_src_doc, .tabs[k].recover_src_seq, "recovered", .tabs[k].recover_src_erev, .tabs[k].doc_id)
+                                }
+                            }
+                            .save_note = "saved: " + save_path
+                            console_log("saved: " + save_path)
+                        } else {
+                            if status == "no-change" {
                                 if k >= 0 {
+                                    if save_path != .tabs[k].path {
+                                        .tabs[k].path = save_path
+                                        .tabs[k].key = save_path
+                                        .tabs[k].title = strip_ad(save_path)
+                                        .tabs[k].lc_review = false
+                                    }
                                     .tabs[k].original_body = save_body
+                                    .tabs[k].disk_version = newver
                                     .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
                                     .active_path = .tabs[k].path
                                     .active_key = .tabs[k].key
@@ -954,28 +1232,55 @@ store EditorStore {
                                     if .tabs[k].draft_seq > 0 {
                                         store.DraftSettleOf(.tabs[k].doc_id, .tabs[k].draft_seq, "saved", save_erev, "")
                                     }
-                                    if .tabs[k].recover_src_doc != "" {
-                                        // 恢复副本 Save As 成功 = 内容已持久 → 来源结算
-                                        //（settle 幂等重写同墓碑——重复触发无害）
-                                        store.DraftSettleOf(.tabs[k].recover_src_doc, .tabs[k].recover_src_seq, "recovered", .tabs[k].recover_src_erev, .tabs[k].doc_id)
+                                }
+                                .save_note = "no-change: " + save_path
+                                console_log("no-change: " + save_path)
+                            } else {
+                                if status == "failed" {
+                                    .save_note = "save-failed: " + status + " " + note + " " + save_path
+                                    console_log("save-failed: " + status + " " + note + " " + save_path)
+                                } else {
+                                    var local_now str = save_body
+                                    if k >= 0 {
+                                        local_now = .tabs[k].body
+                                    }
+                                    .conflict_open = true
+                                    .conflict_kind = status
+                                    .conflict_uid = save_uid
+                                    .conflict_path = save_path
+                                    .conflict_disk_version = newver
+                                    .conflict_disk_body = disk_body
+                                    .conflict_local_body = local_now
+                                    .conflict_note = status + ": " + note
+                                    .conflict_recheck = false
+                                    .conflict_copy_path = save_path + ".copy"
+                                    .conflict_saved_doc = save_doc
+                                    .conflict_saved_seq = save_seq
+                                    .conflict_saved_erev = save_erev
+                                    if status == "unknown" {
+                                        if k >= 0 {
+                                            .tabs[k].lc_review = true
+                                        }
+                                        .conflict_recheck = true
+                                        .save_note = "保存结果不明待核验：" + note + "（草稿与恢复线索已保留）"
+                                        console_log("save-unknown: " + save_path + " " + note)
+                                    } else {
+                                        if status == "conflict-unknown" {
+                                            if k >= 0 {
+                                                .tabs[k].lc_review = true
+                                            }
+                                            .conflict_recheck = true
+                                        }
+                                        .save_note = status + ": " + save_path + " — " + note
+                                        console_log("save-conflict: " + status + " " + save_path)
                                     }
                                 }
-                                .save_note = "saved: " + .tabs[j].path
-                                console_log("saved: " + .tabs[j].path)
-                            } else {
-                                .save_note = "save-verify-failed: " + .tabs[j].path
-                                console_log("save-verify-failed: " + .tabs[j].path)
                             }
-                        } else {
-                            .save_note = "save-verify-failed: " + .tabs[j].path
-                            console_log("save-verify-failed: " + .tabs[j].path)
                         }
                     } else {
-                        .save_note = "save-failed: " + .tabs[j].path
+                        .save_note = "save: cancelled"
+                        console_log("save: cancelled")
                     }
-                } else {
-                    .save_note = "save: cancelled"
-                }
                 }
             }
             .console = console_lines()
@@ -990,15 +1295,25 @@ store EditorStore {
             while i < .tabs.len() {
                 if .tabs[i].path == .active_path {
                     var body str = ""
+                    var ver str = ""
                     var ok bool = true
                     try {
-                        body = read_source(.tabs[i].path).wait
+                        var raw str = read_source_versioned(.tabs[i].path).wait
+                        var pf = env_parse(raw)
+                        if pf[0] == "ok" {
+                            ver = pf[1]
+                            body = pf[3]
+                        } else {
+                            ok = false
+                        }
                     } catch (e) {
                         ok = false
                     }
                     if ok {
                         .tabs[i].body = body
                         .tabs[i].original_body = body
+                        .tabs[i].disk_version = ver
+                        .tabs[i].lc_review = false
                         .tabs[i].dirty = false
                         .active_body = body
                         .active_dirty = false
@@ -1109,9 +1424,17 @@ store EditorStore {
                 }
                 if proceed {
                     var body str = ""
+                    var reload_ver str = ""
                     var ok bool = true
                     try {
-                        body = read_source(.reload_target_path).wait
+                        var raw str = read_source_versioned(.reload_target_path).wait
+                        var pf = env_parse(raw)
+                        if pf[0] == "ok" {
+                            reload_ver = pf[1]
+                            body = pf[3]
+                        } else {
+                            ok = false
+                        }
                     } catch (e) {
                         ok = false
                     }
@@ -1172,6 +1495,8 @@ store EditorStore {
                             if settle_ok {
                                 .tabs[hit].body = body
                                 .tabs[hit].original_body = body
+                                .tabs[hit].disk_version = reload_ver
+                                .tabs[hit].lc_review = false
                                 .tabs[hit].dirty = false
                                 .reload_nonce = .reload_nonce + 1
                                 .tabs[hit].key = .tabs[hit].path + "#r" + .reload_nonce.str()
@@ -1403,6 +1728,7 @@ store EditorStore {
                 title: "未命名",
                 body: "",
                 original_body: "",
+                disk_version: "",
                 src_rev: 0,
                 src_ro: "",
                 dirty: false,
@@ -1620,103 +1946,158 @@ store EditorStore {
             .quit_keys = ""
             .console = console_lines()
         }
-        // ---- 保存并退出（§5.4 表第五行）：有路径逐项保存+读回核验；
-        // 未命名逐项 Save As（AUTO_SAVE_PATH 旁路首档适用——余档经
-        // dialog_save，取消 = 空返 → 停止退出保持应用）；写失败/读回不
-        // 一致 → 保持应用+如实标记（部分成功档如实已存——AC-08）。全部
-        // 当前修订保存成功才 VM 退出。----
+        // ---- 保存并退出（§5.4 表第五行；PLAN-044 汇入同一版本化保存
+        // 请求）：有路径逐项保存；未命名逐项排他另存；任一冲突/失败/
+        // 结果不明都保持应用、保留缓冲与草稿，不谎报成功。全部当前修订
+        // 确认落盘才退出。----
         .QuitSaveClose -> {
-            // PLAN-043：保存并退出的写入口同样在 044 接通前关闭（理由同
-            // Save）。保持应用、不写盘、关闭确认弹层。
-            var fail bool = true
-            .writes_refused = .writes_refused + 1
-            .save_note = "保存尚未接通（PLAN-044）——保持应用，未写入磁盘"
-            console_log("quit-save: closed until plan-044")
+            var fail bool = false
             var ks = .quit_keys.split("\u0001")
             var i int = 0
             while i < ks.len() {
-                var k str = ks[i]
-                var f int = -1
-                var j int = 0
-                while j < .tabs.len() {
-                    if .tabs[j].key == k {
-                        f = j
+                if fail {
+                    i = ks.len()
+                } else {
+                    var k str = ks[i]
+                    var f int = -1
+                    var j int = 0
+                    while j < .tabs.len() {
+                        if .tabs[j].key == k {
+                            f = j
+                        }
+                        j = j + 1
                     }
-                    j = j + 1
-                }
-                if f >= 0 {
-                    if .tabs[f].lc_review {
-                        if .tabs[f].path != "" {
-                            // 待核验门（PLAN-032 T-03，AC-10）——保持应用
-                            fail = true
-                            .save_note = "存在待核验文档（" + .tabs[f].title + "）——保持应用，请先另存或核验"
-                            console_log("quit-save: review blocked " + .tabs[f].path)
-                            i = ks.len()
+                    if f >= 0 {
+                        if .tabs[f].lc_review {
+                            if .tabs[f].path != "" {
+                                fail = true
+                                .save_note = "存在待核验文档（" + .tabs[f].title + "）——保持应用，请先另存或核验"
+                                console_log("quit-save: review blocked " + .tabs[f].path)
+                            }
                         }
-                    }
-                }
-                if !fail {
-                if f >= 0 {
-                    var body str = .tabs[f].body
-                    if .tabs[f].path == "" {
-                        var p str = ""
-                        if i == 0 {
-                            p = env_str("AUTO_SAVE_PATH").wait
-                        }
-                        if p == "" {
-                            p = dialog_save("untitled.ad")
-                        }
-                        if p == "" {
-                            fail = true
-                            .save_note = "另存取消——保持应用"
-                            console_log("quit-save: save-as cancelled " + k)
-                            i = ks.len()
-                        } else {
-                            .tabs[f].path = p
-                            .tabs[f].key = p
-                            .tabs[f].title = strip_ad(p)
-                            .tabs[f].lc_review = false
-                        }
-                    }
-                    if !fail {
-                        if .tabs[f].path != "" {
-                            var saved bool = write_wiki(.tabs[f].path, body).wait
-                            var okb bool = saved
-                            if saved {
-                                var back str = ""
-                                try {
-                                    back = read_source(.tabs[f].path).wait
-                                } catch (e) {
-                                    okb = false
+                        if !fail {
+                            var uid int = .tabs[f].tab_uid
+                            var body str = .tabs[f].body
+                            var path str = .tabs[f].path
+                            var ver str = .tabs[f].disk_version
+                            if path == "" {
+                                var p str = ""
+                                if i == 0 {
+                                    p = env_str("AUTO_SAVE_PATH").wait
                                 }
-                                if back != body {
-                                    okb = false
+                                if p == "" {
+                                    p = dialog_save("untitled.ad")
+                                }
+                                if p == "" {
+                                    fail = true
+                                    .save_note = "另存取消——保持应用"
+                                    console_log("quit-save: save-as cancelled " + k)
+                                } else {
+                                    path = p
+                                    ver = ""
                                 }
                             }
-                            if okb {
-                                var seqv int = .tabs[f].draft_seq
-                                var conf int = .tabs[f].draft_conf
-                                var doc str = .tabs[f].doc_id
-                                if seqv > 0 {
-                                    try {
-                                        draft_settle(doc, seqv, "saved", "", conf).wait
-                                    } catch (e6) {
-                                        console_log("quit-save: settle failed " + doc)
+                            if !fail {
+                                var mode str = "replace"
+                                if ver == "" {
+                                    mode = "create"
+                                }
+                                var raw str = ""
+                                var transport_ok bool = true
+                                try {
+                                    raw = write_source_versioned(path, ver, body, mode).wait
+                                } catch (e) {
+                                    transport_ok = false
+                                    raw = "failed\n\ntransport\n"
+                                }
+                                var pf = env_parse(raw)
+                                var status str = pf[0]
+                                var newver str = pf[1]
+                                var note str = pf[2]
+                                var disk_body str = pf[3]
+                                var g int = -1
+                                var m int = 0
+                                while m < .tabs.len() {
+                                    if .tabs[m].tab_uid == uid {
+                                        g = m
+                                    }
+                                    m = m + 1
+                                }
+                                if status == "saved" {
+                                    if g >= 0 {
+                                        if path != .tabs[g].path {
+                                            .tabs[g].path = path
+                                            .tabs[g].key = path
+                                            .tabs[g].title = strip_ad(path)
+                                            .tabs[g].lc_review = false
+                                        }
+                                        .tabs[g].original_body = body
+                                        .tabs[g].disk_version = newver
+                                        .tabs[g].dirty = .tabs[g].body != body
+                                        if .tabs[g].draft_seq > 0 {
+                                            store.DraftSettleOf(.tabs[g].doc_id, .tabs[g].draft_seq, "saved", .tabs[g].draft_erev, "")
+                                        }
+                                    }
+                                    console_log("quit-save: saved " + path)
+                                } else {
+                                    if status == "no-change" {
+                                        if g >= 0 {
+                                            if path != .tabs[g].path {
+                                                .tabs[g].path = path
+                                                .tabs[g].key = path
+                                                .tabs[g].title = strip_ad(path)
+                                                .tabs[g].lc_review = false
+                                            }
+                                            .tabs[g].original_body = body
+                                            .tabs[g].disk_version = newver
+                                            .tabs[g].dirty = .tabs[g].body != body
+                                        }
+                                        console_log("quit-save: no-change " + path)
+                                    } else {
+                                        if status == "failed" {
+                                            fail = true
+                                            .save_note = "保存失败——保持应用：" + note + " " + path
+                                            console_log("quit-save: failed " + note + " " + path)
+                                        } else {
+                                            fail = true
+                                            .conflict_open = true
+                                            .conflict_kind = status
+                                            .conflict_uid = uid
+                                            .conflict_path = path
+                                            .conflict_disk_version = newver
+                                            .conflict_disk_body = disk_body
+                                            .conflict_local_body = body
+                                            .conflict_note = status + ": " + note
+                                            .conflict_recheck = false
+                                            .conflict_copy_path = path + ".copy"
+                                            if g >= 0 {
+                                                .conflict_saved_doc = .tabs[g].doc_id
+                                                .conflict_saved_seq = .tabs[g].draft_seq
+                                                .conflict_saved_erev = .tabs[g].draft_erev
+                                            }
+                                            if status == "unknown" {
+                                                if g >= 0 {
+                                                    .tabs[g].lc_review = true
+                                                }
+                                                .conflict_recheck = true
+                                            } else {
+                                                if status == "conflict-unknown" {
+                                                    if g >= 0 {
+                                                        .tabs[g].lc_review = true
+                                                    }
+                                                    .conflict_recheck = true
+                                                }
+                                            }
+                                            .save_note = status + ": " + path + " — " + note
+                                            console_log("quit-save: conflict " + status + " " + path)
+                                        }
                                     }
                                 }
-                                .tabs[f].original_body = body
-                                .tabs[f].dirty = .tabs[f].body != body
-                                console_log("quit-save: saved " + .tabs[f].path)
-                            } else {
-                                fail = true
-                                .save_note = "保存核验未通过——保持应用"
-                                console_log("quit-save: verify failed " + .tabs[f].path)
                             }
                         }
                     }
+                    i = i + 1
                 }
-                }
-                i = i + 1
             }
             if !fail {
                 console_log("quit: saved & exit")
@@ -1945,7 +2326,7 @@ store EditorStore {
         // 迟到门——旧结果零副作用）。成功 = 真实完成回执面：锚点非空提示
         // 不支持定位（§5.3——开页≠reveal），无锚清提示；不写 save_note、
         // 不清 dirty、不改 original_body、不结算草稿（源/目标保护面）。----
-        .NavCommit(uid, gen, key, body, path, anchor, body2) -> {
+        .NavCommit(uid, gen, key, body, path, anchor, body2, version2) -> {
             var ok bool = true
             if uid != .active_uid {
                 ok = false
@@ -1977,6 +2358,7 @@ store EditorStore {
                         title: strip_ad(path),
                         body: body2,
                         original_body: body2,
+                        disk_version: version2,
                         src_rev: 0,
                         src_ro: "",
                         dirty: false,
@@ -2366,6 +2748,19 @@ store EditorStore {
                     }
                 }
                 if moved {
+                    // PLAN-044：内部移动可能改变文件身份（copy+delete 路径），
+                    // 重新读取磁盘版本；正文仍由既有协调逻辑处理。
+                    try {
+                        var mraw str = read_source_versioned(.tabs[f].path).wait
+                        var mpf = env_parse(mraw)
+                        if mpf[0] == "ok" {
+                            .tabs[f].disk_version = mpf[1]
+                        } else {
+                            .tabs[f].lc_review = true
+                        }
+                    } catch (em) {
+                        .tabs[f].lc_review = true
+                    }
                     if .tabs[f].dirty {
                         // 路径上下文修订检查点（PLAN-032 T-05，AC-11）：迁移
                         // 后脏页以新路径续排检查点（同 doc_id 新 seq——031 协
@@ -2383,16 +2778,26 @@ store EditorStore {
                         if .tabs[f].body == s.body {
                             if .tabs[f].original_body == s.orig {
                                 var nb str = ""
+                                var nbver str = ""
                                 var nok bool = true
                                 try {
-                                    nb = read_source(.tabs[f].path).wait
+                                    var nraw str = read_source_versioned(.tabs[f].path).wait
+                                    var npf = env_parse(nraw)
+                                    if npf[0] == "ok" {
+                                        nb = npf[3]
+                                        nbver = npf[1]
+                                    } else {
+                                        nok = false
+                                    }
                                 } catch (e) {
                                     nok = false
                                 }
                                 if nok {
                                     .tabs[f].body = nb
                                     .tabs[f].original_body = nb
+                                    .tabs[f].disk_version = nbver
                                     .tabs[f].dirty = false
+                                    .tabs[f].lc_review = false
                                     .reload_nonce = .reload_nonce + 1
                                     .tabs[f].key = .tabs[f].path + "#lc" + .reload_nonce.str()
                                     console_log("lc-synced: " + .tabs[f].path)
@@ -2427,6 +2832,7 @@ store EditorStore {
                     if hit {
                         if .tabs[f].dirty {
                             .tabs[f].path = ""
+                            .tabs[f].disk_version = ""
                             .tabs[f].title = .tabs[f].title + "（原文件已删除）"
                             console_log("lc-kept-copy: " + s.path)
                         } else {
@@ -2436,11 +2842,13 @@ store EditorStore {
                                     console_log("lc-closed-clean: " + s.path)
                                 } else {
                                     .tabs[f].path = ""
+                                    .tabs[f].disk_version = ""
                                     .tabs[f].title = .tabs[f].title + "（原文件已删除）"
                                     .tabs[f].lc_review = true
                                 }
                             } else {
                                 .tabs[f].path = ""
+                                .tabs[f].disk_version = ""
                                 .tabs[f].title = .tabs[f].title + "（原文件已删除）"
                                 .tabs[f].lc_review = true
                             }

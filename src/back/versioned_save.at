@@ -1,0 +1,27 @@
+// back/versioned_save.at — PLAN-044 versioned source reads and atomic writes.
+//
+// This module is the single backend entry for editor saves.  It resolves paths
+// through wsys and delegates the platform transaction to the a2r-std file
+// helpers (`fs.versioned_read` / `fs.versioned_write`).  The envelope format is
+// four fields: status \n version \n note \n content.
+
+use wsys: resolve_path
+
+pub fn read_source_versioned_impl(path str) str {
+    if path == "" {
+        return "not-found\n\nempty path\n"
+    }
+    return fs.versioned_read(resolve_path(path))
+}
+
+pub fn write_source_versioned_impl(path str, expected_version str, body str, mode str) str {
+    if path == "" {
+        return "failed\n\nempty path\n"
+    }
+    if mode != "create" {
+        if mode != "replace" {
+            return "failed\n\ninvalid mode\n"
+        }
+    }
+    return fs.versioned_write(resolve_path(path), expected_version, body, mode)
+}
