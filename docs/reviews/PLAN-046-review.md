@@ -31,7 +31,7 @@
 | auto-lang / auto-web / auto-parser | 只读依赖 | `86254de` / `f5ea253` / `c72274c` | 无改动（diff 为空） | — |
 
 - 提交链与 §9 回执一致：auto-jade `69a377b`（catalog+歧义+新建）→ `d6eb544`（预览格式与链接路由）→ `80ba7a6`/`b04f47c`（V-01/V-02 用例与 candidates 恒发）→ `6e3c740`/`c848e0c`/`7d7d1fa`（规范与回执）→ `30aa819`/`840fa17`（AV 用例）→ `2d62b16`（裁定记录）→ `e78c729`（原生预览点击 AV 用例）。
-- 语义基线：PLAN-046 r2（`docs/plans/046-dual-format-workspace.md`）§5–§7，含 2026-12-25 用户裁定（原生预览链接点击归本案供给）。
+- 语义基线：PLAN-046 r2（`docs/plans/archived/046-dual-format-workspace.md`）§5–§7，含 2026-12-25 用户裁定（原生预览链接点击归本案供给）。
 - 制备物身份（mtime 核对，2026-12-24/25 时间线）：生成后端 `auto-jade-56082d47-back`（12-24 23:34:20）晚于最晚 back 源 `wsys.at`（23:34:11）；`gen/front/vue/src/App.vue`（23:44:53）晚于 `app.at`（23:44:21）；`auto-ui-tool`（12-25 01:08:21，plan-artifacts/target-ui）晚于 auto-ui 末提交 `defea55f`（01:06:30）；末提交 `e78c729`（01:23:12）仅补 AV 用例与文档。`lib/backend.mjs:30` 对早于 `src/back/*.at` 的二进制以具名 preparation failure 拒绝——测试体内无编译路径（§3.5）。
 - **auto-ui 跟进提交 `623c6138`**（O-1 关闭，复审同日核验）：父提交 `defea55f`，diff 恰为 `crates/auto-ui-runtime/src/ui/autodown_render.rs` 删除 13 行（`mod zz_probe046` 调试探针模块，仅 eprintln、零断言），无其他改动，树干净；属 test-only 删除、无行为面。本审复跑定向单测 `cargo test -p auto-ui-runtime --features autodown,ace-bridge --lib -- plan046 test_rich_on_link` → 8/8 通过，过滤池由 1597 降为 1596（恰少探针一个）。**auto-ui 的合并候选 = `623c6138`**（内容与受审 `defea55f` 一致，仅去探针）。
 

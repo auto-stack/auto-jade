@@ -2,7 +2,7 @@
 
 2026-12-22 · [可用性评估](2026-12-22-default-editor-readiness.md) · [设计与兼容边界](../ARCHITECTURE.md#default-editor-design)
 
-**044 已归档交付（[044 归档档](../plans/archived/044-versioned-atomic-save.md)）；[046 双格式工作区](../plans/046-dual-format-workspace.md) 可接 044 排他新建继续，[045 标签竞态与草稿恢复](../plans/045-tab-save-and-draft-recovery.md) 自 044 回执起可启动 T-01。** 2026-12-24 044 合入后：17 份计划中 041–044 已交付归档，045–057 共 13 份仍为 `drafting`。P0 处于第二批。原生 AV 和 Vue 已支持源码编辑、只读预览与版本化保存；文件树还不能打开 `.md`。保留现有默认程序。
+**044 已归档交付（[044 归档档](../plans/archived/044-versioned-atomic-save.md)）；[046 双格式工作区](../plans/archived/046-dual-format-workspace.md) 已归档交付（2026-12-25，含原生预览链接点击），[045 标签竞态与草稿恢复](../plans/045-tab-save-and-draft-recovery.md) 自 044 回执起可启动 T-01。** 2026-12-24 044 合入后：17 份计划中 041–044 已交付归档，045–057 共 13 份仍为 `drafting`。P0 处于第二批。原生 AV 和 Vue 已支持源码编辑、只读预览与版本化保存；文件树还不能打开 `.md`。保留现有默认程序。
 
 **全系列共用一条测试规则。** 开发、审核前、合并前只测本计划新增或修复的能力。完整功能测试套件统一放到 [057 的 T-05](../plans/057-final-regression-and-bugfix.md#final-suite)。审核与合并核对同一候选的证据，不另开全量测试窗口。
 
@@ -33,7 +33,7 @@
 | 1 | <a id="plan-042"></a>[042 原文范围与保真样本](../plans/archived/042-source-ranges-and-fixtures.md) · auto-down | 样本与解析可独立开发 | 接入 041 选择器，Rust 与 TS 定位同一原文切片，错误范围拒绝回写 | 已归档 5/5 |
 | 2 | <a id="plan-043"></a>[043 源码编辑与只读预览](../plans/archived/043-source-editor-and-preview.md) · auto-jade | 041、042 | 两端局部编辑、撤销、预览保真，旧写入口关闭 | 已归档 5/5 |
 | 2 | <a id="plan-044"></a>[044 版本检查、原子保存与冲突](../plans/archived/044-versioned-atomic-save.md) · auto-jade、auto-lang | 041 | T-02 接 043 完整原文，用 042 样本验证重开。交付带版本读写、排他新建与冲突结果 | 已归档 5/5 |
-| 2 | <a id="plan-046"></a>[046 双格式工作区与链接归属](../plans/046-dual-format-workspace.md) · auto-jade | 041、042 | 接 043 预览和 044 排他新建，树、快开、搜索与导航目标一致 | 已交付（独立终审通过；Vue 轨与原生 AV 轨的预览点击均有定向证据） |
+| 2 | <a id="plan-046"></a>[046 双格式工作区与链接归属](../plans/archived/046-dual-format-workspace.md) · auto-jade | 041、042 | 接 043 预览和 044 排他新建，树、快开、搜索与导航目标一致 | archived 5/5（独立终审通过；Vue 轨与原生 AV 轨的预览点击均有定向证据） |
 | 3 | <a id="plan-045"></a>[045 标签竞态与草稿恢复](../plans/045-tab-save-and-draft-recovery.md) · auto-jade | 043、044 | 在已含 046 的基线上核对打开、保存和恢复。并发不重复，回执不串页，不清新稿 | 草案 0/5，可开工（源自 044） |
 | 4 | <a id="plan-047"></a>[047 安全改名、移动、回收和改链](../plans/047-safe-workspace-mutations.md) · auto-jade | 045、046 | 一份预检驱动实际改动，中断后可核验和恢复每份原文 | 草案 0/5，等 045、046 |
 

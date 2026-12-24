@@ -1,10 +1,11 @@
 ---
 plan_id: PLAN-046
-status: reviewed
+status: archived
 feature_name: 统一 Markdown 和 AutoDown 文件识别与链接归属
 author: [codex]
 created_at: 2026-12-22T08:09:20Z
-updated_at: 2026-12-25T01:40:00Z
+updated_at: 2026-12-25T03:10:00Z
+completion_kind: delivered
 plan_revision: 2
 current_step: 5
 total_steps: 5
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade 牵头。** 同名文件可以区分，树、快开、搜索和导航选择同一目标。
 
-**第 2 批。** [041](archived/041-editor-runtime-and-scoped-checks.md)、[042](archived/042-source-ranges-and-fixtures.md) 已交付，可与 [044](archived/044-versioned-atomic-save.md) 同时开始 T-01，无需等待 [045](045-tab-save-and-draft-recovery.md)。只读导航接 [043](archived/043-source-editor-and-preview.md) 预览，排他新建接 044。046 在 044 后、045 前合入。见[四批路线](../analysis/2026-12-22-default-editor-roadmap.md#plan-046)和[合并顺序与修改边界](../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
+**第 2 批。** [041](041-editor-runtime-and-scoped-checks.md)、[042](042-source-ranges-and-fixtures.md) 已交付，可与 [044](044-versioned-atomic-save.md) 同时开始 T-01，无需等待 [045](045-tab-save-and-draft-recovery.md)。只读导航接 [043](043-source-editor-and-preview.md) 预览，排他新建接 044。046 在 044 后、045 前合入。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-046)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 
@@ -49,7 +50,7 @@ Auto 后端与 Store、AutoDown 源位置、文件树、快速打开和反链面
 
 `collect_ad_pages` 只收小写 `.ad`，树点击以字符串包含 `.ad` 分流，`status_bar.at` 写死后缀。`resolve_target` 同一优先级取遍历首项。
 
-本案只读解析及安全新建。047 完成前关闭受影响的批量改写，单文件模式不启动库扫描。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-046)及[name-search](../specs/name-search.md)、[wiki-link-navigation](../specs/wiki-link-navigation.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+本案只读解析及安全新建。047 完成前关闭受影响的批量改写，单文件模式不启动库扫描。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-046)及[name-search](../specs/name-search.md)、[wiki-link-navigation](../specs/wiki-link-navigation.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
 
 ## 5. 详细设计
 
@@ -102,11 +103,19 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-down 接入 `resolve_target` 的显式路径和多解结果，对照反链及点击。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在 043 预览中验证相对链接、锚点与字面文本保护，纳入 044 后复用排他创建，完成 V-01 的分格式新建与 V-03。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）在 044 后合入，记录路径与候选结果，交给 045 整合打开流程、047 消费改写范围。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）在 044 后合入，记录路径与候选结果，交给 045 整合打开流程、047 消费改写范围。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · PLAN-046 r2 · `outcome: pass` · `next: merge`。独立终审（T-04）通过，见 [PLAN-046-review](../reviews/PLAN-046-review.md)（复审文档提交 `5477db1`、`34d276f`，documentation-only）。受审提交：auto-jade `e78c729`、auto-down `9805c15`、auto-ui `defea55f` + `623c6138`（仅删去无断言的调试模块，复审 O-1）。复审方独立实跑无头 5/5、原生 5/5（本体最大 8.53 s）与 auto-ui 定向单测 10/10，无实现缺陷。遗留（低，不阻塞）：O-2 新建预览对含 `.ad` 的标题显示不准（后端为准）；O-3 纯 `#锚点` 相对链接丢锚点；O-4 `collect_ad_pages` 现收大写 `.AD`（047 交接注意）。合并前须更正三处过时的「原生未验证」措辞（F-1）。
+- 2026-12-25 · `stage: merge` · PLAN-046 r2 · checkpoints `prepared` / `landed` / `canonical_verified` / `archived` · `outcome: pass`。
+
+  - 受审与候选：独立终审 [PLAN-046-review](../../reviews/PLAN-046-review.md) 通过；合入候选 auto-jade `4a2c415`（受审 `e78c729` + 4 个 documentation-only 提交，实现未变）、auto-down `9805c15`、auto-ui `918d2648`（变基等价，见上条）。
+  - `landed`：auto-jade `main` `63b5abe` → `4a2c415`（`--ff-only`）；auto-down `master` → `9805c15`（`--ff-only`）；auto-ui `master` `12ea1bc7` → `918d2648`（变基后 `--ff-only`，主检出停在 `spark-desktop-parity`、其未提交改动未动）。主线 `main` 上 045/047 的 r2 规划档保持未提交；其 046 副本与分支提交 `69a377b` 逐字节相同，为让快进通过已存入 `git stash`（`PLAN-046 merge: main WIP copy of …`），无独有内容。
+  - `canonical_verified`：规范落点 `docs/specs/name-search.md` §5 与 `docs/specs/wiki-link-navigation.md` §5、`docs/ARCHITECTURE.md` PLAN-046 段、路线表 046 行均已随实现提交并在复审 F-1 中更正为实际交付范围；legacy `specs.json` 未写。
+  - 变基后证据：无头 5/5、原生 5/5（本体最大 8.53 s），auto-ui 定向单测 10/10（复审方独立实跑）。
+  - 交接：交给 045——已消歧的目标路径（`resolve_wiki_link` 恒带 `ambiguous`/`candidates`，`store.Open(path)` 的等待与去重未动）；交给 047——原文范围与歧义原因，`rewrite_links`/`move_file`/`lifecycle.at` 未动；注意 O-4：`collect_ad_pages` 现把大写 `.AD` 也收进 `.ad` 专用面。
+
+- 2026-12-25 · `stage: review` · PLAN-046 r2 · `outcome: pass` · `next: merge`。独立终审（T-04）通过，见 [PLAN-046-review](../../reviews/PLAN-046-review.md)（复审文档提交 `5477db1`、`34d276f`，documentation-only）。受审提交：auto-jade `e78c729`、auto-down `9805c15`、auto-ui `defea55f` + `623c6138`（仅删去无断言的调试模块，复审 O-1）。复审方独立实跑无头 5/5、原生 5/5（本体最大 8.53 s）与 auto-ui 定向单测 10/10，无实现缺陷。遗留（低，不阻塞）：O-2 新建预览对含 `.ad` 的标题显示不准（后端为准）；O-3 纯 `#锚点` 相对链接丢锚点；O-4 `collect_ad_pages` 现收大写 `.AD`（047 交接注意）。合并前须更正三处过时的「原生未验证」措辞（F-1）。
 
   合并准备：auto-ui `master` 比基点 `808a8d9b` 多 15 个提交，`plan-046-ui` 已变基到 `master`（`1481582e`→`15fbb0bb`、`defea55f`→`349ea56e`、`623c6138`→`918d2648`，`git range-diff` 等价、无冲突）。变基后重取证据：auto-ui 定向单测 10/10；重建 `auto-ui-tool`（`--features linux-x11`）后 `node scripts/editor-check.mjs --plan 046` 无头 5/5、`--desktop-only` 原生 5/5（`editor-check-046-post-rebase.log`）。
 按用户裁定（扩大范围）补齐原生 AV 轨的预览点击，§6「原生和 Vue 分别验证实际消费路径」两条轨道都有定向证据。取代下一条记录里「原生预览点击无通道、未验证」的限制；其余限制不变。
