@@ -44,7 +44,7 @@ Cargo/rustc/vite build/打包构建。
 
 ## 已知限制（记录，不记为通过）
 
-- **原生 AV 轨未验证。**
+- **原生 AV 轨只验证了树行身份；预览点击无通道、未验证。**
   - 只读预览的链接点击只在 Vue 轨打通。auto-ui 原生只读渲染把段落作为整段
     `View::Rich` 绘制，链接是纯文本、没有逐 span 的点击目标，`autodown` 元件也
     不发 `open-doc-link`/`open-wiki-link`；补它需要改 View 模型与富文本渲染器的
