@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-046
-status: executing
+status: reviewed
 feature_name: 统一 Markdown 和 AutoDown 文件识别与链接归属
 author: [codex]
 created_at: 2026-12-22T08:09:20Z
 updated_at: 2026-12-25T01:40:00Z
 plan_revision: 2
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-041, PLAN-042]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -101,12 +101,15 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-ui 先完成 `collect_ad_pages`、类型判定及展示，验 V-01 的只读部分。新建落盘留给 T-03。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-down 接入 `resolve_target` 的显式路径和多解结果，对照反链及点击。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down、auto-jade 在 043 预览中验证相对链接、锚点与字面文本保护，纳入 044 后复用排他创建，完成 V-01 的分格式新建与 V-03。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）在 044 后合入，记录路径与候选结果，交给 045 整合打开流程、047 消费改写范围。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: work` · PLAN-046 r2 · `outcome: pass` · `next: review` · `execution_done`。按用户裁定（扩大范围）补齐原生 AV 轨的预览点击，§6「原生和 Vue 分别验证实际消费路径」两条轨道都有定向证据。取代下一条记录里「原生预览点击无通道、未验证」的限制；其余限制不变。
+- 2026-12-25 · `stage: review` · PLAN-046 r2 · `outcome: pass` · `next: merge`。独立终审（T-04）通过，见 [PLAN-046-review](../reviews/PLAN-046-review.md)（复审文档提交 `5477db1`、`34d276f`，documentation-only）。受审提交：auto-jade `e78c729`、auto-down `9805c15`、auto-ui `defea55f` + `623c6138`（仅删去无断言的调试模块，复审 O-1）。复审方独立实跑无头 5/5、原生 5/5（本体最大 8.53 s）与 auto-ui 定向单测 10/10，无实现缺陷。遗留（低，不阻塞）：O-2 新建预览对含 `.ad` 的标题显示不准（后端为准）；O-3 纯 `#锚点` 相对链接丢锚点；O-4 `collect_ad_pages` 现收大写 `.AD`（047 交接注意）。合并前须更正三处过时的「原生未验证」措辞（F-1）。
+
+  合并准备：auto-ui `master` 比基点 `808a8d9b` 多 15 个提交，`plan-046-ui` 已变基到 `master`（`1481582e`→`15fbb0bb`、`defea55f`→`349ea56e`、`623c6138`→`918d2648`，`git range-diff` 等价、无冲突）。变基后重取证据：auto-ui 定向单测 10/10；重建 `auto-ui-tool`（`--features linux-x11`）后 `node scripts/editor-check.mjs --plan 046` 无头 5/5、`--desktop-only` 原生 5/5（`editor-check-046-post-rebase.log`）。
+按用户裁定（扩大范围）补齐原生 AV 轨的预览点击，§6「原生和 Vue 分别验证实际消费路径」两条轨道都有定向证据。取代下一条记录里「原生预览点击无通道、未验证」的限制；其余限制不变。
 
   **本轮改动**（工作树 `/home/zpm/.codex/worktrees/jade-046/`）
 

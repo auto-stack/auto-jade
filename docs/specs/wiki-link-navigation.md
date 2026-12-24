@@ -65,6 +65,8 @@ PLAN-046 起解析目录是 `.ad` ∪ `.md`（[name-search §5](name-search.md)�
 | 两种文法 | `.md` 默认保留字面双链（不出链、不导航，库扩展须显式选择）；`.ad` 的双链在只读预览中经同一导航链打开 |
 | 缺失的相对目标 | 只提示「链接目标不存在：<路径>」，不进建页确认——相对路径带目录段，根落位建页会得到另一个名字 |
 
-证据：`tests/default-editor/046`（`046-v02-vue`、`046-v03-vue`）与引擎
-`doc-link-policy.test.ts`。**未验证**：原生 AV 轨的预览点击（auto-ui 原生只读
-渲染无链接点击通道）。
+证据：`tests/default-editor/046`（Vue 轨 `046-v02-vue`、`046-v03-vue`；原生 AV
+轨 `046-v03-av`、`046-v04-av`、`046-v05-av`）与引擎 `doc-link-policy.test.ts`。
+原生 AV 轨的只读预览同样把双链与相对标准链接交给应用（auto-ui 运行时给只读
+文档的链接段挂点击并转发 `open-wiki-link`/`open-doc-link`），可点性与 Vue 轨
+一致；原生预览里双链显示为目标名本身，不带 `[[ ]]` 与别名。
