@@ -7,7 +7,7 @@ import { REPO } from './recorder.mjs'
 
 const SIBLING_LANG = path.resolve(REPO, '..', 'auto-lang')
 const SOURCE_MTIME = Math.max(
-  ...['api.at', 'wsys.at', 'versioned_save.at'].map((f) => fs.statSync(path.join(REPO, 'src/back', f)).mtimeMs),
+  ...['api.at', 'wsys.at', 'versioned_save.at', 'drafts.at'].map((f) => fs.statSync(path.join(REPO, 'src/back', f)).mtimeMs),
 )
 
 export function findBackend() {

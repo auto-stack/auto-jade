@@ -19,14 +19,15 @@ const missing = (why, hint) => {
   process.exit(3)
 }
 
-export async function ensureVue(setId, files) {
+/// `opts.ws`: start again on an existing workspace (restart after a crash).
+export async function ensureVue(setId, files, opts = {}) {
   const prep = Date.now()
   const bin = findBackend()
   if (!bin) missing('compiled generated backend missing or stale', 'build it with auto-ui-tool serve-back <api.at> <port>')
   if (!fs.existsSync(path.join(VUE_DIR, 'node_modules', 'vite', 'bin', 'vite.js'))) missing('generated Vue app not built', 'run: node scripts/regen-vue.mjs')
   if (spawnSync(process.execPath, ['-e', "require.resolve('@playwright/test')"], { cwd: REPO, env: process.env }).status !== 0) missing('@playwright/test is not installed', 'run: pnpm install')
-  const ws = path.join(RUNTIME, `vue-ws-${setId}`)
-  fs.rmSync(ws, { recursive: true, force: true })
+  const ws = opts.ws ?? path.join(RUNTIME, `vue-ws-${setId}`)
+  if (!opts.ws) fs.rmSync(ws, { recursive: true, force: true })
   fs.mkdirSync(path.join(ws, 'wiki'), { recursive: true })
   for (const f of files) fs.writeFileSync(path.join(ws, 'wiki', f.name), f.bytes)
 
@@ -63,7 +64,15 @@ export async function ensureVue(setId, files) {
     }
     await sleep(300)
   }
-  return { ws, url: `http://127.0.0.1:${FRONT_PORT}`, stop, prepMs: Date.now() - prep }
+  const crash = async () => {
+    // Both servers die without any cleanup (a crash): nothing is settled.
+    for (const p of [back, front]) {
+      try { p.kill('SIGKILL') } catch {}
+    }
+    await Promise.all([new Promise((res) => { if (back.exitCode !== null || back.signalCode !== null) res(); else back.once('exit', res) }), new Promise((res) => { if (front.exitCode !== null || front.signalCode !== null) res(); else front.once('exit', res) })])
+    await sleep(150)
+  }
+  return { ws, url: `http://127.0.0.1:${FRONT_PORT}`, stop, crash, prepMs: Date.now() - prep }
 }
 
 export async function waitFile(file, pred, ms = 5000) {

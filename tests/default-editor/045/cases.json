@@ -1,0 +1,122 @@
+{
+  "plan": "045",
+  "cases": [
+    {
+      "id": "045-v01-store",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 host: a save of B held in flight while A is closed, C is activated and B is closed and reopened writes only B, never rewrites the active page and is refused by the new instance; concurrent opens of one identity make one tab; saves of one document are serial",
+      "track": "vue host (generated EditorStore + API client, held and released responses)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v01-store.test.mjs"],
+      "expected_assertions": 62,
+      "result_file": "tests/default-editor/045/.results/045-v01-store.json"
+    },
+    {
+      "id": "045-v02-store",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 host: a save of revision 1 held while revision 2 is confirmed settles only revision 1 and leaves revision 2 protected; quit-save does not pass over newer input, a cancelled Save As or a failed write",
+      "track": "vue host (generated EditorStore + API client, held and released responses)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v02-store.test.mjs"],
+      "expected_assertions": 58,
+      "result_file": "tests/default-editor/045/.results/045-v02-store.json"
+    },
+    {
+      "id": "045-v03-store",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 host: an outside file is protected under the independent store with its absolute source, recovery selects the source by identity into a separate copy, the source draft is consumed once the copy is confirmed, a rejected checkpoint keeps the application open",
+      "track": "vue host (generated EditorStore + API client, held and released responses)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v03-store.test.mjs"],
+      "expected_assertions": 44,
+      "result_file": "tests/default-editor/045/.results/045-v03-store.json"
+    },
+    {
+      "id": "045-v02-backend",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 backend: settlement removes only checkpoints within both bounds; unknown revisions are kept and reported; late old checkpoints do not revive; v1 records stay byte-identical; identical listing after SIGKILL and restart",
+      "track": "generated Rust backend (prebuilt binary)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v02-backend.test.mjs"],
+      "expected_assertions": 35,
+      "result_file": "tests/default-editor/045/.results/045-v02-backend.json"
+    },
+    {
+      "id": "045-v03-backend",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 backend: outside files get independent identities and a source record under the user data directory, never next to the file; per-store source guards; damaged latest record falls back to the previous valid one; refused writes are reported; identical listing after SIGKILL and restart; no data directory means no outside store",
+      "track": "generated Rust backend (prebuilt binary)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v03-backend.test.mjs"],
+      "expected_assertions": 50,
+      "result_file": "tests/default-editor/045/.results/045-v03-backend.json"
+    },
+    {
+      "id": "045-v02-av",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 native desktop: the window manager's close on unsaved changes opens the quit prompt, cancel keeps the window and the protected buffer, save-and-quit writes the current revision and only then the window closes",
+      "track": "native AV window (XTest + WM_DELETE_WINDOW)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v02-av.test.mjs"],
+      "expected_assertions": 14,
+      "result_file": "tests/default-editor/045/.results/045-v02-av.json"
+    },
+    {
+      "id": "045-v03-av",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 native desktop: an outside file's edit is protected under the data directory, the process is killed with SIGKILL, the restarted window lists the draft with its absolute source and recovers it as a separate copy saved to a new path; the source and its folder stay unchanged",
+      "track": "native AV window (XTest, crash and restart)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v03-av.test.mjs"],
+      "expected_assertions": 18,
+      "result_file": "tests/default-editor/045/.results/045-v03-av.json"
+    },
+    {
+      "id": "045-v02-vue",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 Vue desktop: a save held inside the backend while the later revision is confirmed settles only the saved revision; after both processes are killed the restarted application offers exactly the later revision and recovers it as a copy",
+      "track": "vue desktop (Playwright Chromium + generated Rust backend, crash and restart)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v02-vue.test.mjs"],
+      "expected_assertions": 16,
+      "result_file": "tests/default-editor/045/.results/045-v02-vue.json"
+    },
+    {
+      "id": "045-v03-vue",
+      "plan": "045",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 Vue desktop: an outside file's edit is protected under the data directory, both processes are killed, the restarted page lists the draft with its absolute source and recovers a separate copy saved to a new path; the source stays unchanged",
+      "track": "vue desktop (Playwright Chromium + generated Rust backend, crash and restart)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/045/v03-vue.test.mjs"],
+      "expected_assertions": 17,
+      "result_file": "tests/default-editor/045/.results/045-v03-vue.json"
+    }
+  ]
+}
