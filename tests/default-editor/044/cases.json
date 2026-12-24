@@ -1,0 +1,109 @@
+{
+  "plan": "044",
+  "cases": [
+    {
+      "id": "044-v01-store",
+      "plan": "044",
+      "repo": "auto-jade",
+      "case": "V-01/V-02/V-03 host: versioned read, no-change zero-write save, conflict/cancel/copy/reload/recheck, unknown review, failed writes and untitled exclusive create",
+      "track": "vue host (generated EditorStore + API client, in-memory workspace)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/044/v01-store.test.mjs"],
+      "expected_assertions": 80,
+      "result_file": "tests/default-editor/044/.results/044-v01-store.json"
+    },
+    {
+      "id": "044-v01-backend",
+      "plan": "044",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: every 042 fixture round-trips byte-exact through versioned read/write; no-change is zero-write; permissions preserved; exclusive create refuses existing; old write_wiki blocked",
+      "track": "generated Rust backend (prebuilt binary)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/044/v01-backend.test.mjs"],
+      "expected_assertions": 730,
+      "result_file": "tests/default-editor/044/.results/044-v01-backend.json"
+    },
+    {
+      "id": "044-v02-backend",
+      "plan": "044",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: same-length external edit with restored mtime, deletion, same-name replacement and an external write inserted in the last pre-commit window are conflicts; external bytes stay",
+      "track": "generated Rust backend",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/044/v02-backend.test.mjs"],
+      "expected_assertions": 25,
+      "result_file": "tests/default-editor/044/.results/044-v02-backend.json"
+    },
+    {
+      "id": "044-v03-backend",
+      "plan": "044",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: read-only, disk-full, sync, pre-swap, post-swap readback/dir-sync, cleanup and process termination faults leave complete old/new target plus truthful recovery clues",
+      "track": "generated Rust backend (fault injection)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/044/v03-backend.test.mjs"],
+      "expected_assertions": 60,
+      "result_file": "tests/default-editor/044/.results/044-v03-backend.json"
+    },
+    {
+      "id": "044-v01-av",
+      "plan": "044",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 native desktop: real XTest input saves one 042 fixture edit through the File menu, toolbar button and Ctrl+S; no-change keeps mtime/inode",
+      "track": "native AV window (XTest)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/044/v01-av.test.mjs"],
+      "expected_assertions": 24,
+      "result_file": "tests/default-editor/044/.results/044-v01-av.json"
+    },
+    {
+      "id": "044-v02-av",
+      "plan": "044",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 native desktop: conflict dialog, cancel, exclusive Save As copy, reload confirmation and confirmed reload of the external source",
+      "track": "native AV window (XTest)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/044/v02-av.test.mjs"],
+      "expected_assertions": 12,
+      "result_file": "tests/default-editor/044/.results/044-v02-av.json"
+    },
+    {
+      "id": "044-v01-vue",
+      "plan": "044",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 Vue desktop: real Chromium editing and menu/toolbar/Ctrl+S saves, no-change, and reopen from the saved bytes",
+      "track": "vue desktop (Playwright Chromium + generated Rust backend)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/044/v01-vue.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/044/.results/044-v01-vue.json"
+    },
+    {
+      "id": "044-v02-vue",
+      "plan": "044",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 Vue desktop: conflict comparison, cancel, exclusive Save As copy and reload confirmation",
+      "track": "vue desktop (Playwright Chromium + generated Rust backend)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/044/v02-vue.test.mjs"],
+      "expected_assertions": 16,
+      "result_file": "tests/default-editor/044/.results/044-v02-vue.json"
+    }
+  ]
+}
