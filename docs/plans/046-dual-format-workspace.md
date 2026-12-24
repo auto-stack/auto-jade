@@ -127,7 +127,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   **测试命令与结果**（Linux aarch64；Node 24.21.0；auto-ui-tool 由同组工作树以 `--features linux-x11` 构建；后端由同组 `serve-back` 预生成；无头 Chromium）
 
   - 准备（不计用例时间）：`cargo build --bin auto-ui-tool --features linux-x11` 1 m 45 s；`serve-back` 生成并编译后端约 1 m 10 s；引擎 `pnpm build`；根目录 `pnpm install`；`node scripts/regen-vue.mjs`（`vue-tsc && vite build` 通过）。
-  - `AUTO_JADE_ENGINE_ROOT=<同组 engine> node scripts/editor-check.mjs --plan 046` → **5/5 通过**：
+  - `AUTO_JADE_ENGINE_ROOT=<同组 engine> node scripts/editor-check.mjs --plan 046` → 无头 **5/5**、`--desktop-only` **1/1** 通过：
 
     | 用例 | 结果 | 本体 |
     | --- | --- | --- |
@@ -136,14 +136,14 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
     | `046-v02-vue` | 30/30 | 2401 ms |
     | `046-v03-vue` | 27/27 | 1980 ms |
     | `046-v03-engine` | 15/15 | 1509 ms |
+    | `046-v01-av`（`--desktop-only`，原生 AV 窗口） | 15/15 | 6831 ms |
 
     全部 ≤10 s；日志 `editor-check-046-headless-final.log` 与结果 `evidence/results/` 见 `/home/zpm/autostack/plan-artifacts/plan-046/`。未运行全量 gate、完整 UI 矩阵或历次计划累计回归。
   - 执行中发现并修复：`ext`/`href` 等名字在后端源码画像里不可作字段/局部名；树行曾把目录 `dir.ad` 当文档显示；非歧义/缺失响应缺 `candidates` 时前端抛错；相对链接缺失目标会进入根落位建页得到错误名字。
 
   **未覆盖与限制（如实保留）**
 
-  - **原生 AV 轨未验证，预览点击无通道**：auto-ui 的原生只读渲染把段落作为整段 `View::Rich` 绘制，链接是纯文本、没有逐 span 的点击目标，`autodown` 元件不发 `open-doc-link`/`open-wiki-link`；补它要改 View 模型与富文本渲染器的命中测试（auto-ui 运行时），不在本案给 auto-ui 的分工内。本案只在 Vue 轨打通并实测了预览点击导航。原生轨的树/标签/状态栏/分格式新建/消歧弹层也没有本案定向用例。§6 要求原生与 Vue 分别验证，这一半未满足。
-  - 原生轨尝试记录（2026-12-25，未成立）：用 043 的 XTest 驱动在 `:99` 启动原生窗口成功，树行显示 `dir.ad`（目录图标）与 `A.ad`/`A.md`/`B.AD`/`x.ad.bak`（截图 `plan-artifacts/plan-046/evidence/shots/native-tree-*.png`，仅作目视证据，不计通过）；但本机窗口为 2 倍缩放、位于 (28, 98)、大于虚拟屏，与早先会话的 1100×750 原点窗口不同，XTest 点击（含菜单栏对照）均未送达，用例撤下。
+  - **原生 AV 轨的预览点击无通道，未验证**：auto-ui 的原生只读渲染把段落作为整段 `View::Rich` 绘制，链接是纯文本、没有逐 span 的点击目标，`autodown` 元件不发 `open-doc-link`/`open-wiki-link`；补它要改 View 模型与富文本渲染器的命中测试（auto-ui 运行时），不在本案给 auto-ui 的分工内。本案只在 Vue 轨打通并实测了预览点击导航（V-02 的点击、V-03 全部）。原生轨已由 `046-v01-av` 验证树行身份（15/15，6831 ms：按确切路径打开 `.md`/`.ad`、`dir.ad` 展开、非文档不打开）；原生轨的分格式新建与消歧弹层没有定向用例。§6 要求原生与 Vue 分别验证，对依赖预览点击的部分这一半未满足。
   - 显式路径后缀精确匹配；大小写不敏感卷未实测。相对链接 href 不做百分号解码。`.md` 页的标准链接不进 `link_index`。改名/提及转换/回收站/受检生命周期仍只处理 `.ad`（归 047）。
 
   **待决策**（需用户裁定后才能继续）

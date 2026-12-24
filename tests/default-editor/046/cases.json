@@ -10,7 +10,9 @@
       "desktop": false,
       "cwd": ".",
       "command": "node",
-      "args": ["tests/default-editor/046/v01-backend.test.mjs"],
+      "args": [
+        "tests/default-editor/046/v01-backend.test.mjs"
+      ],
       "expected_assertions": 34,
       "result_file": "tests/default-editor/046/.results/046-v01-backend.json"
     },
@@ -23,7 +25,9 @@
       "desktop": false,
       "cwd": ".",
       "command": "node",
-      "args": ["tests/default-editor/046/v01-vue.test.mjs"],
+      "args": [
+        "tests/default-editor/046/v01-vue.test.mjs"
+      ],
       "expected_assertions": 40,
       "result_file": "tests/default-editor/046/.results/046-v01-vue.json"
     },
@@ -36,7 +40,9 @@
       "desktop": false,
       "cwd": ".",
       "command": "node",
-      "args": ["tests/default-editor/046/v02-vue.test.mjs"],
+      "args": [
+        "tests/default-editor/046/v02-vue.test.mjs"
+      ],
       "expected_assertions": 30,
       "result_file": "tests/default-editor/046/.results/046-v02-vue.json"
     },
@@ -49,7 +55,9 @@
       "desktop": false,
       "cwd": ".",
       "command": "node",
-      "args": ["tests/default-editor/046/v03-vue.test.mjs"],
+      "args": [
+        "tests/default-editor/046/v03-vue.test.mjs"
+      ],
       "expected_assertions": 27,
       "result_file": "tests/default-editor/046/.results/046-v03-vue.json"
     },
@@ -62,9 +70,26 @@
       "desktop": false,
       "cwd": ".",
       "command": "node",
-      "args": ["tests/default-editor/046/tools/engine-case.mjs"],
+      "args": [
+        "tests/default-editor/046/tools/engine-case.mjs"
+      ],
       "expected_assertions": 15,
       "result_file": "tests/default-editor/046/.results/046-v03-engine.json"
+    },
+    {
+      "id": "046-v01-av",
+      "plan": "046",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 native AV window: the real file tree opens .md and .ad rows by exact path (recents.txt), a directory named dir.ad expands instead of opening, non-document rows open nothing",
+      "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+      "desktop": true,
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/046/v01-av.test.mjs"
+      ],
+      "expected_assertions": 15,
+      "result_file": "tests/default-editor/046/.results/046-v01-av.json"
     }
   ]
 }

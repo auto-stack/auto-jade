@@ -4,7 +4,7 @@ PLAN-046 定向测试清单与用例：`.md` 与 `.ad` 在同一工作区并存�
 链接归属与分格式新建。只测本案新增能力，不调用全量 gate、完整 UI 矩阵或
 历次计划回归。
 
-- `cases.json` — 选择器清单（5 案，全部无头）。`node scripts/editor-check.mjs
+- `cases.json` — 选择器清单（6 案：5 个无头 + 1 个原生桌面）。`node scripts/editor-check.mjs
   --plan 046 --list` 只列清单；`node scripts/editor-check.mjs --plan 046` 运行。
 - `lib/` — 断言记录、后端启动/工作区快照、Vue 会话（Vite + 生成后端 +
   无头 Chromium）。`tools/engine-case.mjs` — 运行同组 auto-down 工作树里的
@@ -18,6 +18,7 @@ PLAN-046 定向测试清单与用例：`.md` 与 `.ad` 在同一工作区并存�
 | --- | --- | --- |
 | 生成 Rust 后端 | 同组 `auto-lang` 目标目录中的 `auto-jade-*-back` | 同组工作树用 `auto-ui-tool serve-back src/back/api.at <port>` 预生成并构建；用例拒绝早于 `src/back/*.at` 的二进制 |
 | Vue 应用 | `gen/front/vue`（`vue-tsc && vite build` 通过）与 `@playwright/test` | 引擎 `pnpm install && pnpm --filter @autodown/engine build`；根目录 `pnpm install`；`node scripts/regen-vue.mjs`（`AUTO_EXE` 指向 `auto-ui-tool gen-vue` 包装器） |
+| 原生 AV 窗口 | `DISPLAY` 上的 X 服务器、`AUTO`（auto CLI）、`AUTO_UI_TOOL_BIN` | `DISPLAY=:99 AUTO=<auto> WINIT_X11_SCALE_FACTOR=1 node scripts/editor-check.mjs --plan 046 --desktop-only`；启动窗口属准备（约 25 s） |
 | 引擎用例 | 同组 auto-down 工作树的 `@autodown/engine` 依赖 | 引擎包 `pnpm install`；`AUTO_JADE_ENGINE_ROOT` 指向该包目录 |
 
 本工作树实测（Linux aarch64、Node 24.21.0）：
@@ -38,6 +39,7 @@ Cargo/rustc/vite build/打包构建。
 | `046-v01-vue`（无头 Chromium） | 树行显示含后缀的文件名，`dir.ad` 可展开，`.ad.bak`/`.txt` 不打开；`A.md` 与 `A.ad` 同时打开时标签可区分；状态栏显示格式与路径；快开按路径区分同名文档；新建弹层显式选格式、预览落盘名、已存在文档被打开而非覆盖 |
 | `046-v02-vue`（无头 Chromium） | 多解 `[[A]]`：索引不解析到首项且带候选、不算反链；点击列候选，取消与选定都零写；唯一别名与显式路径各打开唯一目标，锚点原样传递；缺失目标先确认、取消零建页 |
 | `046-v03-vue`（无头 Chromium） | 子目录 `.md` 的相对链接按来源目录解析、锚点原样传递；字面/代码/转义的 `[[..]]` 不导航、不进建页接口；缺失相对目标只提示不创建；外部 URL 不进库；生成应用确实接入格式与两个链接事件 |
+| `046-v01-av`（原生 AV 窗口） | 树行按确切路径打开 `A.md`/`A.ad`/`B.AD` 与 `dir.ad/inner.md`（宿主写入 `.auto-jade/recents.txt`），`dir.ad` 展开而非打开，`notes.txt`/`x.ad.bak` 不打开；截图显示标签 `A.md`/`A.ad` 可区分、状态栏 `.ad A.ad` |
 | `046-v03-engine`（vitest） | 引擎文档链接策略：Markdown 保留字面双链、相对标准链接原样交给宿主、外部 URL 保持普通链接、无策略即旧行为；042 源位置核对代码/转义内无链接范围；既有双链 DOM 契约不变 |
 
 ## 已知限制（记录，不记为通过）
@@ -47,12 +49,7 @@ Cargo/rustc/vite build/打包构建。
     `View::Rich` 绘制，链接是纯文本、没有逐 span 的点击目标，`autodown` 元件也
     不发 `open-doc-link`/`open-wiki-link`；补它需要改 View 模型与富文本渲染器的
     命中测试（auto-ui 运行时），不在本案分工内。
-  - 原生轨的树/标签/状态栏/分格式新建/消歧弹层也没有本案定向用例。2026-12-25
-    曾用 043 的 XTest 驱动尝试树行用例：原生窗口能启动，树行显示 `dir.ad`（目录
-    图标）、`A.ad`、`A.md`、`B.AD`、`x.ad.bak`（截图
-    `plan-artifacts/plan-046/evidence/shots/native-tree-*.png`）；但本机 `:99`
-    上窗口为 2 倍缩放、位于 (28, 98)、大于 1600×1200 的虚拟屏，与早先会话的
-    1100×750 原点窗口不同，XTest 点击（含菜单栏）均未送达，用例未成立，已撤下。
+  - 原生轨已由 `046-v01-av` 验证树行身份（打开 `.md`/`.ad`、目录 `dir.ad` 展开、非文档不打开），状态栏与标签的后缀显示有截图目视证据。原生轨的分格式新建与消歧弹层没有定向用例。
 - 显式路径按后缀**精确**匹配（`[[A.MD]]` 不命中 `A.md`）；大小写不敏感卷上
   `A.md` 与 `A.MD` 不能并存，未实测。
 - 相对链接的 href 原样使用，不做百分号解码；`mailto:` 与带协议的地址一律视为外部。
