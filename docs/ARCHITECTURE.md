@@ -65,6 +65,8 @@ front/desktop VM twin 副本）的教训不在此重演。溯源（全新应用�
 
 **双应用与 ACS 双向能力裁定（SD-6101，2026-12-25 用户确认）**：`auto-jade` 与 `auto-pub` 保持两个独立主应用（不合并巨石 App，不在 `auto-jade` 内重复造 PDF 排版引擎），遵循 AutoOS ACS 体系（[11-autoos-capability-system.md](../../auto-os/docs/design/11-autoos-capability-system.md)）双向互供能力：`auto-jade` 以可选 `publishing` OS Service / APE 扩展口消费 `auto-pub` 的出版级导出与模板能力（未安装时优雅降级）；同时将 `auto-jade` 无损块级/源码编辑内核抽为可嵌入的构建期 `JadeEditor Brick`（含双向块 ID 定位），供 `auto-pub` 复用。契约见 [publishing-and-editor-brick.md](specs/publishing-and-editor-brick.md)。
 
+**三期愿景（超越 Obsidian 与 Notion，2026-12-25 用户确认）**：在完成 PLAN-001～061 全部既有计划后，以本地纯文本逐字节无损为唯一事实源，推进三期四大支柱：可操作全局/局部知识图谱（PLAN-062）、AutoBase 本地可编辑多维数据库视图（表格/看板/画廊双向无损写回 Frontmatter，PLAN-063）、实时块级转嵌 `![[...]]` + 智能模板引擎 + 书签（PLAN-064）以及本地优先 AI 副驾驶消费口（PLAN-065）。详见 [三期演进路线](analysis/2026-12-25-beyond-obsidian-notion-phase3-roadmap.md)。
+
 ## 2. 单工程双轨机制（T-00 R-1 裁定 A'）
 
 pac.at 单声明 `render: ["vm","vue"]` + **双命令分工**：

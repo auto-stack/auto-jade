@@ -1,0 +1,68 @@
+---
+plan_id: PLAN-064
+status: drafting
+feature_name: 实时块级转嵌（![[...]]）、智能模板引擎与书签系统
+author: [codex]
+created_at: 2026-12-25T22:25:00Z
+updated_at: 2026-12-25T22:25:00Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-063]
+affects: [auto-jade]
+supersedes_spec_components:
+  - docs/specs/editor-host-capabilities.md
+  - docs/specs/wiki-link-navigation.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-25-beyond-obsidian-notion-phase3-roadmap.md#plan-064
+---
+
+# PLAN-064 · P1 · 实时块级转嵌（`![[...]]`）、智能模板引擎与书签系统
+
+## 0. 变更摘要
+
+**auto-jade 牵头。** 融合 **Notion 同步块（Synced Blocks）** 与 **Obsidian 转嵌/模板/书签** 体验，全部运行在本地纯文本 `.md`/`.ad` 之上：
+1. **实时块级转嵌（`![[Target]]` / `![[Target#Heading]]` / `![[Target#^block]]`）**：在阅读/预览与块级富文本模式下将嵌入引用实时渲染为精致带来源标与一键跳源 `↗` 的只读转嵌卡片；当目标文档已打开且处于未保存编辑态时，优先读取内存脏缓冲实现**类 Notion 同步块实时联动**；内置环路检测（`A → B → A`）防止无限递归，源文档绝不因转嵌被改写；
+2. **智能模板引擎（`templates/` + 动态变量 + 今日笔记自动套用）**：支持工作区 `templates/` 目录与内置常用模板（会议纪要、架构 RFC、每日复盘），展开 `{{date}}`、`{{time}}`、`{{title}}`、`{{folder}}` 动态变量；接入 `Ctrl+Shift+P`「插入模板…」「从模板新建文档…」及今日笔记自动套用 `templates/daily.{ad,md}`，插入正文作为单笔可撤销事务；
+3. **独立书签系统（Bookmarks）**：左栏新增「书签」入口，支持一键收藏/取消收藏当前文档或具体章节锚点（`doc#heading`），点击即开页并精准定位，数据独立存 `<user_data_dir>/bookmarks.json`（损坏回退默认，零文档与工作区污染）。
+
+## 1. 目标
+
+实现“一次编写、处处实时引用”、“重复结构一键套模板”和“高频文档/章节零延迟直达”，完成 AutoJade 面向重度知识工作者的全链路闭环。
+
+## 2. 架构方案
+
+| 模块 | 交付责任 |
+| --- | --- |
+| `src/back/templates_bookmarks.at` + `src/back/api.at` | 新增 `GET /api/templates_list`（纯读扫描 `templates/` + 返回内置模板清单）、`POST /api/template_render`（服务端/纯函数展开 `{{date}}`/`{{time}}`/`{{title}}`/`{{folder}}`，零写盘）、`GET/POST /api/bookmarks_{get,set}`（独立 `<user_data_dir>/bookmarks.json` 读写与损坏回退）。 |
+| `src/front/app.at` + `src/front/editor_store.at` + `scripts/regen-vue.mjs` | 落地阅读/块级富文本态 `![[...]]` 实时转嵌解析与渲染卡片（`.jade-transclusion-card`，含深度上限与环路检测、优先读内存脏标签与点击 `↗` 跳源）、模板选择弹层（`.jade-template-modal`，支持插入当前光标单步撤销或排他新建文档）、今日笔记自动消费 `templates/daily.{ad,md}`，以及左栏书签面板与工具栏收藏星标按钮。 |
+
+## 3. 详细设计
+
+### 界面设计图
+
+![PLAN-064 实时块级转嵌、智能模板引擎与书签收藏夹设计图](attachments/designs/064-transclusion-templates-bookmarks.jpg)
+
+### 核心规格
+- **转嵌解析与环路防护**：识别独立行与行内 `![[Target]]`、`![[Target#Heading]]`、`![[Target#^block]]`；按目标文档标题节（至下一个同级或更高级标题）或块锚点精确切片；若检测到循环嵌入链（如 `A → B → A`）或超过最大深度（`depth <= 3`），渲染清晰琥珀色「检测到循环转嵌」提示卡，绝不卡死；目标缺失时显示「目标文档/锚点不存在」占位卡。
+- **模板变量与单步撤销**：支持 `{{date}}`（`YYYY-MM-DD`）、`{{time}}`（`HH:mm`）、`{{title}}`、`{{folder}}`；在编辑区插入模板经 CM6 隔离事务执行，**一次 `Ctrl+Z` 整体撤销**；从模板新建文档经 PLAN-044/046 排他创建，不覆盖已有同名文件。
+- **书签隔离存储**：收藏/取消收藏仅写 `<user_data_dir>/bookmarks.json`，损坏或截断 JSON 安全回退空数组并给出轻诊断，绝不改写任何文档或草稿。
+
+### 规范增量
+- SD-01 · `docs/specs/wiki-link-navigation.md` · 新增 §10（`![[...]]` 实时转嵌切片、内存脏同步与环路防护契约）。
+- SD-02 · `docs/specs/editor-host-capabilities.md` · 新增 §1.19（智能模板引擎、今日笔记模板与独立书签系统）。
+
+## 4. 测试设计（`tests/default-editor/064/`，每案 `wallMs <= 10000 ms`）
+- `064-v01-templates-bookmarks-backend`：验证 `templates_list`、`template_render` 变量替换、`bookmarks_{get,set}` 持久化与损坏 JSON 安全回退、零文档写入。
+- `064-v02-transclusion-templates-bookmarks-vue`：无头 Chromium 验证 `![[Target#Heading]]` 与 `![[Target#^block]]` 实时转嵌、分屏编辑目标页内存脏同步联动、循环转嵌 `A→B→A` 安全阻断、点击 `↗` 跳源；验证 `Ctrl+Shift+P` 插入模板单步 `Ctrl+Z` 撤销、从模板排他新建文档；验证收藏/跳转/取消书签重启持久化及明暗截图。
+
+## 5. 执行步骤
+- [ ] T-01（work · V-01/AC-01）实现 `src/back/templates_bookmarks.at` 与 `/api/templates_list`、`/api/template_render`、`/api/bookmarks_{get,set}`，接入今日笔记模板。
+- [ ] T-02（work · V-02/AC-02）实现实时 `![[...]]` 转嵌渲染卡片（含脏同步与环路检测）、模板选择弹层与左栏书签收藏夹。
+- [ ] T-03（work）补齐 `tests/default-editor/064/`、明暗截图与 SD-01/SD-02，确认 `--plan 064` 与前序零回归。
+- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-064-review.md`。
+- [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-064`。
+
+## 6. 复审记录
+- 2026-12-25 · `stage: new` · PLAN-064 r1 · `outcome: pass` · `next: work`。
