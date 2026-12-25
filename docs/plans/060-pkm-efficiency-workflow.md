@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade、auto-down 牵头，auto-ui 协同。** 补齐 Obsidian 日用最高频的知识库效率四件套：编辑态 `[[` 双链（含 `#标题`/`^块`）与 `#标签` 实时自动补全、`Ctrl+Shift+P` 统一命令面板、左右分屏（含标签固定与同步阅读）与双链悬停预览，以及文档顶部结构化 **Properties 属性卡片**与检索算子（`path:`/`tag:`/正则）。
 
-前置为 [058](058-writing-shell-and-ui-polish.md) 与 [059](059-block-lossless-rich-editor.md)。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-060)收口。
+前置为 [058](archived/058-writing-shell-and-ui-polish.md) 与 [059](059-block-lossless-rich-editor.md)。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-060)收口。
 
 ## 1. 目标
 

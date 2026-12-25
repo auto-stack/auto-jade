@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-058
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 现代写作壳重塑与界面优雅度抛光
 author: [codex]
 created_at: 2026-12-25T17:58:00Z
-updated_at: 2026-12-25T18:52:00Z
+updated_at: 2026-12-25T18:40:00Z
 plan_revision: 1
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-056, PLAN-057]
 affects: [auto-jade, auto-ui]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade、auto-ui 牵头。** 消除原型工具感，以极简左侧图标栏（Ribbon）+ 融合顶栏、**1px 可拖拽分割线（Drag Sash）**、文件树/标签页**右键上下文菜单**与拖拽移动、**作家态状态栏（字数/字符数/阅读时长/行:列）**及**舒适阅读行宽（720px 居中）+ 排版偏好设置**重塑写作界面优雅度，同时 100% 保持 041–057 全部数据安全与无头测试契约。
 
-前置为 [056](archived/056-writing-workspace-layout.md) 与 [057](archived/057-final-regression-and-bugfix.md) 的交付回执。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-058)移交至 PLAN-059。
+前置为 [056](056-writing-workspace-layout.md) 与 [057](057-final-regression-and-bugfix.md) 的交付回执。交付后按[二期体验路线](../../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-058)移交至 PLAN-059。
 
 ## 1. 目标
 
@@ -55,7 +56,7 @@ AutoUI 语义主题令牌（零改 `vendor/themes`）、Lucide 统一图标、Co
 
 ### 界面设计图
 
-![PLAN-058 现代写作壳、极简 Ribbon、1px 拖拽分割线、右键菜单与排版设置设计图](attachments/designs/058-modern-writing-shell-and-polish.jpg)
+![PLAN-058 现代写作壳、极简 Ribbon、1px 拖拽分割线、右键菜单与排版设置设计图](../attachments/designs/058-modern-writing-shell-and-polish.jpg)
 
 ### 核心交互规格
 
@@ -114,7 +115,7 @@ AutoUI 语义主题令牌（零改 `vendor/themes`）、Lucide 统一图标、Co
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 实现文件树与标签页右键上下文菜单（接入 047 安全门与焦点归还；已修复 F-01 非活动文件右键重命名现名/入链预览与 O-1 脏页焦点守卫）。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui + auto-jade 实现实时 `行:列` 光标桥、作家态状态栏（字数/字符数/阅读时长）、720px 舒适阅读行宽与排版设置弹层及独立持久化/回退，补齐 `tests/default-editor/058/` 与 SD-01/SD-02（已修复 F-02 UTF-16 代理对统计与 F-03 `056-v03` Sash 调宽兼容）。
 - [x] T-04（review · 依赖 T-03 · AC-04）独立终审，复跑 `--plan 058`、截图核验与边界探针，出具 `docs/reviews/PLAN-058-review.md`。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-058`。
+- [x] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-058`。
 
 ## 9. 复审记录
 
@@ -148,6 +149,7 @@ AutoUI 语义主题令牌（零改 `vendor/themes`）、Lucide 统一图标、Co
   - 受审基线：`auto-jade@048dfcb3`（分支 `plan-058-dev`，基线 `a9e0cb8`）、`auto-ui@31cb8f9b`（分支 `plan-058-dev`，基线 `14f3b636`，仅改动 `workspace_layout.rs` 与 `vue.rs`）；零改 `vendor/themes` 与 legacy `specs.json`。
   - 闭环复验：`F-01`、`F-02`、`F-03` 与 `O-1` 全部核实闭环；`--plan 058` 4/4 PASS（112/112 断言，`4483/3467/1694/8 ms`）、`--plan 056` 4/4 PASS（129/129 断言，`5314/1533/3951/701 ms`）、独立反例探针 0 失败、SD-01/SD-02 冻结一致。详见 [PLAN-058-review.md](../reviews/PLAN-058-review.md)。
   - 待办门禁：T-05（merge）归档合入并清理 `.wt/jade-058`；原生 AV `--desktop-only` 如实留待真机桌面验收。
+- 2026-12-25 · `stage: merge` · PLAN-058 r1 · `outcome: delivered` · `status: archived` · `current_step: 5` · `total_steps: 5`。已无冲突变基并 fast-forward 合入 `auto-ui master` `31cb8f9b` 与 `auto-jade main` `72216b5`（`--plan 058` 4/4 112/112 断言、`--plan 056` 4/4 129/129 断言双绿）；规范增量 SD-01（`docs/specs/editor-host-capabilities.md` §1.13）、SD-02（`docs/specs/theme-adoption.md`）、`docs/ARCHITECTURE.md` 与二期体验路线已同步更新；计划归档至 `docs/plans/archived/058-writing-shell-and-ui-polish.md`，`.wt/jade-058` 与临时构建产物已清理。评审报告见 [PLAN-058-review.md](../../reviews/PLAN-058-review.md)。
 
 ## 10. 待澄清事项
 

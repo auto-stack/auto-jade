@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-down、auto-jade 牵头，auto-ui 协同。** 沿袭 AutoJade 最早确立的**飞书文档 / Notion 类 Block 编辑范式**（而非 Typora 行内 Live Preview），在严格遵守 PLAN-042/052 **UTF-8 字节区间无损补丁（`SrcPatch`，绝不整文 `serialize()`）**的前提下，把块级富文本从「仅支持普通标题与段落」全面升级为真正的现代块级编辑器：块左侧悬停手柄（`+` 插入 / `⋮⋮` 拖拽重排与块操作菜单）、`/` 斜杠命令面板、选区浮动格式条（Bubble Menu & 快捷键），以及**任务清单勾选、列表、引用与 Callout、代码块（含语言切换）、表格单元格**的无损块级局部编辑与转换。
 
-前置为 [052](archived/052-lossless-rich-edits.md) 与 [058](058-writing-shell-and-ui-polish.md)。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-059)移交至 PLAN-060。
+前置为 [052](archived/052-lossless-rich-edits.md) 与 [058](archived/058-writing-shell-and-ui-polish.md)。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-059)移交至 PLAN-060。
 
 ## 1. 目标
 
