@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-064
-status: execution_done
+status: reviewed
 feature_name: 实时块级转嵌（![[...]]）、智能模板引擎与书签系统
 author: [codex]
 created_at: 2026-12-25T22:25:00Z
-updated_at: 2026-12-25T23:50:00Z
+updated_at: 2026-12-25T23:55:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-063]
 affects: [auto-jade]
@@ -61,7 +61,7 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/templates_bookmarks.at` 与 `/api/templates_list`、`/api/template_render`、`/api/bookmarks_{get,set}`，接入今日笔记模板。（Round 2 已修复 F-01：单遍无二次展开 `tb_expand_vars`）
 - [x] T-02（work · V-02/AC-02）实现实时 `![[...]]` 转嵌渲染卡片（含脏同步与环路检测）、模板选择弹层与左栏书签收藏夹。（Round 2 已修复 F-02/F-03：`![[Target|Alias]]` / `![[Target#Heading|Alias]]` 别名转嵌与嵌套行内代码屏蔽）
 - [x] T-03（work）补齐 `tests/default-editor/064/`、明暗截图与 SD-01/SD-02，确认 `--plan 064` 与前序零回归。（Round 2 已增补 F-01/F-02/F-03 回归断言与环路卡完整入镜截图）
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-064-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-064-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-064`。
 
 ## 6. 复审记录
@@ -77,3 +77,4 @@ touched_goals:
   - F-02：`scripts/transclusion-templates-client.ts::parseTransclusionRaw` 拆分 `|Alias` 并在 `.autodown-wikilink-label` 提取中优先使用 `data-wikilink-title`，在 `064-v02` 增补 `![[核心规范|规范别名]]` 与 `![[核心规范#数据安全基线|安全别名]]` 回归断言；
   - F-03：`renderMarkdownWithNestedTransclusions` 与 `renderInlineMarkdown` 新增 `maskInlineCodeSpans`（兼容单/多反引号），彻底屏蔽嵌套文档行内代码 `` `![[...]]` ``，并在 `064-v02` 增补嵌套行内代码零展开断言；微调 `v01-transclusion-and-bookmarks-dark.png` 滚距使环路卡双行文案完整入镜并已目视复核；
   - 重建与验证：`prepare-backend.mjs` + `scripts/regen-vue.mjs` 均绿；`AUTO_JADE_064_PORT=9647 AUTO_JADE_064_FRONT_PORT=6481 node scripts/editor-check.mjs --plan 064` **2/2 PASS（82/82 断言：`064-v01` 45/45 `184 ms`、`064-v02` 37/37 `5687 ms`，全案 `wallMs <= 10000 ms`）**；`node scripts/editor-check.mjs --plan 063` **2/2 PASS（88/88 断言：`258 ms` / `5554 ms`）**；`next: review`。
+- 2026-12-25 · `stage: review`（Round 2）· `review_scope: final` · PLAN-064 r1 · `outcome: pass` · `reviewed_commit: adb6e6f` · F-01/F-02/F-03 全部闭环；独立复跑 `--plan 064` **2/2 PASS（82/82：`189 ms` / `5628 ms`）**、`--plan 063` **2/2 PASS（88/88：`266 ms` / `5558 ms`）**、`--plan 062` **2/2 PASS（61/61，首轮）**；独立对抗探针 **24/24 PASS（0 FAIL）**；目视复核 `v01-transclusion-and-bookmarks-dark.png` 环路卡双行完整入镜，上游 5 仓/`vendor/themes`/`specs.json` 零改动，SD-01/SD-02 冻结一致，详见 [PLAN-064-review.md](../reviews/PLAN-064-review.md) · `next: merge`。
