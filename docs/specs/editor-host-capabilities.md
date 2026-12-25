@@ -253,6 +253,21 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - `auto-lang`（`38a98df708`）的 `auto_host_runtime::a2r_std` 暂未导出 `process::spawn` / `shell::exec`，本地 CLI 原型需通过随仓 `scripts/pub-service-bridge.mjs` 暴露为 `publishing.fpack/1` 本地服务；原生 AV 桌面窗口交互与 `auto-pub` 主应用仓库侧宿主挂载留待后续联调。
 
+### 1.17 可操作知识图谱（全局 + 右栏局部星图）、聚类筛选与幽灵节点建页入口（PLAN-062 · SD-01）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/front/{graph_panel,editor_store,pkm_util,app}.at` + `scripts/{knowledge-graph-client.ts,regen-vue.mjs}`。
+> 证据：`tests/default-editor/062/`（`node scripts/editor-check.mjs --plan 062`，2 案 61/61 断言，全案 `wallMs <= 4.2s`，200 节点确定性力导向布局 `9.2 ms`）、PLAN-060 回归（3 案 71/71）、PLAN-061 回归（3 案 119/119）及视觉截图 `/home/zpm/autostack/plan-artifacts/plan-062/`。
+
+| 能力 | Vue 轨（`GraphGlobalOverlay` / `GraphLocalPanel` / `knowledge-graph.ts`） | 数据源与后端契约 | 约束 |
+| --- | --- | --- | --- |
+| 全局知识图谱浮层（`.jade-graph-global`） | `Ctrl+G`、左侧 Ribbon 图谱图标（`.jade-ribbon-graph`）、视图菜单「知识图谱」与 `Ctrl+Shift+P`「打开知识图谱」唤起，挂载于中心区（不卸载底层 `.cm-content` 编辑器）；顶部紧凑控制条提供图内搜索框（`.jade-graph-search`）、聚类着色（`按目录`/`按标签`/`按格式`：`.ad` indigo vs `.md` emerald）、开关胶囊（`显示孤页`/`显示悬空节点`/`显示标签`）、实时统计摘要（`N 节点 · M 连接 · K 孤页 · G 悬空`）、可点击核心枢纽胶囊（`.jade-graph-top-hub`）、簇色图例、居中复位与关闭钮；`Escape` 退出并归还 `.cm-content` 焦点（模态建页确认优先） | 仅消费既有只读 `GET /api/link_index?path=&depth=8` 与 `GET /api/tags_index?path=&depth=8` | 零外网请求、零新后端写接口、零文档写盘、零 `active_rev` 递增 |
+| 交互式确定性力导向 SVG 引擎（`.jade-graph-svg`） | 基于 `Float64Array` 确定性黄金角初值 + Fruchterman-Reingold/Hooke 弹簧-斥力布局（≤90 迭代，200 节点实测 `9.2 ms`）；支持滚轮以指针为中心缩放（`0.35..3.2`）、背景拖拽平移、节点拖拽实时更新相连有向边；节点半径按度数缩放（`5.5..14px`）；悬停任意节点高亮 1 跳邻域与直连边、弱化非邻节点（`opacity: 0.2`）并弹出 `.jade-graph-tooltip` 浮卡（标题、路径或 `悬空未建页 · 点击创建`、入链/出链数与标签胶囊） | 纯前端内存计算 | 确定性坐标保证测试与截图稳定，缩放/平移/拖拽/筛选全程零写盘 |
+| 右栏局部星图（`.jade-graph-local`） | 右侧「当前文档工具」新增第四页签「图谱」（与大纲/反链/历史并列；切至图谱不触发偏好落盘）；以当前活动文档为中心节点高亮光环，支持 `1 跳` / `2 跳` 无向 BFS 邻域深度实时切换、切页自动重中心同步、`复位` 与 `展开全局` 跳转，无打开文档或单文件模式展示友好空态 | 复用已缓存全图内存模型，切页/切跳数零重复网络遍历 | 零文档写盘、零 `active_rev` 递增 |
+| 悬空幽灵节点安全建页 | 虚线圆 + `+` 徽标呈现未解析悬空目标；点击不直接写盘，统一路由至 `App.ActGraphCreateGhost` → `CreateClick` → 既有 `CreateConfirm` 安全建页弹层（取消零写盘；确认走安全 `create_document` 后刷新图谱索引使幽灵节点转为实心并可打开） | 复用既有 `create_document` 与 `CreateConfirm` 门链 | 绝不绕过确认弹层静默建页 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在无头 Chromium + 编译 Rust 后端环境完成全链验证（2 案 61/61 断言 + 200 节点布局基准 + 3 张明暗视觉截图）与 PLAN-060/061 回归；原生 AV 桌面窗口（Iced）的 Canvas 图谱渲染留待后续独立计划评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

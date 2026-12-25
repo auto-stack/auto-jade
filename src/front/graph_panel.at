@@ -1,0 +1,247 @@
+// graph_panel.at — PLAN-062 Interactive Knowledge Graph (Global Overlay & Right Sidebar Local Star Graph).
+//
+// Consumes EditorStore graph state (pure read-only view over /api/link_index + /api/tags_index).
+// Zero document or disk writes when opening, zooming, panning, dragging, filtering, or switching tabs.
+
+use editor_store: EditorStore
+
+fn graph_color_modes() List {
+    return [
+        { id: "folder", label: "按目录" },
+        { id: "tag", label: "按标签" },
+        { id: "format", label: "按格式" }
+    ]
+}
+
+fn graph_depth_items() List {
+    return [
+        { id: 1, label: "1 跳" },
+        { id: 2, label: "2 跳" }
+    ]
+}
+
+fn graph_pill_cls(active bool, extra str) str {
+    var base str = "jade-graph-pill " + extra + " h-7 px-2.5 text-[11px] rounded-md transition-colors duration-150 shrink-0"
+    if active {
+        return base + " jade-graph-pill-active font-medium bg-primary text-primary-foreground"
+    }
+    return base + " text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-border/70 bg-background/60"
+}
+
+fn graph_toggle_cls(active bool, extra str) str {
+    var base str = "jade-graph-toggle " + extra + " h-7 px-2.5 text-[11px] rounded-md transition-colors duration-150 shrink-0"
+    if active {
+        return base + " jade-graph-toggle-on font-medium bg-primary/15 text-primary border border-primary/40"
+    }
+    return base + " text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-border/70 bg-background/60"
+}
+
+fn graph_hop_cls(active bool, extra str) str {
+    var base str = "jade-graph-hop " + extra + " h-6 px-2 text-[11px] rounded transition-colors duration-150 shrink-0"
+    if active {
+        return base + " jade-graph-hop-active font-medium bg-primary text-primary-foreground"
+    }
+    return base + " text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-border/60"
+}
+
+pub fn graph_color_mode_label(mode str) str {
+    is mode {
+        "tag" -> { return "按标签" }
+        "format" -> { return "按格式" }
+        else -> { return "按目录" }
+    }
+}
+
+widget GraphGlobalOverlay {
+    msg {
+        Close,
+        SetColorMode(str),
+        ToggleOrphans,
+        ToggleGhosts,
+        ToggleLabels,
+        EditSearch(str),
+        ClearSearch,
+        ResetView,
+        OpenTopHub,
+    }
+
+    computed {
+        color_modes => graph_color_modes()
+        orphans_cls => graph_toggle_cls(.store.graph_show_orphans, "jade-graph-toggle-orphans")
+        ghosts_cls => graph_toggle_cls(.store.graph_show_ghosts, "jade-graph-toggle-ghosts")
+        labels_cls => graph_toggle_cls(.store.graph_show_labels, "jade-graph-toggle-labels")
+        has_top_hub => .store.graph_top_hub_path != "" && .store.graph_top_hub_deg > 0
+    }
+
+    view {
+        if .store.graph_open {
+            col (style: "jade-graph-global absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                // Top compact control bar
+                row (style: "jade-graph-toolbar items-center gap-2 px-3.5 py-2 border-b border-border bg-card/90 shrink-0 flex-wrap") {
+                    row (style: "items-center gap-1.5 shrink-0") {
+                        icon (name: "share-2", style: "h-4 w-4 text-primary shrink-0") {}
+                        text "知识图谱" { style: "text-[13px] font-semibold text-foreground shrink-0" }
+                    }
+                    // Search filter input
+                    row (style: "items-center gap-1.5 px-2.5 h-7 rounded-md border border-border bg-background/90 w-[200px] shrink-0") {
+                        icon (name: "search", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                        input {
+                            value: .store.graph_search
+                            oninput: .EditSearch
+                            placeholder: "搜索节点 / 路径 / 标签…"
+                            style: "jade-graph-search flex-1 min-w-0 h-6 bg-transparent text-[12px] text-foreground outline-none border-0"
+                        }
+                        if .store.graph_search != "" {
+                            button (text: "×", variant: "ghost") {
+                                onclick: .ClearSearch
+                                style: "jade-graph-search-clear h-4 w-4 px-0 text-[12px] text-muted-foreground hover:text-foreground rounded shrink-0"
+                            }
+                        }
+                    }
+                    // Cluster color mode pills
+                    row (style: "items-center gap-1 shrink-0") {
+                        for cm in .color_modes {
+                            button (text: cm.label, variant: "ghost", class: graph_pill_cls(.store.graph_color_mode == cm.id, "jade-graph-color-" + cm.id)) {
+                                onclick: .SetColorMode(cm.id)
+                            }
+                        }
+                    }
+                    // Filter toggle pills
+                    row (style: "items-center gap-1 shrink-0") {
+                        button (text: "显示孤页", variant: "ghost", class: .orphans_cls) {
+                            onclick: .ToggleOrphans
+                        }
+                        button (text: "显示悬空节点", variant: "ghost", class: .ghosts_cls) {
+                            onclick: .ToggleGhosts
+                        }
+                        button (text: "显示标签", variant: "ghost", class: .labels_cls) {
+                            onclick: .ToggleLabels
+                        }
+                    }
+                    // Right actions: Reset view & Close
+                    row (style: "items-center gap-1.5 ml-auto shrink-0") {
+                        button (variant: "outline") {
+                            icon (name: "rotate-ccw", style: "h-3 w-3 text-muted-foreground") {}
+                            text "居中复位" { style: "text-[11px]" }
+                            onclick: .ResetView
+                            style: "jade-graph-reset h-7 px-2.5 gap-1 rounded-md border border-border bg-card hover:bg-muted text-foreground shrink-0"
+                        }
+                        button (text: "×", variant: "ghost") {
+                            onclick: .Close
+                            style: "jade-graph-close h-7 w-7 px-0 text-[16px] text-muted-foreground hover:text-foreground hover:bg-muted/70 rounded-md shrink-0"
+                        }
+                    }
+                }
+
+                // Insights & live stats bar
+                row (style: "jade-graph-stats-bar items-center justify-between gap-2 px-3.5 py-1.5 border-b border-border/70 bg-muted/20 shrink-0 flex-wrap") {
+                    row (style: "items-center gap-2 min-w-0 flex-wrap") {
+                        text .store.graph_stats_text {
+                            style: "jade-graph-stats text-[11px] font-medium text-foreground/85 tabular-nums px-2 py-0.5 rounded-full bg-card border border-border/80 shrink-0"
+                        }
+                        if .has_top_hub {
+                            button (variant: "ghost") {
+                                text "核心枢纽：${.store.graph_top_hub_title} (${.store.graph_top_hub_deg})" {
+                                    style: "text-[11px] font-medium text-primary truncate max-w-[200px]"
+                                }
+                                onclick: .OpenTopHub
+                                style: "jade-graph-top-hub h-6 px-2.5 rounded-full bg-primary/10 hover:bg-primary/20 border border-primary/30 transition-colors duration-150 shrink-0"
+                            }
+                        }
+                    }
+                    div (style: "jade-graph-legend flex items-center gap-2.5 text-[11px] text-muted-foreground flex-wrap") {}
+                }
+
+                // Interactive SVG Graph Canvas Host (mounted & managed by pure client-side force-directed engine)
+                div (style: "jade-graph-canvas-host jade-graph-global-host relative flex-1 min-h-0 w-full overflow-hidden bg-background") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.GraphClose() }
+        .SetColorMode(m str) -> { store.GraphSetColorMode(m) }
+        .ToggleOrphans -> { store.GraphToggleOrphans() }
+        .ToggleGhosts -> { store.GraphToggleGhosts() }
+        .ToggleLabels -> { store.GraphToggleLabels() }
+        .EditSearch(v str) -> { store.GraphSetSearch(v) }
+        .ClearSearch -> { store.GraphSetSearch("") }
+        .ResetView -> { store.GraphResetView() }
+        .OpenTopHub -> {
+            if .store.graph_top_hub_path != "" {
+                console_log("graph-open-doc: " + .store.graph_top_hub_path)
+            }
+        }
+    }
+}
+
+widget GraphLocalPanel {
+    msg {
+        SetDepth(int),
+        ExpandGlobal,
+        ResetLocalView,
+    }
+
+    computed {
+        depth_rows => graph_depth_items()
+        has_active_doc => .store.active_path != "" && !.store.standalone_mode
+    }
+
+    view {
+        col (style: "jade-graph-local flex-1 min-h-0 w-full flex flex-col overflow-hidden") {
+            // Compact Local Graph Header
+            row (style: "h-8 items-center justify-between bg-muted/30 shrink-0 gap-1.5 px-2.5 border-b border-border w-full") {
+                row (style: "items-center gap-1 min-w-0") {
+                    for d in .depth_rows {
+                        button (text: d.label, variant: "ghost", class: graph_hop_cls(.store.graph_local_depth == d.id, "jade-graph-hop-" + d.id.str())) {
+                            onclick: .SetDepth(d.id)
+                        }
+                    }
+                }
+                row (style: "items-center gap-1 shrink-0") {
+                    button (text: "复位", variant: "ghost") {
+                        onclick: .ResetLocalView
+                        style: "jade-graph-local-reset h-6 px-1.5 text-[10px] text-muted-foreground hover:text-foreground rounded"
+                    }
+                    button (text: "展开全局", variant: "outline") {
+                        onclick: .ExpandGlobal
+                        style: "jade-graph-expand-global h-6 px-2 text-[10px] font-medium rounded border border-border/80 bg-card hover:bg-muted text-foreground shrink-0"
+                    }
+                }
+            }
+
+            if !.has_active_doc {
+                col (style: "jade-graph-local-empty flex-1 items-center justify-center gap-2 px-4 py-8 text-center") {
+                    icon (name: "share-2", style: "h-6 w-6 text-muted-foreground/50") {}
+                    text "打开工作区文档以查看局部星图" {
+                        style: "text-[12px] text-muted-foreground"
+                    }
+                    if !.store.standalone_mode {
+                        button (text: "打开全局图谱", variant: "outline") {
+                            onclick: .ExpandGlobal
+                            style: "h-7 px-3 text-[11px] rounded-md border border-border bg-card hover:bg-muted text-foreground mt-1"
+                        }
+                    }
+                }
+            }
+
+            if .has_active_doc {
+                row (style: "items-center justify-between gap-2 px-2.5 py-1 border-b border-border/60 bg-muted/15 shrink-0") {
+                    text .store.active_title {
+                        style: "jade-graph-local-title text-[11px] font-medium text-foreground truncate"
+                    }
+                    text .store.graph_local_stats {
+                        style: "jade-graph-local-stats text-[10px] text-muted-foreground tabular-nums shrink-0"
+                    }
+                }
+                div (style: "jade-graph-canvas-host jade-graph-local-host relative flex-1 min-h-[260px] w-full overflow-hidden bg-background") {}
+            }
+        }
+    }
+
+    on {
+        .SetDepth(d int) -> { store.GraphSetLocalDepth(d) }
+        .ExpandGlobal -> { store.GraphOpen() }
+        .ResetLocalView -> { console_log("graph-reset-view: local") }
+    }
+}

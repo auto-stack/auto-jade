@@ -1,0 +1,31 @@
+{
+  "plan": "062",
+  "cases": [
+    {
+      "id": "062-v01-global-graph-and-filters-vue",
+      "plan": "062",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: Global Knowledge Graph (Ctrl+G & Ribbon), exact node/edge/orphan/ghost counts, folder/tag/format cluster coloring, orphan/ghost/label toggles, live search filter, 1-hop hover highlight & tooltip, zoom/reset, click-to-open, Escape focus return to .cm-content, zero disk writes, Dark & Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/062/v01-global-graph-and-filters-vue.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/062/.results/062-v01-global-graph-and-filters-vue.json"
+    },
+    {
+      "id": "062-v02-local-graph-and-ghost-create-vue",
+      "plan": "062",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Right Sidebar Local Graph 1-hop vs 2-hop depth switching & active tab sync, clicking Ghost Unresolved Node triggers safe CreateConfirm (Cancel zero writes, Confirm creates page & refreshes ghost to solid), Ctrl+Shift+P Global Graph entry, 200-node deterministic layout perf (<150ms), and Local Graph screenshot",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/062/v02-local-graph-and-ghost-create-vue.test.mjs"],
+      "expected_assertions": 22,
+      "result_file": "tests/default-editor/062/.results/062-v02-local-graph-and-ghost-create-vue.json"
+    }
+  ]
+}

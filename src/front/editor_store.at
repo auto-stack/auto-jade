@@ -928,6 +928,21 @@ store EditorStore {
         var pub_handoff_json str = ""
         var brick_reveal_block_id str = ""
         var brick_reveal_note str = ""
+        // —— PLAN-062: 可操作知识图谱（全局 + 右栏局部星图；纯内存态零写盘） ——
+        var graph_open bool = false
+        var graph_tab_open bool = false
+        var graph_local_depth int = 1
+        var graph_color_mode str = "folder"
+        var graph_show_orphans bool = true
+        var graph_show_ghosts bool = true
+        var graph_show_labels bool = true
+        var graph_search str = ""
+        var graph_stats_text str = "0 节点 · 0 连接 · 0 孤页 · 0 悬空"
+        var graph_top_hub_title str = ""
+        var graph_top_hub_path str = ""
+        var graph_top_hub_deg int = 0
+        var graph_local_stats str = ""
+        var graph_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -993,6 +1008,11 @@ store EditorStore {
         TypoToggle, TypoClose,
         TypoSetReadableWidth(bool), TypoSetFontSize(int), TypoSetLineHeight(int), TypoSetFontFamily(str),
         TypoPrefsSave,
+        // PLAN-062: Interactive Knowledge Graph (Global + Local Sidebar Star Graph)
+        GraphOpen, GraphClose, GraphToggle,
+        GraphSetColorMode(str), GraphToggleOrphans, GraphToggleGhosts, GraphToggleLabels,
+        GraphSetSearch(str), GraphSetLocalDepth(int), GraphResetView,
+        GraphStatsUpdate(str, str, str, int, str), GraphBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -5949,6 +5969,7 @@ store EditorStore {
                     .outline_open = (.right_tab == "outline")
                     .backlinks_open = (.right_tab == "backlinks")
                     .history_open = (.right_tab == "history")
+                    .graph_tab_open = (.right_tab == "graph")
                 }
             } else {
                 if .right_open && !.focus_mode {
@@ -5956,6 +5977,7 @@ store EditorStore {
                     .outline_open = false
                     .backlinks_open = false
                     .history_open = false
+                    .graph_tab_open = false
                     store.LayoutPrefsSave()
                     store.FocusReturn()
                 } else {
@@ -5964,6 +5986,7 @@ store EditorStore {
                     .outline_open = (.right_tab == "outline")
                     .backlinks_open = (.right_tab == "backlinks")
                     .history_open = (.right_tab == "history")
+                    .graph_tab_open = (.right_tab == "graph")
                     store.LayoutPrefsSave()
                 }
             }
@@ -5977,6 +6000,7 @@ store EditorStore {
                 .outline_open = false
                 .backlinks_open = false
                 .history_open = false
+                .graph_tab_open = false
                 store.LayoutPrefsSave()
             }
             store.FocusReturn()
@@ -5984,7 +6008,7 @@ store EditorStore {
 
         .RightTabSelect(tname) -> {
             var next str = tname
-            if next != "outline" && next != "backlinks" && next != "history" {
+            if next != "outline" && next != "backlinks" && next != "history" && next != "graph" {
                 next = "outline"
             }
             .focus_mode = false
@@ -5993,9 +6017,10 @@ store EditorStore {
             .outline_open = (next == "outline")
             .backlinks_open = (next == "backlinks")
             .history_open = (next == "history")
+            .graph_tab_open = (next == "graph")
             if .layout_bp == "narrow" {
                 .narrow_drawer = "right"
-            } else {
+            } else if next != "graph" {
                 store.LayoutPrefsSave()
             }
         }
@@ -6039,6 +6064,7 @@ store EditorStore {
                     .outline_open = (.right_tab == "outline")
                     .backlinks_open = (.right_tab == "backlinks")
                     .history_open = (.right_tab == "history")
+                    .graph_tab_open = (.right_tab == "graph")
                 }
             }
         }
@@ -6286,6 +6312,8 @@ store EditorStore {
             .outline_open = false
             .backlinks_open = false
             .history_open = false
+            .graph_tab_open = false
+            .graph_open = false
             .tags_open = false
             .find_open = false
             .typo_readable_width = true
@@ -6455,6 +6483,83 @@ store EditorStore {
         .BrickRevealClear -> {
             .brick_reveal_block_id = ""
             .brick_reveal_note = ""
+        }
+
+        // ---- PLAN-062: Interactive Knowledge Graph (Global + Local Sidebar Star Graph) ----
+
+        .GraphOpen -> {
+            .focus_mode = false
+            .graph_open = true
+            .graph_refresh_seq = .graph_refresh_seq + 1
+        }
+
+        .GraphClose -> {
+            if .graph_open {
+                .graph_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .GraphToggle -> {
+            if .graph_open {
+                store.GraphClose()
+            } else {
+                store.GraphOpen()
+            }
+        }
+
+        .GraphSetColorMode(m str) -> {
+            var next str = "folder"
+            is m {
+                "tag" -> { next = "tag" }
+                "format" -> { next = "format" }
+                else -> { next = "folder" }
+            }
+            .graph_color_mode = next
+        }
+
+        .GraphToggleOrphans -> {
+            .graph_show_orphans = !.graph_show_orphans
+        }
+
+        .GraphToggleGhosts -> {
+            .graph_show_ghosts = !.graph_show_ghosts
+        }
+
+        .GraphToggleLabels -> {
+            .graph_show_labels = !.graph_show_labels
+        }
+
+        .GraphSetSearch(q str) -> {
+            .graph_search = q
+        }
+
+        .GraphSetLocalDepth(d int) -> {
+            if d == 2 {
+                .graph_local_depth = 2
+            } else {
+                .graph_local_depth = 1
+            }
+        }
+
+        .GraphResetView -> {
+            console_log("graph-reset-view: global")
+        }
+
+        .GraphStatsUpdate(stats str, hub_title str, hub_path str, hub_deg int, local_stats str) -> {
+            if stats != "" {
+                .graph_stats_text = stats
+            }
+            .graph_top_hub_title = hub_title
+            .graph_top_hub_path = hub_path
+            .graph_top_hub_deg = hub_deg
+            if local_stats != "" {
+                .graph_local_stats = local_stats
+            }
+        }
+
+        .GraphBumpRefresh -> {
+            .graph_refresh_seq = .graph_refresh_seq + 1
         }
     }
 }

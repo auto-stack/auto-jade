@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-062
-status: drafting
+status: execution_done
 feature_name: 可操作知识图谱（全局 + 局部星图）与双链网络分析
 author: [codex]
 created_at: 2026-12-25T22:25:00Z
-updated_at: 2026-12-25T22:25:00Z
+updated_at: 2026-12-25T22:45:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-061]
 affects: [auto-jade]
@@ -58,11 +58,20 @@ touched_goals:
 - `062-v02-local-graph-and-ghost-create-vue`：验证右栏「图谱」局部星图 1 跳 vs 2 跳深度切换随切页实时更新、点击幽灵节点弹出安全建页确认（先取消验零写，再确认建页后图谱节点转为实心并可打开）、200 节点性能与明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现纯客户端力导向图谱引擎与全局知识图谱视图（`Ctrl+G`、Ribbon、聚类着色、筛选、悬停邻域与搜索）。
-- [ ] T-02（work · V-02/AC-02）实现右栏局部星图（1/2 跳深度同步）与点击悬空幽灵节点安全建页链路。
-- [ ] T-03（work · V-01..V-02）补齐 `tests/default-editor/062/`、明暗视觉截图与 SD-01/SD-02，确认 `--plan 062` 与 `--plan 060`/`061` 零回归。
+- [x] T-01（work · V-01/AC-01）实现纯客户端力导向图谱引擎与全局知识图谱视图（`Ctrl+G`、Ribbon、聚类着色、筛选、悬停邻域与搜索）。
+- [x] T-02（work · V-02/AC-02）实现右栏局部星图（1/2 跳深度同步）与点击悬空幽灵节点安全建页链路。
+- [x] T-03（work · V-01..V-02）补齐 `tests/default-editor/062/`、明暗视觉截图与 SD-01/SD-02，确认 `--plan 062` 与 `--plan 060`/`061` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-062-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-062`。
 
 ## 6. 复审记录
 - 2026-12-25 · `stage: new` · PLAN-062 r1 · `outcome: pass` · `next: work`。
+- 2026-12-25 · `stage: work` · PLAN-062 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-062/auto-jade` (`plan-062-dev`, base `3ca4664`) · deps `auto-ui@1940ef37`, `auto-down@ec81459`, `auto-lang@da56e1b784` · tasks `T-01..T-03` · acceptance `V-01..V-02`：
+  - Build: `@autodown/engine` dist + `auto-ui-tool` + compiled Rust backend (`prepare-backend.mjs`) + `regen-vue.mjs` (`vue-tsc` 0 errors, `vite build` green); modularized 6 pure outline helpers from `app.at` into `pkm_util.at` (`app.at` = 9588 lines < 9700).
+  - Tests:
+    - `AUTO_JADE_062_PORT=9627 AUTO_JADE_062_FRONT_PORT=6281 node scripts/editor-check.mjs --plan 062` → **2/2 PASS** (`062-v01-global-graph-and-filters-vue`: 36/36 in 4126 ms; `062-v02-local-graph-and-ghost-create-vue`: 25/25 in 3880 ms; 200-node deterministic layout benchmark: **9.2 ms** for 200 nodes / 236 edges / 50 iterations).
+    - `node scripts/editor-check.mjs --plan 060` → **3/3 PASS** (71/71 assertions: 1922 ms / 2445 ms / 1810 ms).
+    - `node scripts/editor-check.mjs --plan 061` → **3/3 PASS** (119/119 assertions: 595 ms / 5801 ms / 2806 ms).
+  - Visual screenshots verified via `read_file`: `/home/zpm/autostack/plan-artifacts/plan-062/{v01-global-graph-dark.png,v01-global-graph-light.png,v02-local-graph-sidebar-dark.png}`.
+  - Specs updated: SD-01 (`docs/specs/editor-host-capabilities.md` §1.17) and SD-02 (`docs/specs/wiki-link-navigation.md` §9); zero edits to `vendor/themes` or `specs.json`.
+  - Pending gates: `T-04` (`review`), `T-05` (`merge`). `next: review`。

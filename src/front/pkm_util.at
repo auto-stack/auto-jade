@@ -88,6 +88,8 @@ pub fn cmd_catalog() List {
     return [
         { id: "file.publish-export", title: "出版级导出 PDF / 模板…", shortcut: "", keywords: "publish export pdf html svg typst autopub 出版 导出 排版 模板" },
         { id: "view.publish-handoff", title: "在 AutoPub 中深入精排", shortcut: "", keywords: "autopub handoff layout 精排 出版 交接" },
+        { id: "view.graph", title: "打开知识图谱", shortcut: "Ctrl+G", keywords: "graph knowledge network star 图谱 知识图谱 星图 双链 网络" },
+        { id: "view.local-graph", title: "打开局部星图（右栏）", shortcut: "", keywords: "local graph sidebar 局部 图谱 星图" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
         { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },
@@ -305,4 +307,141 @@ pub fn pub_replace_ext(out_path str, fmt str) str {
         return p.slice(0, p.len() - 5) + "." + f
     }
     return p + "." + f
+}
+
+/// PLAN-053：判断目标路径是否已在内存标签页打开（脏目标优先，避免磁盘覆写）。
+pub fn tab_is_open(tab_list List, p_target str) bool {
+    var i int = 0
+    while i < tab_list.len() {
+        var tb = tab_list[i]
+        var tp str = tb.path
+        if tp == p_target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+/// PLAN-053：检查大纲折叠集合是否包含指定标题 ID。
+pub fn outline_is_collapsed(col_ids List, hid str) bool {
+    var i int = 0
+    while i < col_ids.len() {
+        var cid str = col_ids[i]
+        if cid == hid {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+/// PLAN-053：切换大纲节点的折叠状态。
+pub fn outline_toggle_collapsed(col_ids List, hid str) List {
+    var out List = []
+    var found bool = false
+    var i int = 0
+    while i < col_ids.len() {
+        var cid str = col_ids[i]
+        if cid == hid {
+            found = true
+        } else {
+            out.push(cid)
+        }
+        i = i + 1
+    }
+    if !found {
+        out.push(hid)
+    }
+    return out
+}
+
+/// PLAN-053：按缩进深度返回大纲行完整样式类（保留跳级层级，不伪造中间标题）。
+pub fn outline_indent_cls(lvl int) str {
+    if lvl <= 1 { return "w-full items-center gap-0.5 pr-2 pl-2" }
+    if lvl == 2 { return "w-full items-center gap-0.5 pr-2 pl-5" }
+    if lvl == 3 { return "w-full items-center gap-0.5 pr-2 pl-8" }
+    if lvl == 4 { return "w-full items-center gap-0.5 pr-2 pl-11" }
+    return "w-full items-center gap-0.5 pr-2 pl-14"
+}
+
+/// PLAN-053：构建大纲面板渲染行（支持折叠分组、保留跳级、同名标题附行号区分）。
+pub fn outline_rows_build(h_list List, col_ids List) List {
+    var out List = []
+    var n int = h_list.len()
+    var hidden_below int = 99
+    var i int = 0
+    while i < n {
+        var h = h_list[i]
+        var lvl int = h.level
+        if lvl <= hidden_below {
+            hidden_below = 99
+        }
+        if hidden_below == 99 {
+            var hid str = h.id
+            var htxt str = h.text
+            var hln int = h.line
+            var hduptot int = h.duplicateTotal
+            var has_ch bool = false
+            if i + 1 < n {
+                var nxt = h_list[i + 1]
+                var nlvl int = nxt.level
+                if nlvl > lvl {
+                    has_ch = true
+                }
+            }
+            var is_col bool = outline_is_collapsed(col_ids, hid)
+            if has_ch && is_col {
+                hidden_below = lvl
+            }
+            var lbl str = htxt
+            if hduptot > 1 {
+                lbl = htxt + " (第 " + hln.str() + " 行)"
+            }
+            out.push({
+                id: hid,
+                text: htxt,
+                display_label: lbl,
+                level: lvl,
+                line: hln,
+                unit_start: h.unitStart,
+                unit_end: h.unitEnd,
+                explicit_anchor: h.explicitAnchor,
+                has_children: has_ch,
+                is_collapsed: is_col,
+                indent_cls: outline_indent_cls(lvl),
+            })
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// PLAN-053：构建同名锚点消歧候选展示行（设计图格式：`示例 — 第 24 行 (2. 核心需求)`）。
+pub fn anchor_amb_rows_build(cand_list List) List {
+    var out List = []
+    var i int = 0
+    while i < cand_list.len() {
+        var c = cand_list[i]
+        var cid str = c.id
+        var clbl str = c.label
+        var cln int = c.line
+        var cctx str = c.context
+        var disp str = clbl + " — 第 " + cln.str() + " 行"
+        if cctx != "" {
+            disp = disp + " (" + cctx + ")"
+        }
+        out.push({
+            id: cid,
+            label: clbl,
+            anchor: c.anchor,
+            line: cln,
+            unit_start: c.unitStart,
+            unit_end: c.unitEnd,
+            context: cctx,
+            display: disp,
+        })
+        i = i + 1
+    }
+    return out
 }

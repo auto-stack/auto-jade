@@ -23,7 +23,7 @@
 
 use editor_store: EditorStore
 use doc_format: strip_doc_ext, doc_ext_of, doc_fmt_label_of, file_label_of, doc_fmt_of
-use pkm_util: show_ribbon_of, show_left_panel_of, show_right_panel_of, left_panel_cls_of, right_panel_cls_of, editor_stage_cls_of, sidebar_tab_cls, ribbon_btn_cls, typo_lh_label_of, typo_opt_cls, cmd_catalog, cmd_fuzzy_score, cmd_filter, split_toggle_btn_cls, split_mode_cls, split_sync_cls, search_regex_cls, tab_is_pinned, split_render_key_of, ws_display_name, rename_effective_path, rename_current_title, expand_ancestors_of
+use pkm_util: show_ribbon_of, show_left_panel_of, show_right_panel_of, left_panel_cls_of, right_panel_cls_of, editor_stage_cls_of, sidebar_tab_cls, ribbon_btn_cls, typo_lh_label_of, typo_opt_cls, cmd_catalog, cmd_fuzzy_score, cmd_filter, split_toggle_btn_cls, split_mode_cls, split_sync_cls, search_regex_cls, tab_is_pinned, split_render_key_of, ws_display_name, rename_effective_path, rename_current_title, expand_ancestors_of, tab_is_open, outline_is_collapsed, outline_toggle_collapsed, outline_indent_cls, outline_rows_build, anchor_amb_rows_build
 use status_bar: StatusBar
 use console_panel: ConsolePanel
 use backlinks_panel: BacklinksPanel
@@ -33,6 +33,7 @@ use history_panel: HistoryPanel
 use outline_panel: OutlinePanel
 use publish_panel: PublishPanel
 use jade_editor_brick: JadeEditorBrickBar
+use graph_panel: GraphGlobalOverlay, GraphLocalPanel
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1708,142 +1709,7 @@ fn doc_find_toggle_cls(active bool) str {
     return "h-6 px-1.5 text-[11px] rounded text-muted-foreground hover:bg-muted shrink-0"
 }
 
-/// PLAN-053：判断目标路径是否已在内存标签页打开（脏目标优先，避免磁盘覆写）。
-fn tab_is_open(tab_list List, p_target str) bool {
-    var i int = 0
-    while i < tab_list.len() {
-        var tb = tab_list[i]
-        var tp str = tb.path
-        if tp == p_target {
-            return true
-        }
-        i = i + 1
-    }
-    return false
-}
-
-/// PLAN-053：检查大纲折叠集合是否包含指定标题 ID。
-fn outline_is_collapsed(col_ids List, hid str) bool {
-    var i int = 0
-    while i < col_ids.len() {
-        var cid str = col_ids[i]
-        if cid == hid {
-            return true
-        }
-        i = i + 1
-    }
-    return false
-}
-
-/// PLAN-053：切换大纲节点的折叠状态。
-fn outline_toggle_collapsed(col_ids List, hid str) List {
-    var out List = []
-    var found bool = false
-    var i int = 0
-    while i < col_ids.len() {
-        var cid str = col_ids[i]
-        if cid == hid {
-            found = true
-        } else {
-            out.push(cid)
-        }
-        i = i + 1
-    }
-    if !found {
-        out.push(hid)
-    }
-    return out
-}
-
-/// PLAN-053：按缩进深度返回大纲行完整样式类（保留跳级层级，不伪造中间标题）。
-fn outline_indent_cls(lvl int) str {
-    if lvl <= 1 { return "w-full items-center gap-0.5 pr-2 pl-2" }
-    if lvl == 2 { return "w-full items-center gap-0.5 pr-2 pl-5" }
-    if lvl == 3 { return "w-full items-center gap-0.5 pr-2 pl-8" }
-    if lvl == 4 { return "w-full items-center gap-0.5 pr-2 pl-11" }
-    return "w-full items-center gap-0.5 pr-2 pl-14"
-}
-
-/// PLAN-053：构建大纲面板渲染行（支持折叠分组、保留跳级、同名标题附行号区分）。
-fn outline_rows_build(h_list List, col_ids List) List {
-    var out List = []
-    var n int = h_list.len()
-    var hidden_below int = 99
-    var i int = 0
-    while i < n {
-        var h = h_list[i]
-        var lvl int = h.level
-        if lvl <= hidden_below {
-            hidden_below = 99
-        }
-        if hidden_below == 99 {
-            var hid str = h.id
-            var htxt str = h.text
-            var hln int = h.line
-            var hduptot int = h.duplicateTotal
-            var has_ch bool = false
-            if i + 1 < n {
-                var nxt = h_list[i + 1]
-                var nlvl int = nxt.level
-                if nlvl > lvl {
-                    has_ch = true
-                }
-            }
-            var is_col bool = outline_is_collapsed(col_ids, hid)
-            if has_ch && is_col {
-                hidden_below = lvl
-            }
-            var lbl str = htxt
-            if hduptot > 1 {
-                lbl = htxt + " (第 " + hln.str() + " 行)"
-            }
-            out.push({
-                id: hid,
-                text: htxt,
-                display_label: lbl,
-                level: lvl,
-                line: hln,
-                unit_start: h.unitStart,
-                unit_end: h.unitEnd,
-                explicit_anchor: h.explicitAnchor,
-                has_children: has_ch,
-                is_collapsed: is_col,
-                indent_cls: outline_indent_cls(lvl),
-            })
-        }
-        i = i + 1
-    }
-    return out
-}
-
-/// PLAN-053：构建同名锚点消歧候选展示行（设计图格式：`示例 — 第 24 行 (2. 核心需求)`）。
-fn anchor_amb_rows_build(cand_list List) List {
-    var out List = []
-    var i int = 0
-    while i < cand_list.len() {
-        var c = cand_list[i]
-        var cid str = c.id
-        var clbl str = c.label
-        var cln int = c.line
-        var cctx str = c.context
-        var disp str = clbl + " — 第 " + cln.str() + " 行"
-        if cctx != "" {
-            disp = disp + " (" + cctx + ")"
-        }
-        out.push({
-            id: cid,
-            label: clbl,
-            anchor: c.anchor,
-            line: cln,
-            unit_start: c.unitStart,
-            unit_end: c.unitEnd,
-            context: cctx,
-            display: disp,
-        })
-        i = i + 1
-    }
-    return out
-}
+// PLAN-053 outline & anchor row builders modularized in src/front/pkm_util.at.
 
 widget App {
     msg {
@@ -1925,6 +1791,8 @@ widget App {
         FindToggleRegex, FindApplyRegexResult(int, str, str),
         // PLAN-061：出版能力消费口（PublishExport Brick）与 AutoPub 精排交接。
         ActPublishExport, ActPublishHandoff,
+        // PLAN-062：可操作知识图谱（全局 + 局部星图）与悬空幽灵节点建页入口。
+        ActGraphToggle, ActGraphOpen, ActGraphClose, ActGraphOpenDoc(str), ActGraphCreateGhost(str),
     }
 
     model {
@@ -2282,10 +2150,12 @@ widget App {
         right_tab_outline_cls => sidebar_tab_cls(.store.right_tab == "outline")
         right_tab_backlinks_cls => sidebar_tab_cls(.store.right_tab == "backlinks")
         right_tab_history_cls => sidebar_tab_cls(.store.right_tab == "history")
+        right_tab_graph_cls => sidebar_tab_cls(.store.right_tab == "graph")
         ribbon_files_cls => ribbon_btn_cls("jade-ribbon-files", .store.left_open && .store.left_tab == "files")
         ribbon_search_cls => ribbon_btn_cls("jade-ribbon-search", .store.left_open && .store.left_tab == "search")
         ribbon_tags_cls => ribbon_btn_cls("jade-ribbon-tags", .store.left_open && .store.left_tab == "tags")
         ribbon_trash_cls => ribbon_btn_cls("jade-ribbon-trash", .store.left_open && .store.left_tab == "trash")
+        ribbon_graph_cls => ribbon_btn_cls("jade-ribbon-graph", .store.graph_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -2381,6 +2251,8 @@ widget App {
                 checked_if: ".store.console_open")
         action (id: "view.backlinks",  handler: .ActBacklinks,  title: "切换反链", icon: "link-2", shortcut: "Ctrl+L",
                 checked_if: ".store.backlinks_open")
+        action (id: "view.graph",      handler: .ActGraphToggle, title: "知识图谱", icon: "share-2", shortcut: "Ctrl+G",
+                checked_if: ".store.graph_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -2509,6 +2381,7 @@ widget App {
                         menubar-trigger "视图"
                         menubar-content {
                             menubar-item (title: "命令面板", icon: "terminal", shortcut: "Ctrl+Shift+P") { onclick: .CmdPaletteOpen }
+                            menubar-checkbox-item (title: "知识图谱", icon: "share-2", checked: .store.graph_open, shortcut: "Ctrl+G") { onclick: .ActGraphToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2620,6 +2493,10 @@ widget App {
                             icon (name: "calendar", style: "h-4 w-4") {}
                             onclick: .ActDaily
                             style: "jade-ribbon-daily h-9 w-10 px-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
+                        }
+                        button (variant: "ghost", class: .ribbon_graph_cls) {
+                            icon (name: "share-2", style: "h-4 w-4") {}
+                            onclick: .ActGraphToggle
                         }
                         col (style: "mt-auto items-center gap-1 w-full") {
                             button (variant: "ghost") {
@@ -2913,7 +2790,7 @@ widget App {
                     }
                 }
 
-                col (style: "jade-center-column flex-1 min-w-0 overflow-hidden flex flex-col bg-background") {
+                col (style: "jade-center-column relative flex-1 min-w-0 overflow-hidden flex flex-col bg-background") {
                     // —— tab 条（专注模式收起，文件名与脏标保留在底部专注栏；每标签支持右键菜单）——
                     if !.store.focus_mode {
                     row (style: "jade-tab-bar h-9 items-center bg-muted/25 shrink-0 w-full gap-0 overflow-x-auto") {
@@ -3629,6 +3506,9 @@ widget App {
                             }
                         }
                     }
+
+                    // —— PLAN-062 全局知识图谱浮层（Ctrl+G / Ribbon 图标 / 命令面板；不卸载编辑器，Escape 归还焦点）——
+                    GraphGlobalOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -3656,7 +3536,7 @@ widget App {
                                 }
                             }
                         }
-                        // 右侧统一三页签切换条 + 内联收起钮（无冗余 - 260px + 机械栏）
+                        // 右侧统一四页签切换条（大纲 / 反链 / 历史 / 图谱）+ 内联收起钮
                         row (style: "jade-right-tabs p-1.5 items-center gap-1 border-b border-border bg-muted/25 shrink-0") {
                             button (text: "大纲", variant: "ghost", class: .right_tab_outline_cls) {
                                 onclick: .ActRightTab("outline")
@@ -3666,6 +3546,9 @@ widget App {
                             }
                             button (text: "历史", variant: "ghost", class: .right_tab_history_cls) {
                                 onclick: .ActRightTab("history")
+                            }
+                            button (text: "图谱", variant: "ghost", class: .right_tab_graph_cls) {
+                                onclick: .ActRightTab("graph")
                             }
                             if !.is_narrow {
                                 button (variant: "ghost") {
@@ -3839,6 +3722,10 @@ widget App {
                                     style: "text-[11px] h-5 px-1.5 text-muted-foreground shrink-0"
                                 }
                             }
+                        }
+                        // —— 右栏局部星图（PLAN-062 T-02：自动跟随当前活动文档，1 跳 / 2 跳深度切换）——
+                        if .store.right_tab == "graph" {
+                            GraphLocalPanel {}
                         }
                         }
                     }
@@ -5790,6 +5677,9 @@ widget App {
                 .wanted_rows = wanted_rows_of(.link_pages)
                 .orphan_rows = orphan_rows_of(.link_pages)
                 .MentionsRefreshOf(active)
+                if .store.graph_open || .store.graph_tab_open {
+                    store.GraphBumpRefresh()
+                }
             } else {
                 .stale_index_dropped = .stale_index_dropped + 1
                 console_log("links: stale response dropped")
@@ -9000,6 +8890,8 @@ widget App {
                     .MentionsRefreshOf(.store.active_path)
                 } else if .store.right_tab == "history" {
                     .HistoryRefresh()
+                } else if .store.right_tab == "graph" {
+                    store.GraphBumpRefresh()
                 }
             }
         }
@@ -9017,6 +8909,8 @@ widget App {
                 .MentionsRefreshOf(.store.active_path)
             } else if tab == "history" {
                 .HistoryRefresh()
+            } else if tab == "graph" {
+                store.GraphBumpRefresh()
             }
         }
 
@@ -9309,6 +9203,8 @@ widget App {
             is id {
                 "file.publish-export" -> { .ActPublishExport() }
                 "view.publish-handoff" -> { .ActPublishHandoff() }
+                "view.graph" -> { .ActGraphOpen() }
+                "view.local-graph" -> { .ActRightTab("graph") }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9651,6 +9547,41 @@ widget App {
         .ActPublishHandoff -> {
             if .store.tab_count > 0 {
                 store.PubOpenHandoff()
+            }
+        }
+
+        // ---- PLAN-062: Interactive Knowledge Graph (Global + Local Star Graph) ----
+
+        .ActGraphToggle -> {
+            .ctx_open = false
+            .cmd_open = false
+            .ac_open = false
+            .hover_open = false
+            store.GraphToggle()
+        }
+
+        .ActGraphOpen -> {
+            .ctx_open = false
+            .cmd_open = false
+            .ac_open = false
+            .hover_open = false
+            store.GraphOpen()
+        }
+
+        .ActGraphClose -> {
+            store.GraphClose()
+        }
+
+        .ActGraphOpenDoc(path str) -> {
+            if path != "" {
+                store.GraphClose()
+                .OpenLink(path)
+            }
+        }
+
+        .ActGraphCreateGhost(target str) -> {
+            if target != "" {
+                .CreateClick(target)
             }
         }
     }

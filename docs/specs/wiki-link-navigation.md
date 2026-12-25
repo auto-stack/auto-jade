@@ -116,3 +116,16 @@ PLAN-060 在既有四级解析（§1/§5）与真实锚点提取（§7）之上�
 
 证据：`tests/default-editor/060/`（`060-v01-palette-and-autocomplete-vue` 27/27 断言、`060-v02-split-pin-hover-vue` 23/23 断言）。
 
+## 9. 图谱节点导航与幽灵悬空节点安全建页约定（PLAN-062 · SD-02）
+
+PLAN-062 将全库双链索引（`/api/link_index`）与标签索引（`/api/tags_index`）投射为全局知识图谱（`.jade-graph-global`）与右栏局部星图（`.jade-graph-local`），其节点交互严格遵守既有身份与安全建页边界（§1/§3/§5）：
+
+| 面 | 规则 |
+| --- | --- |
+| 节点身份与多解边界 | 实心节点以工作区相对 `path` 为唯一身份；仅将 `!exists && !ambiguous && target.trim() != ""` 的未解析目标构造成幽灵节点（`id = "ghost:" + target`，`isGhost = true`，虚线描边 + `+` 标记）；多解（`ambiguous`）链接不伪造为幽灵节点也不静默选首项 |
+| 点击实心节点导航 | 在全局图谱点击实心节点或核心枢纽胶囊（`.jade-graph-top-hub`），先关闭全局图谱浮层再经既有 `OpenLink(path)` 打开文档（保留已开内存脏页优先语义，不覆写磁盘）；在右栏局部星图点击实心节点直接调用 `OpenLink(path)` 并在切页后自动以新活动文档重新居中渲染 |
+| 点击幽灵节点安全建页 | 点击任一幽灵节点（无论全局图谱还是局部星图）均经 `ActGraphCreateGhost(target)` → `CreateClick(target)` 清理导航确认旗标并唤起既有 `CreateConfirm`（`alert-dialog`）确认弹层展示落盘路径预览；点击「取消」或 `Escape` 零写盘且不误关底层图谱；点击「创建」复用 `CreateGo` / `create_document` 安全创建 `.ad` 页、打开新页并递增 `graph_refresh_seq` 刷新索引，使对应节点由幽灵虚线转为实心节点 |
+| 零写红线 | 打开、缩放、平移、拖拽节点、悬停邻域高亮、切换聚类着色/孤页/悬空/标签开关、搜索过滤、切换 1 跳/2 跳深度及 `Escape` 归还焦点全程零文档写入、零 `active_rev` 递增、零外网请求 |
+
+证据：`tests/default-editor/062/`（`062-v01-global-graph-and-filters-vue` 36/36 断言、`062-v02-local-graph-and-ghost-create-vue` 25/25 断言）。
+
