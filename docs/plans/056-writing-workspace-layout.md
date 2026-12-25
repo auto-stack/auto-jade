@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade、auto-ui 牵头。** 单文件可以专注写作，工作区导航与当前文档工具互不挤占，窄窗仍能操作。
 
-前置为 [050](archived/050-standalone-open-and-save-as.md)、[053](053-outline-anchors-and-reading.md) 与 [055](055-local-version-history.md) 的交付回执（Wave 4 汇合全部左右面板、单文件起始页与专注/窄窗布局）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-056)移交。
+前置为 [050](archived/050-standalone-open-and-save-as.md)、[053](053-outline-anchors-and-reading.md) 与 [055](archived/055-local-version-history.md) 的交付回执（Wave 4 汇合全部左右面板、单文件起始页与专注/窄窗布局）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-056)移交。
 
 ## 1. 目标
 
