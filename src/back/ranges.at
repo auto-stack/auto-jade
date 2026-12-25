@@ -1,0 +1,702 @@
+// back/ranges.at — PLAN-047 source ranges and exact edits.
+//
+// Pure text helpers for the checked lifecycle: they split a document into
+// allowed/excluded regions, locate link addresses as byte ranges and turn
+// them into exact edits. No disk access here.
+//
+// Offsets are UTF-8 byte offsets of the whole source file ([start, end)).
+// In the generated backend `find`/`sub` are byte based while `len`/`slice`
+// count characters, so every offset here comes from `find` or from the
+// accumulated width of the preceding characters.
+//
+// Excluded regions (never rewritten): frontmatter, fenced code (``` and ~~~),
+// indented code in Markdown, inline code spans, backslash escapes.
+// `bad` is non-empty when the text cannot be classified with certainty
+// (an unclosed fence); the caller then refuses to rewrite the file.
+
+use util
+
+pub type Edit = {
+    a0: int
+    b0: int
+    was: str
+    now: str
+}
+
+/// A link address inside an allowed region. `kind` is "wiki" or "md";
+/// [start, end) covers the whole token, [astart, aend) only the address.
+pub type Tok = {
+    tok_a: int
+    tok_b: int
+    astart: int
+    aend: int
+    addr: str
+    kind: str
+}
+
+pub type Piece = {
+    text: str
+    excl: bool
+}
+
+
+/// Width in bytes of the character starting at byte `i` (0 = not a boundary).
+pub fn cw(s str, i int) int {
+    if s.sub(i, i + 1) != "" {
+        return 1
+    }
+    if s.sub(i, i + 2) != "" {
+        return 2
+    }
+    if s.sub(i, i + 3) != "" {
+        return 3
+    }
+    if s.sub(i, i + 4) != "" {
+        return 4
+    }
+    return 0
+}
+
+/// The character starting at byte `i` ("" at the end; a one-byte slice of a
+/// multi-byte character is empty because partial characters are clamped away).
+fn ch(s str, i int) str {
+    var w int = cw(s, i)
+    if w == 0 {
+        return ""
+    }
+    return s.sub(i, i + w)
+}
+
+/// Byte length (the generated `len` counts characters).
+pub fn blen(s str) int {
+    var n int = s.len()
+    var i int = 0
+    var k int = 0
+    while k < n {
+        var w int = cw(s, i)
+        if w == 0 {
+            return i
+        }
+        i = i + w
+        k = k + 1
+    }
+    return i
+}
+
+/// Width of the character ending at byte `i` (0 = not a boundary).
+fn cw_back(s str, i int) int {
+    if s.sub(i - 1, i) != "" {
+        return 1
+    }
+    if s.sub(i - 2, i) != "" {
+        return 2
+    }
+    if s.sub(i - 3, i) != "" {
+        return 3
+    }
+    if s.sub(i - 4, i) != "" {
+        return 4
+    }
+    return 0
+}
+
+fn push_piece(out List<Piece>, t str, x bool) List<Piece> {
+    out.push(Piece { text: t, excl: x })
+    return out
+}
+
+/// One line split into strictly alternating pieces: the first is allowed
+/// (possibly empty), every excluded piece is non-empty.
+fn line_pieces(line str) List<Piece> {
+    var out List<Piece> = []
+    out.push(Piece { text: "", excl: false })
+    var n int = blen(line)
+    var i int = 0
+    var a0 int = 0
+    while i < n {
+        var c str = ch(line, i)
+        var e int = -1
+        if c == "\\" {
+            e = i + 1
+            if e < n {
+                e = e + cw(line, e)
+            }
+        } else {
+            if c == "`" {
+                var r int = 0
+                while ch(line, i + r) == "`" {
+                    r = r + 1
+                }
+                var close int = -1
+                var k int = i + r
+                var scanning bool = true
+                while k < n {
+                    if scanning {
+                        if ch(line, k) == "`" {
+                            var r2 int = 0
+                            while ch(line, k + r2) == "`" {
+                                r2 = r2 + 1
+                            }
+                            if r2 == r {
+                                close = k + r2
+                                scanning = false
+                            } else {
+                                k = k + r2
+                            }
+                        } else {
+                            k = k + cw(line, k)
+                        }
+                    } else {
+                        k = n
+                    }
+                }
+                e = i + r
+                if close >= 0 {
+                    e = close
+                }
+            }
+        }
+        if e > i {
+            out.pop()
+            out.push(Piece { text: line.sub(a0, i), excl: false })
+            out.push(Piece { text: line.sub(i, e), excl: true })
+            out.push(Piece { text: "", excl: false })
+            a0 = e
+            i = e
+        } else {
+            var w int = cw(line, i)
+            if w == 0 {
+                w = 1
+            }
+            i = i + w
+        }
+    }
+    out.pop()
+    out.push(Piece { text: line.sub(a0, n), excl: false })
+    return out
+}
+
+fn run_len(t str) int {
+    var c str = t.sub(0, 1)
+    var n int = 0
+    while ch(t, n) == c {
+        n = n + 1
+    }
+    return n
+}
+
+fn is_indent(line str) bool {
+    if line.starts_with("    ") {
+        return true
+    }
+    return line.starts_with("\t")
+}
+
+/// Split a whole source file into alternating regions. Even chunks are
+/// allowed, odd chunks excluded; the list starts with an allowed chunk.
+pub fn split_regions(text str, md bool) List<str> {
+    var lines List<str> = text.split("\n")
+    var pieces List<Piece> = []
+    var fm_end int = -1
+    var first str = lines[0]
+    if first.trim() == "---" {
+        var j int = 1
+        while j < lines.len() {
+            var lj str = lines[j]
+            if lj.trim() == "---" {
+                fm_end = j
+                j = lines.len()
+            }
+            j = j + 1
+        }
+    }
+    var in_fence bool = false
+    var fence_ch str = ""
+    var prev_code bool = true
+    var i int = 0
+    while i < lines.len() {
+        var line str = lines[i]
+        var t str = line.trim()
+        var whole_excl bool = false
+        var is_fence bool = false
+        if t.starts_with("```") || t.starts_with("~~~") {
+            is_fence = true
+            var c0 str = ch(t, 0)
+            if !in_fence {
+                in_fence = true
+                fence_ch = c0
+            } else {
+                if c0 == fence_ch {
+                    in_fence = false
+                }
+            }
+        }
+        if fm_end >= 0 {
+            if i <= fm_end {
+                whole_excl = true
+            }
+        }
+        if in_fence || is_fence {
+            whole_excl = true
+            prev_code = false
+        } else {
+            if md {
+                if !whole_excl {
+                    if is_indent(line) {
+                        if prev_code {
+                            whole_excl = true
+                        }
+                    }
+                }
+            }
+            if t == "" {
+                prev_code = true
+            } else {
+                if whole_excl {
+                    prev_code = true
+                } else {
+                    prev_code = false
+                }
+            }
+        }
+        var has_nl bool = i < lines.len() - 1
+        if whole_excl {
+            var tl str = line
+            if has_nl {
+                tl = tl + "\n"
+            }
+            pieces.push(Piece { text: "", excl: false })
+            pieces.push(Piece { text: tl, excl: true })
+        } else {
+            var lp = line_pieces(line)
+            var m int = 0
+            while m < lp.len() {
+                var pm Piece = lp[m]
+                var tx str = pm.text
+                if has_nl {
+                    if m == lp.len() - 1 {
+                        tx = tx + "\n"
+                    }
+                }
+                pieces.push(Piece { text: tx, excl: pm.excl })
+                m = m + 1
+            }
+        }
+        i = i + 1
+    }
+    // Alternating chunks: even index allowed, odd index excluded; the list
+    // starts with an allowed chunk.
+    var out List<str> = []
+    var cur str = ""
+    var cur_excl bool = false
+    var q int = 0
+    while q < pieces.len() {
+        var pq Piece = pieces[q]
+        if pq.text != "" {
+            if pq.excl != cur_excl {
+                out.push(cur)
+                cur = pq.text
+                cur_excl = pq.excl
+            } else {
+                cur = cur + pq.text
+            }
+        }
+        q = q + 1
+    }
+    out.push(cur)
+    return out
+}
+
+/// True when the text cannot be classified with certainty (an unclosed
+/// fence); the caller then refuses to rewrite the file.
+pub fn regions_bad(text str, md bool) bool {
+    var lines List<str> = text.split("\n")
+    var in_fence bool = false
+    var fence_ch str = ""
+    var i int = 0
+    while i < lines.len() {
+        var t str = lines[i].trim()
+        if t.starts_with("```") || t.starts_with("~~~") {
+            var c0 str = ch(t, 0)
+            if !in_fence {
+                in_fence = true
+                fence_ch = c0
+            } else {
+                if c0 == fence_ch {
+                    in_fence = false
+                }
+            }
+        }
+        i = i + 1
+    }
+    return in_fence
+}
+
+/// `[[target]]` / `[[target#anchor]]` candidates of an allowed chunk
+/// (same recognition as the link index: closed on one line, non-empty).
+pub fn scan_wiki(chunk str, base int) List<Tok> {
+    var toks List<Tok> = []
+    var segs = chunk.split("[[")
+    var off int = base + blen(segs[0]) + 2
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        var pair = util.split_once(seg, "]]")
+        if pair.len() == 2 {
+            var cand str = pair[0]
+            var nl = cand.split("\n")
+            if nl.len() < 2 {
+                var trimmed str = cand.trim()
+                if trimmed.len() > 0 {
+                    var addr str = trimmed
+                    var hp = util.split_once(trimmed, "#")
+                    if hp.len() == 2 {
+                        addr = hp[0]
+                    }
+                    if addr.len() > 0 {
+                        var lead int = cand.find(addr)
+                        var astart int = off + lead
+                        var aend int = astart + blen(addr)
+                        toks.push(Tok { tok_a: off - 2, tok_b: aend, astart: astart, aend: aend, addr: addr, kind: "wiki" })
+                    }
+                }
+            }
+        }
+        off = off + blen(seg) + 2
+        i = i + 1
+    }
+    return toks
+}
+
+fn push_brackets(stack List<str>, text str, base int, min_pos int) List<str> {
+    var parts = text.split("[")
+    var off int = base + blen(parts[0])
+    var i int = 1
+    while i < parts.len() {
+        if off >= min_pos {
+            stack.push((off - 1).str())
+        }
+        var p str = parts[i]
+        off = off + blen(p) + 1
+        i = i + 1
+    }
+    return stack
+}
+
+fn is_space(c str) bool {
+    if c == " " {
+        return true
+    }
+    return c == "\t"
+}
+
+/// Standard inline links `[text](dest)` / `[text](dest "title")` of an
+/// allowed Markdown chunk. Only the address is editable; text, title and
+/// anchor stay. Tokens that do not close inside the chunk are not links.
+pub fn scan_md(chunk str, base int) List<Tok> {
+    var toks List<Tok> = []
+    var parts = chunk.split("]")
+    var stack List<str> = []
+    stack = push_brackets(stack, parts[0], base, 0)
+    // Offsets inside the chunk are chunk-relative; the text base is added
+    // only when a token is emitted.
+    var pos int = blen(parts[0])
+    var skip_to int = 0
+    var k int = 1
+    while k < parts.len() {
+        var opener int = -1
+        if stack.len() > 0 {
+            opener = util.parse_int(stack[stack.len() - 1])
+            stack.pop()
+        }
+        if chunk.sub(pos + 1, pos + 2) == "(" {
+            var rest str = chunk.sub(pos + 2, blen(chunk))
+            var tk = md_token(rest, opener, base + pos)
+            if tk.tok_b > 0 {
+                toks.push(tk)
+                skip_to = tk.tok_b
+            }
+        }
+        var pk str = parts[k]
+        var pbase int = pos + 1
+        stack = push_brackets(stack, pk, base + pbase, skip_to)
+        pos = pbase + blen(pk)
+        k = k + 1
+    }
+    return toks
+}
+
+fn md_token(rest str, opener int, pos int) Tok {
+    var none Tok = tok_none()
+    if opener < 0 {
+        return none
+    }
+    var b0 int = 0
+    while is_space(ch(rest, b0)) {
+        b0 = b0 + 1
+    }
+    var dest str = ""
+    var after int = 0
+    var aoff int = 0
+    if ch(rest, b0) == "<" {
+        var close int = rest.find(">")
+        if close < 0 {
+            return none
+        }
+        dest = rest.sub(b0 + 1, close)
+        after = close + 1
+        aoff = b0 + 1
+    } else {
+        var i int = b0
+        var depth int = 0
+        var run bool = true
+        while run {
+            var c str = ch(rest, i)
+            var stop bool = false
+            if c == "" {
+                stop = true
+            } else {
+                if c == "(" {
+                    depth = depth + 1
+                } else {
+                    if c == ")" {
+                        if depth == 0 {
+                            stop = true
+                        } else {
+                            depth = depth - 1
+                        }
+                    } else {
+                        if is_space(c) {
+                            stop = true
+                        }
+                    }
+                }
+            }
+            if stop {
+                run = false
+            } else {
+                i = i + cw(rest, i)
+            }
+        }
+        var e int = i
+        dest = rest.sub(b0, e)
+        after = e
+        aoff = b0
+    }
+    if dest == "" {
+        return none
+    }
+    while is_space(ch(rest, after)) {
+        after = after + 1
+    }
+    var end int = -1
+    if ch(rest, after) == ")" {
+        end = after + 1
+    } else {
+        if ch(rest, after) == "\"" {
+            var tail str = rest.sub(after + 1, blen(rest))
+            var q int = tail.find("\"")
+            if q >= 0 {
+                var a2 int = after + 1 + q + 1
+                while is_space(ch(rest, a2)) {
+                    a2 = a2 + 1
+                }
+                if ch(rest, a2) == ")" {
+                    end = a2 + 1
+                }
+            }
+        }
+    }
+    if end < 0 {
+        return none
+    }
+    var astart int = pos + 2 + aoff
+    var aend int = astart + blen(dest)
+    return Tok { tok_a: opener, tok_b: pos + 2 + end, astart: astart, aend: aend, addr: dest, kind: "md" }
+}
+
+/// All tokens of an allowed chunk for one format ("ad" or "md").
+pub fn scan_chunk(chunk str, base int, fmt str) List<Tok> {
+    var toks List<Tok> = []
+    if fmt == "ad" {
+        return scan_wiki(chunk, base)
+    }
+    return scan_md(chunk, base)
+}
+
+fn in_ranges(s int, e int, toks List<Tok>) bool {
+    var i int = 0
+    while i < toks.len() {
+        var tk = toks[i]
+        if s >= tk.tok_a {
+            if e <= tk.tok_b {
+                return true
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn ascii_alnum(c str) bool {
+    if c == "" {
+        return false
+    }
+    if c >= "0" {
+        if c <= "9" {
+            return true
+        }
+    }
+    if c >= "A" {
+        if c <= "Z" {
+            return true
+        }
+    }
+    if c >= "a" {
+        if c <= "z" {
+            return true
+        }
+    }
+    return false
+}
+
+/// Plain-text mentions of `stem` in an allowed chunk: outside every link
+/// token; for an ASCII stem both neighbours must be non-alphanumerics.
+pub fn linkify_edits(chunk str, base int, stem str, toks List<Tok>) List<Edit> {
+    var out List<Edit> = []
+    var ascii bool = ascii_alnum(stem.sub(0, 1))
+    var parts = chunk.split(stem)
+    var off int = base
+    var k int = 1
+    while k < parts.len() {
+        var prev str = parts[k - 1]
+        var next str = parts[k]
+        var ms int = off + blen(prev)
+        var me int = ms + blen(stem)
+        var ok bool = true
+        if ascii {
+            var lnb int = blen(prev)
+            var lch str = ""
+            if lnb > 0 {
+                lch = prev.sub(lnb - cw_back(prev, lnb), lnb)
+            }
+            var rch str = ""
+            if blen(next) > 0 {
+                rch = next.sub(0, cw(next, 0))
+            }
+            if ascii_alnum(lch) {
+                ok = false
+            }
+            if ascii_alnum(rch) {
+                ok = false
+            }
+        }
+        if ok {
+            if !in_ranges(ms, me, toks) {
+                out.push(Edit { a0: ms, b0: me, was: stem, now: "[[" + stem + "]]" })
+            }
+        }
+        off = me
+        k = k + 1
+    }
+    return out
+}
+
+/// Apply exact edits (ascending, non-overlapping) to `text`. Every edit
+/// must still match its old bytes. Returns the new text, or "" with ok=false.
+pub fn apply_edits(text str, edits List<Edit>) List<str> {
+    var res List<str> = []
+    var out str = text
+    var sorted List<Edit> = sort_edits(edits)
+    var i int = edits.len() - 1
+    while i >= 0 {
+        var ed = sorted[i]
+        var got str = out.sub(ed.a0, ed.b0)
+        if got != ed.was {
+            res.push("")
+            res.push("range-mismatch")
+            return res
+        }
+        out = out.sub(0, ed.a0) + ed.now + out.sub(ed.b0, blen(out))
+        i = i - 1
+    }
+    res.push(out)
+    res.push("")
+    return res
+}
+
+/// 提及转链接的编辑集：只在明区里找 stem，链接地址命中的区间不动。
+pub fn mention_edits(text str, is_md bool, stem str) List<Edit> {
+    var out List<Edit> = []
+    var chunks List<str> = split_regions(text, is_md)
+    var ci int = 0
+    var base int = 0
+    var allowed bool = true
+    while ci < chunks.len() {
+        var chunk str = chunks[ci]
+        if allowed {
+            var toks List<Tok> = scan_wiki(chunk, base)
+            var t2 List<Tok> = scan_md(chunk, base)
+            var u int = 0
+            while u < t2.len() {
+                var tm Tok = t2[u]
+                toks.push(tm)
+                u = u + 1
+            }
+            var more List<Edit> = linkify_edits(chunk, base, stem, toks)
+            var e int = 0
+            while e < more.len() {
+                var em Edit = more[e]
+                out.push(em)
+                e = e + 1
+            }
+        }
+        base = base + blen(chunk)
+        allowed = !allowed
+        ci = ci + 1
+    }
+    return out
+}
+
+/// An empty token used when no opener is pending.
+fn tok_none() Tok {
+    return Tok { tok_a: 0, tok_b: 0, astart: 0, aend: 0, addr: "", kind: "md" }
+}
+
+/// A typed empty edit list.
+pub fn no_edits() List<Edit> {
+    var out List<Edit> = []
+    return out
+}
+
+/// Edits ordered by start offset (insertion sort; lists are small).
+fn sort_edits(edits List<Edit>) List<Edit> {
+    var out List<Edit> = []
+    var i int = 0
+    while i < edits.len() {
+        var src Edit = edits[i]
+        var pos int = out.len()
+        var j int = 0
+        var placed bool = false
+        while j < out.len() {
+            var cur Edit = out[j]
+            if !placed {
+                if src.a0 < cur.a0 {
+                    pos = j
+                    placed = true
+                }
+            }
+            j = j + 1
+        }
+        out.push(src)
+        var k int = out.len() - 1
+        while k > pos {
+            var tmp Edit = out[k - 1]
+            out[k - 1] = out[k]
+            out[k] = tmp
+            k = k - 1
+        }
+        i = i + 1
+    }
+    return out
+}

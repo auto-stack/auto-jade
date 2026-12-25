@@ -74,6 +74,58 @@ fn lc_field_has(field str, v str) bool {
     return lc_list_has(parts, v)
 }
 
+// 影响面记录（lc_impact_b 行集："S|status|reason"、"M|old|new"、
+// "D|old|trash"、"E|file|start|end|old|new"、"P|problem"）→ 展示行
+// （label 预拼供视图直读；未知行型原样显示）。
+fn lc_impact_rows_of(text str) List {
+    var out List = []
+    if text == "" {
+        return out
+    }
+    var lines = text.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        if ln != "" {
+            var f = ln.split("|")
+            var k str = f[0]
+            if k == "S" {
+                if f.len() >= 3 {
+                    var st str = f[1]
+                    var rs str = f[2]
+                    if st == "ok" {
+                        out.push({ label: "方案可行" })
+                    } else {
+                        out.push({ label: "方案被拒绝：" + rs })
+                    }
+                }
+            } else {
+                if k == "M" {
+                    var o1 str = f[1]
+                    var n1 str = f[2]
+                    out.push({ label: "移动：" + o1 + " → " + n1 })
+                } else {
+                    if k == "D" {
+                        var o2 str = f[1]
+                        out.push({ label: "移入回收站：" + o2 })
+                    } else {
+                        if k == "E" {
+                            var fl str = f[1]
+                            var o3 str = f[4]
+                            var n3 str = f[5]
+                            out.push({ label: "改写链接：" + fl + "「" + o3 + "」→「" + n3 + "」" })
+                        } else {
+                            out.push({ label: "问题：" + ln })
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
 // 阻断清单 → 行集（title\u0001path\u0001reason | title…——label 预拼供视图
 // 直读；解析容错：段不足三段时以整段为 label）
 fn lc_block_rows_of(list str) List {
@@ -346,6 +398,12 @@ store EditorStore {
         // 阻断弹层（操作名 + 受影响未保存/待同步文档清单——用户经既有
         // 保存/保留草稿关闭/明确放弃处理后重新发起；取消保持原操作未
         // 提交）。
+        var lc_impact_open bool = false
+        var lc_impact_text str = ""
+        var lc_impact_rows = []
+        var lc_confirmed bool = false
+        var lc_prev_basis str = ""
+        var lc_impact_changed bool = false
         var lc_block_open bool = false
         var lc_block_list str = ""
         var lc_block_kind str = ""
@@ -461,6 +519,7 @@ store EditorStore {
         WsWarn(str),
         NavCommit(int, int, str, str, str, str, str, str), NavNote(str),
         LcGate(str), LcDrift(str), LcResolve(str), LcBlockCancel,
+        LcImpact(str), LcImpactChanged, LcImpactConfirm, LcImpactCancel,
         SrcEdit(str), SrcMode(str), PreviewFail(str, int, str), PreviewShown(str, int),
         ConflictCopyEdit(str), ConflictSaveCopy, ConflictCancel, ConflictReload, ConflictRecheck,
         SaveSeq(int), SaveSeqNext,
@@ -2670,15 +2729,15 @@ store EditorStore {
             .lc_status = ""
             .lc_moves = ""
             .lc_verdict = "reject"
+            .lc_kind = k0
+            .lc_a = a0
+            .lc_b = b0
+            .lc_c = c0
             var segs = rec.split("|")
             if segs[0] == "LP1" {
                 if segs[1] == "ok" {
                     if !.lc_hold {
                         .lc_hold = true
-                        .lc_kind = k0
-                        .lc_a = a0
-                        .lc_b = b0
-                        .lc_c = c0
                         .lc_basis = segs[2]
                         var aff List = []
                         if segs[3] != "" {
@@ -2888,6 +2947,8 @@ store EditorStore {
         .LcResolve(receipt) -> {
             var rec str = receipt
             .lc_hold = false
+            .lc_confirmed = false
+            .lc_impact_open = false
             if .lc_kind != "" {
                 if rec == "" {
                     store.LcMarkReview()
@@ -3120,6 +3181,44 @@ store EditorStore {
             .lc_block_kind = ""
             .lc_block_rows = []
             console_log("lc-cancelled")
+            .console = console_lines()
+        }
+
+        // ---- 影响面预览确认（PLAN-047 T-02）：受检流在 verdict=ok 之后、
+        // 提交之前，先把后端算出的影响面（移动对、回收对、链接改写、
+        // 问题）交给用户确认。确认 = 入口重入并重新分析；新基线必须与预
+        // 览时一致才提交，否则重新预览（不沿用旧预览）。取消 = 零提交。
+        // 预览期间 hold 释放（重入要再过门）。----
+        .LcImpact(text) -> {
+            var t0 str = text
+            if !.lc_confirmed {
+                .lc_impact_changed = false
+            }
+            .lc_impact_text = t0
+            .lc_impact_rows = lc_impact_rows_of(t0)
+            .lc_prev_basis = .lc_basis
+            .lc_confirmed = false
+            .lc_hold = false
+            .lc_status = ""
+            .lc_impact_open = true
+            console_log("lc-impact: " + .lc_kind + " rows=" + .lc_impact_rows.len().str())
+            .console = console_lines()
+        }
+        .LcImpactChanged -> {
+            .lc_impact_changed = true
+        }
+        .LcImpactConfirm -> {
+            .lc_confirmed = true
+            .lc_impact_open = false
+            .lc_impact_changed = false
+        }
+        .LcImpactCancel -> {
+            .lc_confirmed = false
+            .lc_impact_open = false
+            .lc_impact_changed = false
+            .lc_prev_basis = ""
+            .lc_status = ""
+            console_log("lc-impact-cancelled: " + .lc_kind)
             .console = console_lines()
         }
 

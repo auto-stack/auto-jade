@@ -1242,6 +1242,12 @@ pub fn trash_target(orig_rel str) str {
 /// 容错：.trash 不存在 → fs.tree "[]" → 裸数组 "[]"（无 .keep 占位——
 /// §10.4）。只收 .ad（清单面 = 可恢复页条目；目录条目由前缀隐含）。
 /// GET 无参契约——零 D-19 暴露面（CJK 条目在响应 body，UTF-8 直通）。
+/// Frontmatter aliases of one document (empty when the file cannot be read).
+pub fn doc_aliases(path str) List<str> {
+    var fm str = frontmatter_of(File.read_text(resolve_path(path)))
+    return page_aliases(fm)
+}
+
 pub fn trash_list_json() str {
     var tree str = fs.tree(resolve(".trash"), 8)
     var sb str = ""
@@ -1256,7 +1262,7 @@ pub fn trash_list_json() str {
                 var qparts = idq.split("\"")
                 if qparts.len() >= 2 {
                     var rel str = qparts[1]
-                    if rel.ends_with(".ad") {
+                    if doc_ext_of(rel) != "" {
                         if sb.len() > 0 {
                             sb = sb + ","
                         }

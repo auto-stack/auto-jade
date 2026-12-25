@@ -1,21 +1,29 @@
 // back/lifecycle.at — 受检生命周期操作本体（PLAN-032 T-02；R-02b 多文档
 // 文件操作保护）。契约与决策 = docs/plans/attachments/032-lifecycle-protocol.md。
+// PLAN-047 起一份方案同时携带迁移对、回收对与每份文档的精确改动（字节
+// 范围与新旧地址）；提交先复算同一份方案并比对基线，再执行。迁移、回收
+// 与恢复统一走 xfer.xfer：写前记操作日志、整读回核验、源仍是原版本才删源；
+// 中断后由 lc_recover 只恢复未完成项，不回滚外部改动。
 //
 // 双入口（api.at /api/lc_plan、/api/lc_commit 承载；分析纯读零写面）：
 //   lc_plan_impl(kind, a, b, c)        → LP1 记录（status ∈ ok|reject）
 //   lc_commit_impl(kind,a,b,c,basis)   → RC1 记录（status ∈ ok|partial|stale|reject）
-// 记录文法（T-01 冻结；全分隔符 = NTFS 文件名非法字符——路径结构性不含，
-// HTTP body 安全，front 手工 split 可解析[D-20④ store 上下文 json 损坏规避]）：
-//   LP1|status|basis|changes|moves|rewrites|deletes
+// 记录文法（全分隔符 = NTFS 文件名非法字符——路径结构性不含，HTTP body
+// 安全，front 手工 split 可解析[D-20④ store 上下文 json 损坏规避]）：
+//   LP1|status|basis|changes|moves|rewrites|deletes|reason
 //   RC1|status|dir|moves|rewrites|deletes|errors|extra
 //   列表项 "*"；迁移对 "old>new"；指纹项 "rel:size:sha"；错误项 "slug:rel"
-//   basis = "F"+count+"*"+rel 清单+"*"+指纹清单（workspace .ad ∪ .trash/.ad
+//   basis = "F"+count+"*"+rel 清单+"*"+指纹清单（workspace 文档 ∪ .trash 文档
 //   ∪ 变更域逐件）——前端持为不透明串原样回传。
 //
 // kind 全表：rename(a=old_path,b=new_stem) / move(a=path,b=dir) / delete(a=
 // path) / deldir(a=dir) / rendir(a=dir,b=new_name) / movedir(a=dir,b=new_
-// parent,c=""|both|skip|overwrite——非空即合并) / linkify(a=path,b=stem) /
-// restore(a=entry) / restore_all / purge。
+// parent,c=""|both|skip|overwrite——目标已存在时必须给出选择) / linkify(a=
+// path,b=stem) / restore(a=entry) / restore_all / purge。
+//
+// 影响面预览（lc_preview_impl）：同一份方案的逐行文本（"\n" 分隔）——
+// S|status|reason、M|old|new、D|orig|trash、E|path|start|end|old|new、
+// P|problem。偏移为整份原文的 UTF-8 字节区间，左闭右开。
 //
 // ⚠ T-01 硬纪律（032-lifecycle-protocol §5③④ 在案）：本模块全部带参函数
 // **入口即把参数快照到独立局部并用快照值**——参数槽位可被嵌套调用覆写
@@ -24,6 +32,9 @@
 use wsys
 use wsys: AdPage
 use util
+use ranges: Edit, Tok, no_edits, mention_edits, split_regions, regions_bad, scan_wiki, scan_md, linkify_edits, apply_edits, blen
+use document_catalog: doc_ext_of, doc_stem_of, cat_dir_of
+use xfer: xfer, recover_run
 
 // ===== 共享面 =====
 
@@ -76,6 +87,16 @@ fn lc_fp(rel str) str {
     return r0 + ":" + sz.str() + ":" + sha
 }
 
+/// 文档扩展名（含点；非文档 = ""）
+fn lc_dot_of(path str) str {
+    var p0 str = path
+    if doc_ext_of(p0) == "" {
+        return ""
+    }
+    var n int = blen(p0)
+    return p0.sub(n - 3, n)
+}
+
 /// 回收站条目清单（trash_list_json 同源遍历；返回 ".trash/" 前缀 rel 表）
 fn lc_trash_entries() List<str> {
     var out List<str> = []
@@ -91,7 +112,7 @@ fn lc_trash_entries() List<str> {
                 var qparts = idq.split("\"")
                 if qparts.len() >= 2 {
                     var rel str = qparts[1]
-                    if rel.ends_with(".ad") {
+                    if doc_ext_of(rel) != "" {
                         out.push(".trash/" + rel)
                     }
                 }
@@ -102,10 +123,10 @@ fn lc_trash_entries() List<str> {
     return out
 }
 
-/// 全 .ad 基线（workspace ∪ .trash——restore/restore_all/purge 的条目身份
+/// 全文档基线（workspace ∪ .trash——restore/restore_all/purge 的条目身份
 /// 同入基线；变更域指纹逐件追加）
 fn lc_basis(extra List<str>) str {
-    var pages = wsys.collect_ad_pages("", 8)
+    var pages = wsys.collect_documents("", 8)
     var rels List<str> = []
     var fps List<str> = []
     var i int = 0
@@ -173,7 +194,109 @@ fn lc_join_items(items List<str>) str {
     return out
 }
 
-/// 回收站落点纯算名（分析面用——零写面；wsys.trash_name 纯算段同规则）
+fn lc_list_has(items List<str>, v str) bool {
+    var v0 str = v
+    var i int = 0
+    while i < items.len() {
+        var s str = items[i]
+        if s == v0 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+/// 链接改写结果里的问题行以 "!" 起头（其余行是改动行）。
+fn lc_is_prob(line str) bool {
+    var l0 str = line
+    return l0.starts_with("!")
+}
+
+fn jline_add(s str, line str) str {
+    var s0 str = s
+    var l0 str = line
+    if l0 == "" {
+        return s0
+    }
+    if s0 == "" {
+        return l0
+    }
+    return s0 + "\n" + l0
+}
+
+fn lc_list_add(items List<str>, v str) List<str> {
+    var v0 str = v
+    if !lc_list_has(items, v0) {
+        items.push(v0)
+    }
+    return items
+}
+
+/// "*" 串的追加与拆分（方案记录的列表字段以文本承载）
+fn jadd(s str, item str) str {
+    var s0 str = s
+    var i0 str = item
+    if i0 == "" {
+        return s0
+    }
+    if s0 == "" {
+        return i0
+    }
+    return s0 + "*" + i0
+}
+
+fn jlist(s str) List<str> {
+    var s0 str = s
+    var out List<str> = []
+    if s0 == "" {
+        return out
+    }
+    var parts List<str> = s0.split("*")
+    var i int = 0
+    while i < parts.len() {
+        var p str = parts[i]
+        if p != "" {
+            out.push(p)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// 迁移对 "old>new" 查值（无 = ""）
+fn lc_map_get(pairs List<str>, k str) str {
+    var k0 str = k
+    var i int = 0
+    while i < pairs.len() {
+        var pr str = pairs[i]
+        var pp = pr.split(">")
+        if pp.len() == 2 {
+            if pp[0] == k0 {
+                return pp[1]
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn lc_pair_old(pair str) str {
+    var p0 str = pair
+    var pp = p0.split(">")
+    return pp[0]
+}
+
+fn lc_pair_new(pair str) str {
+    var p0 str = pair
+    var pp = p0.split(">")
+    if pp.len() < 2 {
+        return ""
+    }
+    return pp[1]
+}
+
+/// 回收站落点纯算名（分析面用——零写面；同路径已入站时 stem--n 加原扩展名）
 fn lc_trash_name(orig_rel str) str {
     var r0 str = orig_rel
     var pre str = wsys.dir_of(r0)
@@ -181,20 +304,42 @@ fn lc_trash_name(orig_rel str) str {
     if stem == "" {
         return ""
     }
+    var suffix str = lc_dot_of(r0)
     var cand str = ".trash/" + r0
     if File.exists(lc_resolve(cand)) {
         var n int = 1
-        cand = ".trash/" + pre + stem + "--1.ad"
+        cand = ".trash/" + pre + stem + "--1" + suffix
         while File.exists(lc_resolve(cand)) {
             n = n + 1
-            cand = ".trash/" + pre + stem + "--" + n.str() + ".ad"
+            cand = ".trash/" + pre + stem + "--" + n.str() + suffix
         }
     }
     return cand
 }
 
-/// 子树目录清单（fs.tree 段扫描——delete_dir_impl 同源语义；**含空嵌套
-/// 目录**——文件父链推导会漏空目录，vm ⑯ 案 DirBox2/DirBox 实证）。
+/// 回收站条目 → 原位路径（".trash/a/B--2.md" → "a/B.md"）
+fn lc_restore_target(entry str) str {
+    var e0 str = entry
+    var up = util.split_once(e0, ".trash/")
+    if up.len() != 2 {
+        return ""
+    }
+    var under str = up[1]
+    var segs = under.split("/")
+    var fname str = segs[segs.len() - 1]
+    var suffix str = lc_dot_of(fname)
+    if suffix == "" {
+        return ""
+    }
+    var base str = fname.sub(0, blen(fname) - 3)
+    var stem str = wsys.trash_stem_strip(base)
+    if stem == "" {
+        return ""
+    }
+    return wsys.dir_of(under) + stem + suffix
+}
+
+/// 子树目录清单（fs.tree 段扫描——含空嵌套目录；id 相对工作区根）
 fn lc_subtree_dirs(dir str) List<str> {
     var d0 str = dir
     var out List<str> = []
@@ -210,8 +355,6 @@ fn lc_subtree_dirs(dir str) List<str> {
             if qparts.len() >= 2 {
                 var id str = qparts[1]
                 if id.starts_with(d0 + "/") {
-                    // kind:file 判优先（delete_dir_impl 同判序——末孙文件段
-                    // 携带父目录的 kind:dir 字段，先排除文件再判目录）
                     var is_dir bool = false
                     if !seg.contains("\"kind\":\"file\"") {
                         if seg.contains("\"kind\":\"dir\"") {
@@ -223,18 +366,7 @@ fn lc_subtree_dirs(dir str) List<str> {
                         }
                     }
                     if is_dir {
-                        var seen bool = false
-                        var j int = 0
-                        while j < out.len() {
-                            var have str = out[j]
-                            if have == id {
-                                seen = true
-                            }
-                            j = j + 1
-                        }
-                        if !seen {
-                            out.push(id)
-                        }
+                        out = lc_list_add(out, id)
                     }
                 }
             }
@@ -244,11 +376,11 @@ fn lc_subtree_dirs(dir str) List<str> {
     return out
 }
 
-/// 子树 .ad 清单（前缀过滤——deldir/rendir/movedir 共享；返回 rel 表）
+/// 子树文档清单（两种格式；返回 rel 表）
 fn lc_subtree_files(dir str) List<str> {
     var d0 str = dir
     var out List<str> = []
-    var pages = wsys.collect_ad_pages("", 8)
+    var pages = wsys.collect_documents("", 8)
     var i int = 0
     while i < pages.len() {
         var p = pages[i]
@@ -261,211 +393,794 @@ fn lc_subtree_files(dir str) List<str> {
     return out
 }
 
-/// 字节整迁核验（wsys.move_file pub 复用；调用方 try/catch 兜原语异常）
-fn lc_move(from_rel str, to_rel str) bool {
-    var f0 str = from_rel
-    var t0 str = to_rel
-    return wsys.move_file(f0, t0)
+/// 子树内的非文档文件（图片、附件等）——批量操作不迁移它们，存在即拒绝。
+fn lc_subtree_nondocs(dir str) List<str> {
+    var d0 str = dir
+    var out List<str> = []
+    var tree str = fs.tree(lc_resolve(d0), 8)
+    var segs = tree.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var idq str = head[0]
+                var qparts = idq.split("\"")
+                if qparts.len() >= 2 {
+                    var rel str = qparts[1]
+                    if doc_ext_of(rel) == "" {
+                        out.push(d0 + "/" + rel)
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
 }
 
-/// 复制核验 divert（delete/delete_dir 改道面）：write 后**先验字节数一致
-/// 再删源**——复制未核验前不删源的强化（T-02 执行期实勘：deny-delete ACL
-/// 下 read_text 异常返空串——无核验的改道会留下 0 字节残件+删源后数据
-/// 丢失；尺寸核验使该面转为 divert-failed+源保留）。核验失败 → 短写残件
-/// best-effort 清除，源永不动。
-fn lc_divert(orig_rel str, trel str) bool {
-    var o0 str = orig_rel
-    var t0 str = trel
-    var ofull str = lc_resolve(o0)
-    var tfull str = lc_resolve(t0)
-    var szo int = 0
-    var okr bool = true
-    try {
-        szo = fs.metadata(ofull)
-    } catch (e0) {
-        okr = false
+/// 大小写冲突：工作区内已有另一份文档，其路径折叠大小写后与新路径相同。
+fn lc_case_conflict(new_rel str, except_rel str) bool {
+    var n0 str = new_rel
+    var e0 str = except_rel
+    var pages = wsys.collect_documents("", 8)
+    var i int = 0
+    while i < pages.len() {
+        var p = pages[i]
+        var rel str = p.rel
+        if rel != e0 {
+            if rel != n0 {
+                if wsys.casefold_eq(rel, n0) {
+                    return true
+                }
+            }
+        }
+        i = i + 1
     }
-    if !okr {
-        return false
-    }
-    File.write_text(tfull, File.read_text(ofull))
-    if !File.exists(tfull) {
-        return false
-    }
-    var szt int = 0
-    var okt bool = true
-    try {
-        szt = fs.metadata(tfull)
-    } catch (e1) {
-        okt = false
-    }
-    if !okt {
-        return false
-    }
-    if szt != szo {
-        fs.delete(tfull)
-        return false
-    }
-    fs.delete(ofull)
-    if File.exists(ofull) {
-        return false
-    }
-    return true
+    return false
 }
 
-// ===== rename =====
+/// 别名表的一行表示（每页 aliases 以换行相接——规避嵌套泛型）。
+fn alias_blob(items List<str>) str {
+    var out str = ""
+    var i int = 0
+    while i < items.len() {
+        if i > 0 {
+            out = out + "\n"
+        }
+        var a str = items[i]
+        out = out + a
+        i = i + 1
+    }
+    return out
+}
 
-fn lc_plan_rename(a str, b str) str {
+/// 第 idx 页的别名表是否含 al（folded = 两侧折叠大小写比较）。
+fn lc_alias_hit(blobs List<str>, idx int, al str, folded bool) bool {
+    var b str = blobs[idx]
+    if b == "" {
+        return false
+    }
+    var one List<str> = b.split("\n")
+    var q int = 0
+    var hit bool = false
+    while q < one.len() {
+        var a str = one[q]
+        if folded {
+            if a.lower() == al.lower() {
+                hit = true
+            }
+        } else {
+            if a == al {
+                hit = true
+            }
+        }
+        q = q + 1
+    }
+    return hit
+}
+
+/// 链接目标到候选路径（document_catalog.resolve_candidates 的同序实现：
+/// 显式路径精确；带目录的裸名按目录+stem 精确；裸名 stem 精确、别名精确、
+/// stem 折叠、别名折叠——取首个非空级的全部命中，多解交调用方）。
+fn lc_candidates(addr str, stems List<str>, blobs List<str>, rels List<str>) List<str> {
+    var a0 str = addr
+    var out List<str> = []
+    if a0 == "" {
+        return out
+    }
+    var i int = 0
+    if doc_ext_of(a0) != "" {
+        while i < rels.len() {
+            var rel str = rels[i]
+            if rel == a0 {
+                out = lc_list_add(out, rel)
+            }
+            i = i + 1
+        }
+        return out
+    }
+    if a0.contains("/") {
+        var tdir str = cat_dir_of(a0)
+        var tsegs List<str> = a0.split("/")
+        var tstem str = tsegs[tsegs.len() - 1]
+        while i < rels.len() {
+            var st str = stems[i]
+            var rl str = rels[i]
+            if cat_dir_of(rl) == tdir {
+                if st == tstem {
+                    out = lc_list_add(out, rl)
+                }
+            }
+            i = i + 1
+        }
+        return out
+    }
+    var tl str = a0.lower()
+    while i < stems.len() {
+        var s1 str = stems[i]
+        if s1 == a0 {
+            out = lc_list_add(out, rels[i])
+        }
+        i = i + 1
+    }
+    if out.len() > 0 {
+        return out
+    }
+    i = 0
+    while i < rels.len() {
+        if lc_alias_hit(blobs, i, a0, false) {
+            out = lc_list_add(out, rels[i])
+        }
+        i = i + 1
+    }
+    if out.len() > 0 {
+        return out
+    }
+    i = 0
+    while i < stems.len() {
+        var s2 str = stems[i]
+        if s2.lower() == tl {
+            out = lc_list_add(out, rels[i])
+        }
+        i = i + 1
+    }
+    if out.len() > 0 {
+        return out
+    }
+    i = 0
+    while i < rels.len() {
+        if lc_alias_hit(blobs, i, tl, true) {
+            out = lc_list_add(out, rels[i])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// ===== 方案 =====
+
+/// 一份方案。列表字段以文本承载（"*" 分隔；改动行为制表符分隔的
+/// "path、迁移后路径、start、end、旧地址、新地址"，行间以换行相接）。
+pub type Plan = {
+    ok: bool
+    reason: str
+    kind: str
+    a: str
+    b: str
+    c: str
+    dir: str
+    basis: str
+    fps: str
+    moves: str
+    trash: str
+    edits: str
+    clean: str
+    problems: str
+}
+
+fn empty_plan() Plan {
+    var p Plan = plan_new()
+    return p
+}
+
+fn lc_reject(p Plan, why str) Plan {
+    var w0 str = why
+    p.ok = false
+    p.reason = w0
+    return p
+}
+
+fn lc_fps_add(p Plan, rel str) str {
+    var r0 str = rel
+    var f str = lc_fp(r0)
+    if f == "" {
+        return p.fps
+    }
+    var have List<str> = jlist(p.fps)
+    if lc_list_has(have, f) {
+        return p.fps
+    }
+    return jadd(p.fps, f)
+}
+
+/// 指纹域：迁移两端 ∪ 回收端 ∪ 改写文档（迁移前路径），再出基线。
+fn lc_finish(p Plan) Plan {
+    var mv List<str> = jlist(p.moves)
+    var i int = 0
+    while i < mv.len() {
+        var pr str = mv[i]
+        p.fps = lc_fps_add(p, lc_pair_old(pr))
+        if lc_pair_new(pr) != "" {
+            p.fps = lc_fps_add(p, lc_pair_new(pr))
+        }
+        i = i + 1
+    }
+    var tr List<str> = jlist(p.trash)
+    var j int = 0
+    while j < tr.len() {
+        p.fps = lc_fps_add(p, lc_pair_old(tr[j]))
+        j = j + 1
+    }
+    var rows List<str> = edit_files(p.edits)
+    var k int = 0
+    while k < rows.len() {
+        p.fps = lc_fps_add(p, rows[k])
+        k = k + 1
+    }
+    p.basis = lc_basis(jlist(p.fps))
+    return p
+}
+
+fn lc_sha_of(p Plan, rel str) str {
+    var r0 str = rel
+    var fps List<str> = jlist(p.fps)
+    var i int = 0
+    while i < fps.len() {
+        var f str = fps[i]
+        var hp = f.split(":")
+        if hp.len() >= 3 {
+            if hp[0] == r0 {
+                return hp[2]
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+/// 改动行 → 文档路径去重表（迁移前路径，保持出现序）。
+fn edit_files(rows str) List<str> {
+    var r0 str = rows
+    var out List<str> = []
+    if r0 == "" {
+        return out
+    }
+    var lines List<str> = r0.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        if ln != "" {
+            var f = ln.split("\t")
+            if !lc_list_has(out, f[0]) {
+                out.push(f[0])
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// 某文档（迁移前路径）的改动行 → 精确编辑表。
+fn file_edits(rows str, rel str) List<Edit> {
+    var r0 str = rows
+    var rel0 str = rel
+    var out List<Edit> = []
+    if r0 == "" {
+        return out
+    }
+    var lines List<str> = r0.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        if ln != "" {
+            var f = ln.split("\t")
+            if f.len() >= 6 {
+            if f[0] == rel0 {
+                out.push(Edit { a0: util.parse_int(f[2]), b0: util.parse_int(f[3]), was: f[4], now: f[5] })
+            }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// 追加一行改动。
+fn row_add(rows str, rel str, np str, ed Edit) str {
+    var r0 str = rows
+    var line str = rel + "\t" + np + "\t" + ed.a0.str() + "\t" + ed.b0.str() + "\t" + ed.was + "\t" + ed.now
+    if r0 == "" {
+        return line
+    }
+    return r0 + "\n" + line
+}
+
+/// 链接改写入方案；有任何无法可靠定位的受影响链接即拒绝。
+fn lc_with_links(p Plan) Plan {
+    var all List<str> = lc_link_edits(jlist(p.moves)).split("\n")
+    var kept str = ""
+    var q int = 0
+    while q < all.len() {
+        var ln str = all[q]
+        if lc_is_prob(ln) {
+            p.problems = jadd(p.problems, ln.sub(1, blen(ln)))
+        } else {
+            kept = jline_add(kept, ln)
+        }
+        q = q + 1
+    }
+    p.edits = kept
+    if p.problems != "" {
+        return lc_reject(p, "link-problem")
+    }
+    return lc_finish(p)
+}
+
+// ===== 链接改写（PLAN-047 · SD-02）=====
+
+/// 规范拼接 base/p（折叠 "." 与 ".."；越过工作区根 = ""）
+fn lc_norm_join(base str, p str) str {
+    var b0 str = base
+    var p0 str = p
+    var joined str = b0 + "/" + p0
+    var segs List<str> = joined.split("/")
+    var stack List<str> = []
+    var i int = 0
+    var ok bool = true
+    while i < segs.len() {
+        var s str = segs[i]
+        if s == ".." {
+            if stack.len() == 0 {
+                ok = false
+            } else {
+                stack.pop()
+            }
+        } else {
+            if s != "." {
+                if s != "" {
+                    stack.push(s)
+                }
+            }
+        }
+        if !ok {
+            return ""
+        }
+        i = i + 1
+    }
+    return lc_join_slash(stack)
+}
+
+fn lc_join_slash(items List<str>) str {
+    var out str = ""
+    var j int = 0
+    while j < items.len() {
+        if j > 0 {
+            out = out + "/"
+        }
+        var t str = items[j]
+        out = out + t
+        j = j + 1
+    }
+    return out
+}
+
+/// 从目录 dir_from 指向 dir_to 的相对路径
+/// 所在目录（不带尾斜杠；根 = ""）
+fn lc_dir(path str) str {
+    var p0 str = path
+    var d str = wsys.dir_of(p0)
+    if d.ends_with("/") {
+        var n int = blen(d)
+        return d.sub(0, n - 1)
+    }
+    return d
+}
+
+fn lc_relpath(dir_from str, dir_to str) str {
+    var f0 str = dir_from
+    var t0 str = dir_to
+    if f0 == t0 {
+        return ""
+    }
+    var fsegs List<str> = f0.split("/")
+    var tsegs List<str> = t0.split("/")
+    if f0 == "" {
+        return t0
+    }
+    if t0 == "" {
+        tsegs = []
+    }
+    var lim int = fsegs.len()
+    if tsegs.len() < lim {
+        lim = tsegs.len()
+    }
+    var common int = 0
+    var k int = 0
+    while k < lim {
+        var fs1 str = fsegs[k]
+        var ts1 str = tsegs[k]
+        if fs1 == ts1 {
+            common = common + 1
+        } else {
+            k = lim
+        }
+        k = k + 1
+    }
+    var ups List<str> = []
+    var u int = common
+    while u < fsegs.len() {
+        ups.push("..")
+        u = u + 1
+    }
+    var v int = common
+    while v < tsegs.len() {
+        var ts2 str = tsegs[v]
+        ups.push(ts2)
+        v = v + 1
+    }
+    return lc_join_slash(ups)
+}
+
+fn lc_index_of(items List<str>, v str) int {
+    var v0 str = v
+    var i int = 0
+    while i < items.len() {
+        var s str = items[i]
+        if s == v0 {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+/// 双链地址的新值（"" = 不改）。只改写唯一解析到被迁移文档、且按名或按
+/// 路径指向它的地址；按别名指向的不动；多解且含被改名文档即记问题。
+fn lc_wiki_new(addr str, src str, moves List<str>, stems List<str>, aliases List<str>, rels List<str>) str {
+    var a0 str = addr
+    var s0 str = src
+    var m0 List<str> = moves
+    if doc_ext_of(a0) != "" {
+        if lc_map_get(m0, a0) != "" {
+            return lc_map_get(m0, a0)
+        }
+        return ""
+    }
+    var cands = lc_candidates(a0, stems, aliases, rels)
+    if cands.len() != 1 {
+        if cands.len() > 1 {
+            var i int = 0
+            while i < cands.len() {
+                var c2 str = cands[i]
+                var n2 str = lc_map_get(m0, c2)
+                if n2 != "" {
+                    if doc_stem_of(c2) != doc_stem_of(n2) {
+                        return "!ambiguous-link:" + s0 + ":" + a0
+                    }
+                }
+                i = i + 1
+            }
+        }
+        return ""
+    }
+    var c str = cands[0]
+    var target str = lc_map_get(m0, c)
+    if target == "" {
+        return ""
+    }
+    var idx int = lc_index_of(rels, c)
+    if idx >= 0 {
+        if lc_alias_hit(aliases, idx, a0, true) {
+            return ""
+        }
+    }
+    if a0.contains("/") {
+        var dq str = cat_dir_of(target) + doc_stem_of(target)
+        if dq != a0 {
+            return dq
+        }
+        return ""
+    }
+    if doc_stem_of(c) != doc_stem_of(target) {
+        return doc_stem_of(target)
+    }
+    return ""
+}
+
+/// 标准链接地址的新值（"" = 不改）：来源或目标被迁移时按新旧目录重算
+/// 相对路径，锚点不动；外部地址不改；无法确定的百分号编码地址记问题。
+fn lc_md_new(addr str, src str, moves List<str>, rels List<str>) str {
+    var a0 str = addr
+    var s0 str = src
+    var m0 List<str> = moves
+    var path str = a0
+    var anchor str = ""
+    var hp = util.split_once(a0, "#")
+    if hp.len() == 2 {
+        path = hp[0]
+        anchor = "#" + hp[1]
+    }
+    if path == "" {
+        return ""
+    }
+    var slash2 str = "/" + "/"
+    if path.contains(":" + slash2) {
+        return ""
+    }
+    if path.starts_with(slash2) {
+        return ""
+    }
+    if path.starts_with("/") {
+        return ""
+    }
+    var abs str = lc_norm_join(wsys.dir_of(s0), path)
+    if abs == "" {
+        return ""
+    }
+    var known bool = lc_list_has(rels, abs)
+    var t_new str = abs
+    var moved_doc bool = false
+    if lc_map_get(m0, abs) != "" {
+        moved_doc = true
+        t_new = lc_map_get(m0, abs)
+    }
+    var s_new str = s0
+    var moved_src bool = false
+    if lc_map_get(m0, s0) != "" {
+        moved_src = true
+        s_new = lc_map_get(m0, s0)
+    }
+    if !known {
+        if !moved_doc {
+            if path.contains("%") {
+                return "!unresolved-link:" + s0 + ":" + a0
+            }
+            if !moved_src {
+                return ""
+            }
+        }
+    }
+    if !moved_doc {
+        if !moved_src {
+            return ""
+        }
+    }
+    var dd str = lc_dir(s_new)
+    var td str = lc_dir(t_new)
+    var ups str = lc_relpath(dd, td)
+    var tsegs2 List<str> = t_new.split("/")
+    var base str = tsegs2[tsegs2.len() - 1]
+    var newp str = base
+    if ups != "" {
+        newp = ups + "/" + base
+    }
+    if path.starts_with("./") {
+        if !newp.starts_with("../") {
+            newp = "./" + newp
+        }
+    }
+    if newp == path {
+        return ""
+    }
+    return newp + anchor
+}
+
+/// 全库链接改写方案：逐文档找出指向被迁移文档的地址（.ad 的双链；两种
+/// 格式的标准链接；.md 的字面双链不动）与被迁移文档自身的相对链接。
+/// 无法可靠分类的文档（未闭合围栏等）进 problems。
+fn lc_link_edits(moves List<str>) str {
+    var m0 List<str> = moves
+    var rows str = ""
+    var pages = wsys.collect_documents("", 8)
+    var stems List<str> = []
+    var aliases List<str> = []
+    var rels List<str> = []
+    var i int = 0
+    while i < pages.len() {
+        var p = pages[i]
+        var st str = p.stem
+        var rl str = p.rel
+        stems.push(st)
+        rels.push(rl)
+        aliases.push(alias_blob(wsys.doc_aliases(rl)))
+        i = i + 1
+    }
+    var j int = 0
+    while j < pages.len() {
+        var pj = pages[j]
+        var rel str = pj.rel
+        var fmt str = pj.fmt
+        var text str = File.read_text(lc_resolve(rel))
+        var is_md bool = fmt.ends_with("md")
+        if regions_bad(text, is_md) {
+            rows = jline_add(rows, "!syntax:" + rel + ":unclosed-fence")
+        } else {
+            var edits List<Edit> = no_edits()
+            var chunks List<str> = split_regions(text, is_md)
+            var ci int = 0
+            var base int = 0
+            var allowed bool = true
+            while ci < chunks.len() {
+                var chunk str = chunks[ci]
+                if allowed {
+                    if !is_md {
+                        var t1 = scan_wiki(chunk, base)
+                        var ti int = 0
+                        while ti < t1.len() {
+                            var tk Tok = t1[ti]
+                            var na str = lc_wiki_new(tk.addr, rel, m0, stems, aliases, rels)
+                            if lc_is_prob(na) {
+                                rows = jline_add(rows, na)
+                            } else {
+                                if na != "" {
+                                edits.push(Edit { a0: tk.astart, b0: tk.aend, was: tk.addr, now: na })
+                                }
+                            }
+                            ti = ti + 1
+                        }
+                    }
+                    var t2 = scan_md(chunk, base)
+                    var ui int = 0
+                    while ui < t2.len() {
+                        var mu Tok = t2[ui]
+                        var nm str = lc_md_new(mu.addr, rel, m0, rels)
+                        if lc_is_prob(nm) {
+                            rows = jline_add(rows, nm)
+                        } else {
+                            if nm != "" {
+                            edits.push(Edit { a0: mu.astart, b0: mu.aend, was: mu.addr, now: nm })
+                            }
+                        }
+                        ui = ui + 1
+                    }
+                }
+                base = base + blen(chunk)
+                allowed = !allowed
+                ci = ci + 1
+            }
+            if edits.len() > 0 {
+                var np str = rel
+                if lc_map_get(m0, rel) != "" {
+                    np = lc_map_get(m0, rel)
+                }
+                var res List<str> = apply_edits(text, edits)
+                if res[1] != "" {
+                    rows = jline_add(rows, "!edit-conflict:" + res[1] + ":" + rel)
+                } else {
+                    var e int = 0
+                    while e < edits.len() {
+                        var ed_el Edit = edits[e]
+                        rows = row_add(rows, rel, np, ed_el)
+                        e = e + 1
+                    }
+                }
+            }
+        }
+        j = j + 1
+    }
+    return rows
+}
+
+/// 提及转链接方案：只改 path 一份文档的明区提及，不触碰任何链接地址、
+/// 代码与转义。
+fn lc_mention_edits(path str, stem str) str {
+    var p0 str = path
+    var s0 str = stem
+    var rows str = ""
+    var text str = File.read_text(lc_resolve(p0))
+    var is_md bool = doc_ext_of(p0).ends_with("md")
+    if regions_bad(text, is_md) {
+        return ""
+    }
+    var edits = mention_edits(text, is_md, s0)
+    var e2 int = 0
+    while e2 < edits.len() {
+        var e3 Edit = edits[e2]
+        rows = row_add(rows, p0, p0, e3)
+        e2 = e2 + 1
+    }
+    return rows
+}
+
+// ===== 各类方案 =====
+
+fn lc_dir_guard(dir str, p Plan) Plan {
+    var d0 str = dir
+    var p0 str = wsys.dir_norm(d0)
+    if p0 == "" {
+        return lc_reject(p, "invalid-dir")
+    }
+    if p0 == ".trash" {
+        return lc_reject(p, "protected-dir")
+    }
+    if p0.starts_with(".trash/") {
+        return lc_reject(p, "protected-dir")
+    }
+    if !fs.is_dir(lc_resolve(p0)) {
+        return lc_reject(p, "dir-missing")
+    }
+    return p
+}
+
+/// 子树里有非文档文件 → 拒绝（不自动迁移附件）。
+fn lc_tree_guard(dir str, p Plan) Plan {
+    var d0 str = dir
+    var nondocs List<str> = lc_subtree_nondocs(d0)
+    if nondocs.len() > 0 {
+        p.problems = jadd(p.problems, "non-document-in-dir:" + d0)
+        return lc_reject(p, "non-document-in-dir")
+    }
+    return p
+}
+
+/// 新路径的冲突检查：同路径、仅大小写不同、已占用、与他档大小写冲突。
+fn lc_target_check(old str, new_rel str, p Plan) Plan {
+    var o0 str = old
+    var n0 str = new_rel
+    if n0 == o0 {
+        return lc_reject(p, "same-path")
+    }
+    if wsys.casefold_eq(n0, o0) {
+        return lc_reject(p, "case-conflict")
+    }
+    if File.exists(lc_resolve(n0)) {
+        return lc_reject(p, "target-exists")
+    }
+    if lc_case_conflict(n0, o0) {
+        return lc_reject(p, "case-conflict")
+    }
+    return p
+}
+
+fn lc_plan_rename(a str, b str) Plan {
     var old_path str = a
     var new_name str = b
+    var p Plan = empty_plan()
     if !File.exists(lc_resolve(old_path)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "source-missing")
+    }
+    if lc_dot_of(old_path) == "" {
+        return lc_reject(p, "not-a-document")
     }
     var safe str = wsys.title_to_path_stem(new_name)
     if safe == "" {
-        return "LP1|reject|||||"
+        return lc_reject(p, "invalid-name")
     }
-    var new_rel str = wsys.dir_of(old_path) + safe + ".ad"
-    if new_rel == old_path {
-        return "LP1|reject|||||"
+    var new_rel str = wsys.dir_of(old_path) + safe + lc_dot_of(old_path)
+    p = lc_target_check(old_path, new_rel, p)
+    if !p.ok {
+        return p
     }
-    if !wsys.casefold_eq(new_rel, old_path) {
-        if File.exists(lc_resolve(new_rel)) {
-            return "LP1|reject|||||"
-        }
-    }
-    var old_stem str = wsys.stem_of(old_path)
-    var olds List<str> = []
-    var news List<str> = []
-    var rews List<str> = []
-    var fps List<str> = []
-    olds.push(old_path)
-    news.push(new_rel)
-    var ofp str = lc_fp(old_path)
-    if ofp != "" {
-        fps.push(ofp)
-    }
-    var pages = wsys.collect_ad_pages("", 8)
-    var i int = 0
-    while i < pages.len() {
-        var p = pages[i]
-        var rel str = p.rel
-        var body str = wsys.read_body(rel)
-        var rewritten str = wsys.rewrite_links(body, old_stem, safe)
-        if rewritten != body {
-            rews.push(rel)
-            var f2 str = lc_fp(rel)
-            if f2 != "" {
-                fps.push(f2)
-            }
-        }
-        i = i + 1
-    }
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|" + lc_join_pairs(olds, news) + "|" + lc_join_items(rews) + "|"
+    p.moves = jadd(p.moves, old_path + ">" + new_rel)
+    p.dir = new_rel
+    return lc_with_links(p)
 }
 
-fn lc_commit_rename(a str, b str, basis str) str {
-    var op str = a
-    var nn str = b
-    var bs str = basis
-    var fresh str = lc_plan_rename(op, nn)
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    var fbasis str = fseg[2]
-    if fbasis != bs {
-        return "RC1|stale||||||"
-    }
-    var safe str = wsys.title_to_path_stem(nn)
-    var new_rel str = wsys.dir_of(op) + safe + ".ad"
-    var olds List<str> = []
-    var news List<str> = []
-    var rews List<str> = []
-    var errs List<str> = []
-    // ①迁移（case-only 两步同 006 形态）
-    var src_rel str = op
-    var step1 bool = true
-    if wsys.casefold_eq(new_rel, op) {
-        var dop str = wsys.dir_of(op)
-        var sop str = wsys.stem_of(op)
-        var tmp_base str = dop + sop + "--cftmp-"
-        var n int = 1
-        var tmp_rel str = tmp_base + "1.ad"
-        while File.exists(lc_resolve(tmp_rel)) {
-            n = n + 1
-            tmp_rel = tmp_base + n.str() + ".ad"
-        }
-        var m1 bool = false
-        try {
-            m1 = lc_move(op, tmp_rel)
-        } catch (e1) {
-            m1 = false
-        }
-        if !m1 {
-            step1 = false
-        } else {
-            src_rel = tmp_rel
-        }
-    }
-    if step1 {
-        var m2 bool = false
-        try {
-            m2 = lc_move(src_rel, new_rel)
-        } catch (e2) {
-            m2 = false
-        }
-        if !m2 {
-            step1 = false
-        }
-    }
-    if !step1 {
-        errs.push("move-failed:" + op)
-        return "RC1|partial||" + lc_join_pairs(olds, news) + "|" + lc_join_items(rews) + "||" + lc_join_items(errs) + "|"
-    }
-    olds.push(op)
-    news.push(new_rel)
-    // ②逐页改写 + 读回复核（新鲜 walk——基线一致下与分析集一致）
-    var old_stem str = wsys.stem_of(op)
-    var pages = wsys.collect_ad_pages("", 8)
-    var i int = 0
-    while i < pages.len() {
-        var p = pages[i]
-        var rel str = p.rel
-        var body str = wsys.read_body(rel)
-        var rewritten str = wsys.rewrite_links(body, old_stem, safe)
-        if rewritten != body {
-            wsys.write_body(rel, rewritten)
-            var back str = wsys.read_body(rel)
-            if back == rewritten {
-                rews.push(rel)
-            } else {
-                errs.push("rewrite-failed:" + rel)
-            }
-        }
-        i = i + 1
-    }
-    var status str = "ok"
-    if errs.len() > 0 {
-        status = "partial"
-    }
-    return "RC1|" + status + "|" + new_rel + "|" + lc_join_pairs(olds, news) + "|" + lc_join_items(rews) + "||" + lc_join_items(errs) + "|"
-}
-
-// ===== move =====
-
-fn lc_plan_move(a str, b str) str {
+fn lc_plan_move(a str, b str) Plan {
     var path str = a
     var dir str = b
+    var p Plan = empty_plan()
     if !File.exists(lc_resolve(path)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "source-missing")
+    }
+    if lc_dot_of(path) == "" {
+        return lc_reject(p, "not-a-document")
     }
     var d str = wsys.dir_norm(dir)
     if !fs.is_dir(lc_resolve(d)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "dir-missing")
     }
     var fsegs = path.split("/")
     var fname str = fsegs[fsegs.len() - 1]
@@ -473,1050 +1188,663 @@ fn lc_plan_move(a str, b str) str {
     if d != "" {
         new_rel = d + "/" + fname
     }
+    p.dir = new_rel
     if new_rel == path {
-        // 同路径幂等——零变化方案（status ok，moves 空对）
-        var none1 List<str> = []
-        return "LP1|ok|" + lc_basis(none1) + "||||"
+        // 同路径幂等——零变化方案（moves 空对）
+        return lc_finish(p)
     }
-    if File.exists(lc_resolve(new_rel)) {
-        return "LP1|reject|||||"
+    p = lc_target_check(path, new_rel, p)
+    if !p.ok {
+        return p
     }
-    var fps List<str> = []
-    var f1 str = lc_fp(path)
-    if f1 != "" {
-        fps.push(f1)
-    }
-    var olds List<str> = []
-    var news List<str> = []
-    olds.push(path)
-    news.push(new_rel)
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|" + lc_join_pairs(olds, news) + "||"
+    p.moves = jadd(p.moves, path + ">" + new_rel)
+    return lc_with_links(p)
 }
 
-fn lc_commit_move(a str, b str, basis str) str {
-    var p0 str = a
-    var d0 str = b
-    var bs str = basis
-    var fresh str = lc_plan_move(p0, d0)
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
-    }
-    var movesf str = fseg[4]
-    if movesf == "" {
-        // 幂等零变化
-        return "RC1|ok|" + p0 + "|||||"
-    }
-    var pairs = movesf.split("*")
-    var pr str = pairs[0]
-    var pp = pr.split(">")
-    var o1 str = pp[0]
-    var n1 str = pp[1]
-    var okm bool = false
-    try {
-        okm = lc_move(o1, n1)
-    } catch (e) {
-        okm = false
-    }
-    if !okm {
-        return "RC1|partial|" + n1 + "|||" + "move-failed:" + o1 + "||"
-    }
-    return "RC1|ok|" + n1 + "|" + o1 + ">" + n1 + "||||"
-}
-
-// ===== delete =====
-
-fn lc_plan_delete(a str) str {
+fn lc_plan_delete(a str) Plan {
     var path str = a
-    if !path.ends_with(".ad") {
-        return "LP1|reject|||||"
-    }
+    var p Plan = empty_plan()
     if path.starts_with(".trash/") {
-        return "LP1|reject|||||"
+        return lc_reject(p, "protected-dir")
     }
     if !File.exists(lc_resolve(path)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "source-missing")
+    }
+    if lc_dot_of(path) == "" {
+        return lc_reject(p, "not-a-document")
     }
     var trel str = lc_trash_name(path)
     if trel == "" {
-        return "LP1|reject|||||"
+        return lc_reject(p, "invalid-name")
     }
-    var fps List<str> = []
-    var f1 str = lc_fp(path)
-    if f1 != "" {
-        fps.push(f1)
-    }
-    var dels List<str> = []
-    dels.push(path + ">" + trel)
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|||" + lc_join_items(dels)
+    p.trash = jadd(p.trash, path + ">" + trel)
+    p.dir = path
+    return lc_finish(p)
 }
 
-fn lc_commit_delete(a str, basis str) str {
-    var p0 str = a
-    var bs str = basis
-    var fresh str = lc_plan_delete(p0)
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
-    }
-    var delsf str = fseg[6]
-    var pairs = delsf.split("*")
-    var pr str = pairs[0]
-    var pp = pr.split(">")
-    var orig str = pp[0]
-    var trel str = pp[1]
-    // 改道：先建父链（wsys.trash_target 建目录+算名——基线一致下同名）
-    var trel2 str = wsys.trash_target(orig)
-    if trel2 == "" {
-        return "RC1|partial|" + orig + "|||guard-failed:" + orig + "||"
-    }
-    var okd bool = false
-    try {
-        okd = lc_divert(orig, trel2)
-    } catch (ed) {
-        okd = false
-    }
-    if !okd {
-        return "RC1|partial|" + orig + "|||divert-failed:" + orig + "||"
-    }
-    return "RC1|ok|" + orig + "|||" + orig + ">" + trel2 + "||"
-}
-
-// ===== deldir =====
-
-fn lc_plan_deldir(a str) str {
+fn lc_plan_deldir(a str) Plan {
     var dir str = a
-    var p str = wsys.dir_norm(dir)
-    if p == "" {
-        return "LP1|reject|||||"
+    var p Plan = empty_plan()
+    p = lc_dir_guard(dir, p)
+    if !p.ok {
+        return p
     }
-    if p == ".trash" {
-        return "LP1|reject|||||"
+    var pp str = wsys.dir_norm(dir)
+    p = lc_tree_guard(pp, p)
+    if !p.ok {
+        return p
     }
-    if p.starts_with(".trash/") {
-        return "LP1|reject|||||"
-    }
-    if !fs.is_dir(lc_resolve(p)) {
-        return "LP1|reject|||||"
-    }
-    var files List<str> = lc_subtree_files(p)
-    var fps List<str> = []
-    var dels List<str> = []
-    var bad bool = false
+    var files List<str> = lc_subtree_files(pp)
     var i int = 0
     while i < files.len() {
         var rel str = files[i]
-        if !rel.ends_with(".ad") {
-            bad = true
-        } else {
-            var trel str = lc_trash_name(rel)
-            if trel == "" {
-                bad = true
-            } else {
-                dels.push(rel + ">" + trel)
-                var f1 str = lc_fp(rel)
-                if f1 != "" {
-                    fps.push(f1)
-                }
-            }
-        }
+        var trel str = lc_trash_name(rel)
+        p.trash = jadd(p.trash, rel + ">" + trel)
         i = i + 1
     }
-    if bad {
-        return "LP1|reject|||||"
+    var subs List<str> = lc_subtree_dirs(pp)
+    var s int = 0
+    while s < subs.len() {
+        p.clean = jadd(p.clean, subs[s])
+        s = s + 1
     }
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|||" + lc_join_items(dels)
+    p.clean = jadd(p.clean, pp)
+    p.dir = pp
+    return lc_finish(p)
 }
 
-fn lc_commit_deldir(a str, basis str) str {
-    var d0 str = a
-    var bs str = basis
-    var fresh str = lc_plan_deldir(d0)
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
-    }
-    var p str = wsys.dir_norm(d0)
-    var delsf str = fseg[6]
-    var dels List<str> = []
-    var errs List<str> = []
-    // 子树目录清单（树扫描——含空嵌套目录；迁移前采集）
-    var subdirs List<str> = lc_subtree_dirs(p)
-    var pairs = delsf.split("*")
-    var stopped bool = false
-    var i int = 0
-    while i < pairs.len() {
-        if !stopped {
-            var pr str = pairs[i]
-            var pp = pr.split(">")
-            var rel str = pp[0]
-            // 执行面用 wsys.trash_target（建父链+算名——基线一致下与分析同名）
-            var trel str = wsys.trash_target(rel)
-            if trel == "" {
-                errs.push("guard-failed:" + rel)
-                stopped = true
-            } else {
-                var okdv bool = false
-                try {
-                    okdv = lc_divert(rel, trel)
-                } catch (edv) {
-                    okdv = false
-                }
-                if !okdv {
-                    // 删除未生效——不计入已确认 deletes（残面由 errors 与
-                    // 磁盘如实可见；源保留——尺寸核验不过时短写残件已清）
-                    errs.push("divert-failed:" + rel)
-                    stopped = true
-                } else {
-                    dels.push(rel + ">" + trel)
-                }
-            }
-        }
-        i = i + 1
-    }
-    if stopped {
-        return "RC1|partial|" + p + "|||" + lc_join_items(dels) + "|" + lc_join_items(errs) + "|"
-    }
-    // 全成：旧目录清理（子树目录逆序——清单取迁移前推导）+ 顶层 + 复核。
-    // 重试一次（Windows delete-pending 类瞬态——源删除紧邻时 remove_dir
-    // 可短暂失败；仍失败 → partial 如实，不伪造完整清理）。
-    var k2 int = subdirs.len()
-    while k2 > 0 {
-        k2 = k2 - 1
-        var sd2 str = subdirs[k2]
-        fs.remove_dir(lc_resolve(sd2))
-    }
-    fs.remove_dir(lc_resolve(p))
-    if File.exists(lc_resolve(p)) {
-        fs.remove_dir(lc_resolve(p))
-    }
-    if File.exists(lc_resolve(p)) {
-        return "RC1|partial|" + p + "|||" + lc_join_items(dels) + "|cleanup-failed:" + p + "|"
-    }
-    return "RC1|ok|" + p + "|||" + lc_join_items(dels) + "||"
-}
-
-// ===== rendir =====
-
-fn lc_plan_rendir(a str, b str) str {
+fn lc_plan_rendir(a str, b str) Plan {
     var dir str = a
     var new_name str = b
-    var p str = wsys.dir_norm(dir)
-    if p == "" {
-        return "LP1|reject|||||"
+    var p Plan = empty_plan()
+    p = lc_dir_guard(dir, p)
+    if !p.ok {
+        return p
     }
-    if p == ".trash" {
-        return "LP1|reject|||||"
-    }
-    if p.starts_with(".trash/") {
-        return "LP1|reject|||||"
-    }
-    if !fs.is_dir(lc_resolve(p)) {
-        return "LP1|reject|||||"
-    }
+    var pp str = wsys.dir_norm(dir)
     var safe str = wsys.title_to_path_stem(new_name)
     if safe == "" {
-        return "LP1|reject|||||"
+        return lc_reject(p, "invalid-name")
     }
-    var parent str = wsys.dir_of(p)
-    var new_rel str = parent + safe
-    if File.exists(lc_resolve(new_rel)) {
-        return "LP1|reject|||||"
+    var new_rel str = wsys.dir_of(pp) + safe
+    if fs.is_dir(lc_resolve(new_rel)) {
+        return lc_reject(p, "target-exists")
     }
-    if wsys.casefold_eq(new_rel, p) {
-        return "LP1|reject|||||"
+    if wsys.casefold_eq(new_rel, pp) {
+        return lc_reject(p, "case-conflict")
     }
-    var files List<str> = lc_subtree_files(p)
-    var fps List<str> = []
-    var olds List<str> = []
-    var news List<str> = []
-    var bad bool = false
+    if lc_case_conflict(new_rel + "/x.ad", "") {
+        return lc_reject(p, "case-conflict")
+    }
+    p = lc_tree_guard(pp, p)
+    if !p.ok {
+        return p
+    }
+    var files List<str> = lc_subtree_files(pp)
     var i int = 0
     while i < files.len() {
         var rel str = files[i]
-        if !rel.ends_with(".ad") {
-            bad = true
-        } else {
-            var rp = util.split_once(rel, p + "/")
-            var rest str = rel
-            if rp.len() == 2 {
-                rest = rp[1]
-            }
-            olds.push(rel)
-            news.push(new_rel + "/" + rest)
-            var f1 str = lc_fp(rel)
-            if f1 != "" {
-                fps.push(f1)
-            }
-        }
+        var nb int = blen(pp) + 1
+        var rest str = rel.sub(nb, blen(rel))
+        p.moves = jadd(p.moves, rel + ">" + new_rel + "/" + rest)
         i = i + 1
     }
-    if bad {
-        return "LP1|reject|||||"
+    var subs List<str> = lc_subtree_dirs(pp)
+    var s int = 0
+    while s < subs.len() {
+        p.clean = jadd(p.clean, subs[s])
+        s = s + 1
     }
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|" + lc_join_pairs(olds, news) + "||"
+    p.clean = jadd(p.clean, pp)
+    p.dir = new_rel
+    return lc_with_links(p)
 }
 
-fn lc_commit_rendir(a str, b str, basis str) str {
-    var d0 str = a
-    var n0 str = b
-    var bs str = basis
-    var fresh str = lc_plan_rendir(d0, n0)
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
-    }
-    var p str = wsys.dir_norm(d0)
-    var parent str = wsys.dir_of(p)
-    var safe str = wsys.title_to_path_stem(n0)
-    var new_rel str = parent + safe
-    // 镜像目录（树扫描——含空嵌套目录；顶层 + 嵌套与分析一致）
-    var files List<str> = lc_subtree_files(p)
-    var subdirs List<str> = lc_subtree_dirs(p)
-    fs.create_dir(lc_resolve(new_rel))
-    var j int = 0
-    while j < subdirs.len() {
-        var sd2 str = subdirs[j]
-        var sdp = util.split_once(sd2, p + "/")
-        var sd_rest str = sd2
-        if sdp.len() == 2 {
-            sd_rest = sdp[1]
-        }
-        fs.create_dir(lc_resolve(wsys.dir_norm(new_rel + "/" + sd_rest)))
-        j = j + 1
-    }
-    // 逐文件迁移核验（失败即停——源保留如实 partial）
-    var olds List<str> = []
-    var news List<str> = []
-    var errs List<str> = []
-    var stopped bool = false
-    var m int = 0
-    while m < files.len() {
-        if !stopped {
-            var rel str = files[m]
-            var rp = util.split_once(rel, p + "/")
-            var rest str = rel
-            if rp.len() == 2 {
-                rest = rp[1]
-            }
-            var to_rel str = new_rel + "/" + rest
-            var okm bool = false
-            try {
-                okm = lc_move(rel, to_rel)
-            } catch (e) {
-                okm = false
-            }
-            if okm {
-                olds.push(rel)
-                news.push(to_rel)
-            } else {
-                errs.push("move-failed:" + rel)
-                stopped = true
-            }
-        }
-        m = m + 1
-    }
-    if stopped {
-        return "RC1|partial|" + new_rel + "|" + lc_join_pairs(olds, news) + "|||" + lc_join_items(errs) + "|"
-    }
-    // 全成：旧目录清理（子先父后逆序）+ 复核
-    var k2 int = subdirs.len()
-    while k2 > 0 {
-        k2 = k2 - 1
-        var sd3 str = subdirs[k2]
-        fs.remove_dir(lc_resolve(sd3))
-    }
-    fs.remove_dir(lc_resolve(p))
-    if File.exists(lc_resolve(p)) {
-        return "RC1|partial|" + new_rel + "|" + lc_join_pairs(olds, news) + "|||cleanup-failed:" + p + "|"
-    }
-    return "RC1|ok|" + new_rel + "|" + lc_join_pairs(olds, news) + "||||"
-}
-
-// ===== movedir =====
-
-fn lc_plan_movedir(a str, b str, c str) str {
+fn lc_plan_movedir(a str, b str, c str) Plan {
     var dir str = a
     var np str = b
     var strategy str = c
-    var p str = wsys.dir_norm(dir)
-    if p == "" {
-        return "LP1|reject|||||"
-    }
-    if p == ".trash" {
-        return "LP1|reject|||||"
-    }
-    if p.starts_with(".trash/") {
-        return "LP1|reject|||||"
-    }
-    if strategy != "both" {
-        if strategy != "skip" {
-            if strategy != "overwrite" {
-                if strategy != "" {
-                    return "LP1|reject|||||"
+    var p Plan = empty_plan()
+    if strategy != "" {
+        if strategy != "both" {
+            if strategy != "skip" {
+                if strategy != "overwrite" {
+                    return lc_reject(p, "invalid-choice")
                 }
             }
         }
     }
+    p = lc_dir_guard(dir, p)
+    if !p.ok {
+        return p
+    }
+    var pp str = wsys.dir_norm(dir)
     var nps str = wsys.dir_norm(np)
     if nps == ".trash" {
-        return "LP1|reject|||||"
+        return lc_reject(p, "protected-dir")
     }
     if nps.starts_with(".trash/") {
-        return "LP1|reject|||||"
-    }
-    if !fs.is_dir(lc_resolve(p)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "protected-dir")
     }
     if !fs.is_dir(lc_resolve(nps)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "dir-missing")
     }
-    if nps == p {
-        return "LP1|reject|||||"
+    if nps == pp {
+        return lc_reject(p, "same-path")
     }
-    if nps.starts_with(p + "/") {
-        return "LP1|reject|||||"
+    if nps.starts_with(pp + "/") {
+        return lc_reject(p, "into-self")
     }
-    // 同父幂等（018 在册语义：返回 dir=p moves=[] 零变化）。⚠ 谓词分两步
-    // 局部调用——嵌套模块调用实参曾现槽位覆写（032-lifecycle-protocol §5③）
-    var pd str = wsys.dir_of(p)
-    var pdn str = wsys.dir_norm(pd)
-    if nps == pdn {
-        var none3 List<str> = []
-        return "LP1|ok|" + lc_basis(none3) + "||||"
+    var pd str = wsys.dir_norm(wsys.dir_of(pp))
+    if nps == pd {
+        // 同父幂等（018 在册语义：零变化）
+        p.dir = pp
+        return lc_finish(p)
     }
-    var segs = p.split("/")
+    var segs = pp.split("/")
     var dname str = segs[segs.len() - 1]
-    var new_rel str = dname
-    if nps != "" {
-        new_rel = nps + "/" + dname
-    }
+    var new_rel str = nps + "/" + dname
     var merging bool = false
     if File.exists(lc_resolve(new_rel)) {
         if strategy == "" {
-            return "LP1|reject|||||"
+            return lc_reject(p, "choice-required")
         }
         if !fs.is_dir(lc_resolve(new_rel)) {
-            return "LP1|reject|||||"
+            return lc_reject(p, "target-exists")
         }
         merging = true
+    } else {
+        if lc_case_conflict(new_rel + "/x.ad", pp + "/x.ad") {
+            return lc_reject(p, "case-conflict")
+        }
     }
-    var files List<str> = lc_subtree_files(p)
-    var fps List<str> = []
-    var olds List<str> = []
-    var news List<str> = []
-    var bad bool = false
+    p = lc_tree_guard(pp, p)
+    if !p.ok {
+        return p
+    }
+    if merging {
+        p = lc_tree_guard(new_rel, p)
+        if !p.ok {
+            return p
+        }
+    }
+    var files List<str> = lc_subtree_files(pp)
     var i int = 0
     while i < files.len() {
         var rel str = files[i]
-        if !rel.ends_with(".ad") {
-            bad = true
-        } else {
-            var rp = util.split_once(rel, p + "/")
-            var rest str = rel
-            if rp.len() == 2 {
-                rest = rp[1]
-            }
-            var to_rel str = new_rel + "/" + rest
-            if merging {
-                if File.exists(lc_resolve(to_rel)) {
-                    if strategy == "skip" {
-                        var t1 str = lc_trash_name(rel)
-                        if t1 == "" {
-                            bad = true
-                        } else {
-                            olds.push(rel)
-                            news.push(t1)
-                            var f1 str = lc_fp(rel)
-                            if f1 != "" {
-                                fps.push(f1)
-                            }
-                        }
-                    } else {
-                        if strategy == "overwrite" {
-                            var t2 str = lc_trash_name(to_rel)
-                            if t2 == "" {
-                                bad = true
-                            } else {
-                                olds.push(to_rel)
-                                news.push(t2)
-                                var f2 str = lc_fp(to_rel)
-                                if f2 != "" {
-                                    fps.push(f2)
-                                }
-                                olds.push(rel)
-                                news.push(to_rel)
-                                var f3 str = lc_fp(rel)
-                                if f3 != "" {
-                                    fps.push(f3)
-                                }
-                            }
-                        } else {
-                            // both：后缀新落点（v1 原样）
-                            var drest str = wsys.dir_of(rest)
-                            var fstem str = wsys.stem_of(rest)
-                            if fstem == "" {
-                                bad = true
-                            } else {
-                                var n int = 1
-                                var cand str = drest + fstem + "--1.ad"
-                                while File.exists(lc_resolve(new_rel + "/" + cand)) {
-                                    n = n + 1
-                                    cand = drest + fstem + "--" + n.str() + ".ad"
-                                }
-                                olds.push(rel)
-                                news.push(new_rel + "/" + cand)
-                                var f4 str = lc_fp(rel)
-                                if f4 != "" {
-                                    fps.push(f4)
-                                }
-                            }
-                        }
-                    }
+        var nb int = blen(pp) + 1
+        var rest str = rel.sub(nb, blen(rel))
+        var to_rel str = new_rel + "/" + rest
+        if merging {
+            if File.exists(lc_resolve(to_rel)) {
+                if strategy == "skip" {
+                    var t1 str = lc_trash_name(rel)
+                    p.trash = jadd(p.trash, rel + ">" + t1)
                 } else {
-                    olds.push(rel)
-                    news.push(to_rel)
-                    var f5 str = lc_fp(rel)
-                    if f5 != "" {
-                        fps.push(f5)
+                    if strategy == "overwrite" {
+                        var t2 str = lc_trash_name(to_rel)
+                        p.trash = jadd(p.trash, to_rel + ">" + t2)
+                        p.moves = jadd(p.moves, rel + ">" + to_rel)
+                    } else {
+                        var drest str = wsys.dir_of(rest)
+                        var fstem str = wsys.stem_of(rest)
+                        var suffix str = lc_dot_of(rest)
+                        var n int = 1
+                        var cand str = drest + fstem + "--1" + suffix
+                        while File.exists(lc_resolve(new_rel + "/" + cand)) {
+                            n = n + 1
+                            cand = drest + fstem + "--" + n.str() + suffix
+                        }
+                        p.moves = jadd(p.moves, rel + ">" + new_rel + "/" + cand)
                     }
                 }
             } else {
-                olds.push(rel)
-                news.push(to_rel)
-                var f6 str = lc_fp(rel)
-                if f6 != "" {
-                    fps.push(f6)
-                }
+                p.moves = jadd(p.moves, rel + ">" + to_rel)
             }
+        } else {
+            p.moves = jadd(p.moves, rel + ">" + to_rel)
         }
         i = i + 1
     }
-    if bad {
-        return "LP1|reject|||||"
+    var subs List<str> = lc_subtree_dirs(pp)
+    var s int = 0
+    while s < subs.len() {
+        p.clean = jadd(p.clean, subs[s])
+        s = s + 1
     }
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|" + lc_join_pairs(olds, news) + "||"
+    p.clean = jadd(p.clean, pp)
+    p.dir = new_rel
+    return lc_with_links(p)
 }
 
-fn lc_commit_movedir(a str, b str, c str, basis str) str {
-    var dir0 str = a
-    var np0 str = b
-    var st0 str = c
-    var bs str = basis
-    var fresh str = lc_plan_movedir(dir0, np0, st0)
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
-    }
-    if fseg[4] == "" {
-        // 同父幂等（方案 moves 空对——零变化）
-        var p0 str = wsys.dir_norm(dir0)
-        return "RC1|ok|" + p0 + "|||||"
-    }
-    var p str = wsys.dir_norm(dir0)
-    var nps str = wsys.dir_norm(np0)
-    var segs = p.split("/")
-    var dname str = segs[segs.len() - 1]
-    var new_rel str = dname
-    if nps != "" {
-        new_rel = nps + "/" + dname
-    }
-    var merging bool = false
-    if File.exists(lc_resolve(new_rel)) {
-        merging = true
-    }
-    var files List<str> = lc_subtree_files(p)
-    // 镜像目录（先建——目录面不进回执；合并径免建直入）
-    var subdirs List<str> = []
-    var i int = 0
-    while i < files.len() {
-        var rel str = files[i]
-        var last int = rel.len()
-        var slash int = -1
-        var k int = 0
-        while k < last {
-            var ch str = rel.slice(k, k + 1)
-            if ch == "/" {
-                slash = k
-            }
-            k = k + 1
-        }
-        if slash > 0 {
-            var pdir str = rel.slice(0, slash)
-            var seen bool = false
-            var d2 int = 0
-            while d2 < subdirs.len() {
-                var sd str = subdirs[d2]
-                if sd == pdir {
-                    seen = true
-                }
-                d2 = d2 + 1
-            }
-            if !seen {
-                subdirs.push(pdir)
-            }
-        }
-        i = i + 1
-    }
-    if !merging {
-        fs.create_dir(lc_resolve(new_rel))
-    }
-    var d int = 0
-    while d < subdirs.len() {
-        var sd2 str = subdirs[d]
-        var sdp = util.split_once(sd2, p + "/")
-        var sd_rest str = sd2
-        if sdp.len() == 2 {
-            sd_rest = sdp[1]
-        }
-        fs.create_dir(lc_resolve(wsys.dir_norm(new_rel + "/" + sd_rest)))
-        d = d + 1
-    }
-    // 逐件迁移（walk 序 = 分析序；失败即停——源保留如实 partial）
-    var olds List<str> = []
-    var news List<str> = []
-    var errs List<str> = []
-    var stopped bool = false
-    var j int = 0
-    while j < files.len() {
-        if !stopped {
-            var rel str = files[j]
-            var rp = util.split_once(rel, p + "/")
-            var rest str = rel
-            if rp.len() == 2 {
-                rest = rp[1]
-            }
-            var to_rel str = new_rel + "/" + rest
-            var skip_move bool = false
-            if merging {
-                if File.exists(lc_resolve(to_rel)) {
-                    if st0 == "skip" {
-                        var t1 str = wsys.trash_target(rel)
-                        if t1 == "" {
-                            errs.push("guard-failed:" + rel)
-                            stopped = true
-                        } else {
-                            var ok1 bool = false
-                            try {
-                                ok1 = lc_move(rel, t1)
-                            } catch (e1) {
-                                ok1 = false
-                            }
-                            if ok1 {
-                                olds.push(rel)
-                                news.push(t1)
-                                skip_move = true
-                            } else {
-                                errs.push("divert-failed:" + rel)
-                                stopped = true
-                            }
-                        }
-                    } else {
-                        if st0 == "overwrite" {
-                            var t2 str = wsys.trash_target(to_rel)
-                            if t2 == "" {
-                                errs.push("guard-failed:" + to_rel)
-                                stopped = true
-                            } else {
-                                var ok2 bool = false
-                                try {
-                                    ok2 = lc_move(to_rel, t2)
-                                } catch (e2) {
-                                    ok2 = false
-                                }
-                                if ok2 {
-                                    olds.push(to_rel)
-                                    news.push(t2)
-                                } else {
-                                    errs.push("divert-failed:" + to_rel)
-                                    stopped = true
-                                }
-                            }
-                        } else {
-                            // both 后缀（v1 原样——基线一致下与分析同名）
-                            var drest str = wsys.dir_of(rest)
-                            var fstem str = wsys.stem_of(rest)
-                            if fstem == "" {
-                                errs.push("guard-failed:" + rel)
-                                stopped = true
-                            } else {
-                                var n int = 1
-                                var cand str = drest + fstem + "--1.ad"
-                                while File.exists(lc_resolve(new_rel + "/" + cand)) {
-                                    n = n + 1
-                                    cand = drest + fstem + "--" + n.str() + ".ad"
-                                }
-                                to_rel = new_rel + "/" + cand
-                            }
-                        }
-                    }
-                }
-            }
-            if !stopped {
-                if !skip_move {
-                    var ok3 bool = false
-                    try {
-                        ok3 = lc_move(rel, to_rel)
-                    } catch (e3) {
-                        ok3 = false
-                    }
-                    if ok3 {
-                        olds.push(rel)
-                        news.push(to_rel)
-                    } else {
-                        errs.push("move-failed:" + rel)
-                        stopped = true
-                    }
-                }
-            }
-        }
-        j = j + 1
-    }
-    if stopped {
-        // partial：已完成映射如实；旧目录不清理（源残留可见）
-        return "RC1|partial|" + new_rel + "|" + lc_join_pairs(olds, news) + "|||" + lc_join_items(errs) + "|"
-    }
-    // 全成：旧目录清理（子先父后逆序）+ 复核
-    var k2 int = subdirs.len()
-    while k2 > 0 {
-        k2 = k2 - 1
-        var sd3 str = subdirs[k2]
-        fs.remove_dir(lc_resolve(sd3))
-    }
-    fs.remove_dir(lc_resolve(p))
-    if File.exists(lc_resolve(p)) {
-        return "RC1|partial|" + new_rel + "|" + lc_join_pairs(olds, news) + "|||cleanup-failed:" + p + "|"
-    }
-    return "RC1|ok|" + new_rel + "|" + lc_join_pairs(olds, news) + "||||"
-}
-
-// ===== linkify =====
-
-fn lc_plan_linkify(a str, b str) str {
+fn lc_plan_linkify(a str, b str) Plan {
     var path str = a
     var stem str = b
+    var p Plan = empty_plan()
     if !File.exists(lc_resolve(path)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "source-missing")
     }
     if stem == "" {
-        return "LP1|reject|||||"
+        return lc_reject(p, "invalid-name")
     }
-    var body str = wsys.read_body(path)
-    var parts List<str> = wsys.linkify_split(body, stem)
-    var cnt str = parts[1]
-    if cnt == "0" {
-        // 无可转换处——幂等零变化方案
-        var none2 List<str> = []
-        return "LP1|ok|" + lc_basis(none2) + "||||"
+    var pages = wsys.collect_documents("", 8)
+    var stems List<str> = []
+    var aliases List<str> = []
+    var rels List<str> = []
+    var i int = 0
+    while i < pages.len() {
+        var pg = pages[i]
+        var st str = pg.stem
+        var rl str = pg.rel
+        stems.push(st)
+        rels.push(rl)
+        aliases.push(alias_blob(wsys.doc_aliases(rl)))
+        i = i + 1
     }
-    var fps List<str> = []
-    var f1 str = lc_fp(path)
-    if f1 != "" {
-        fps.push(f1)
+    var cands = lc_candidates(stem, stems, aliases, rels)
+    if cands.len() != 1 {
+        return lc_reject(p, "ambiguous-name")
     }
-    var rews List<str> = []
-    rews.push(path)
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "||" + lc_join_items(rews) + "|"
+    p.edits = lc_mention_edits(path, stem)
+    p.dir = "0"
+    if p.edits != "" {
+        var lines List<str> = p.edits.split("\n")
+        p.dir = lines.len().str()
+    }
+    return lc_finish(p)
 }
 
-fn lc_commit_linkify(a str, b str, basis str) str {
-    var p0 str = a
-    var s0 str = b
-    var bs str = basis
-    var fresh str = lc_plan_linkify(p0, s0)
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
-    }
-    var rewsf str = fseg[5]
-    if rewsf == "" {
-        // 幂等零变化
-        return "RC1|ok|0|||||"
-    }
-    // 基线一致下重算与计划同文——改写 + 读回复核
-    var body str = wsys.read_body(p0)
-    var parts List<str> = wsys.linkify_split(body, s0)
-    var out str = parts[0]
-    var cnt str = parts[1]
-    wsys.write_body(p0, out)
-    var back str = wsys.read_body(p0)
-    if back != out {
-        return "RC1|partial|0||" + p0 + "||rewrite-failed:" + p0 + "|"
-    }
-    return "RC1|ok|" + cnt + "||" + p0 + "|||"
-}
-
-// ===== restore =====
-
-fn lc_plan_restore(a str) str {
+fn lc_plan_restore(a str) Plan {
     var entry str = a
+    var p Plan = empty_plan()
     if !entry.starts_with(".trash/") {
-        return "LP1|reject|||||"
+        return lc_reject(p, "not-in-trash")
     }
     if entry.contains("..") {
-        return "LP1|reject|||||"
-    }
-    if !entry.ends_with(".ad") {
-        return "LP1|reject|||||"
+        return lc_reject(p, "invalid-path")
     }
     if !File.exists(lc_resolve(entry)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "source-missing")
     }
-    var up = util.split_once(entry, ".trash/")
-    if up.len() != 2 {
-        return "LP1|reject|||||"
+    var target str = lc_restore_target(entry)
+    if target == "" {
+        return lc_reject(p, "invalid-name")
     }
-    var under str = up[1]
-    var segs = under.split("/")
-    var fname str = segs[segs.len() - 1]
-    var parts = fname.split(".ad")
-    var base str = parts[0]
-    var stem str = wsys.trash_stem_strip(base)
-    if stem == "" {
-        return "LP1|reject|||||"
-    }
-    var target str = wsys.dir_of(under) + stem + ".ad"
     if File.exists(lc_resolve(target)) {
-        return "LP1|reject|||||"
+        return lc_reject(p, "target-exists")
     }
-    var fps List<str> = []
-    var f1 str = lc_fp(entry)
-    if f1 != "" {
-        fps.push(f1)
-    }
-    var olds List<str> = []
-    var news List<str> = []
-    olds.push(entry)
-    news.push(target)
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|" + lc_join_pairs(olds, news) + "||"
+    p.moves = jadd(p.moves, entry + ">" + target)
+    p.dir = target
+    return lc_finish(p)
 }
 
-fn lc_commit_restore(a str, basis str) str {
-    var e0 str = a
-    var bs str = basis
-    var fresh str = lc_plan_restore(e0)
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
-    }
-    var movesf str = fseg[4]
-    var pairs = movesf.split("*")
-    var pr str = pairs[0]
-    var pp = pr.split(">")
-    var entry str = pp[0]
-    var target str = pp[1]
-    var up = util.split_once(entry, ".trash/")
-    var under str = up[1]
-    var pd str = wsys.dir_of(target)
-    if pd != "" {
-        fs.create_dir(lc_resolve(wsys.dir_norm(pd)))
-    }
-    var ef str = lc_resolve(entry)
-    var tf str = lc_resolve(target)
-    File.write_text(tf, File.read_text(ef))
-    if !File.exists(tf) {
-        return "RC1|partial|" + target + "|||verify-failed:" + target + "||"
-    }
-    fs.delete(ef)
-    if File.exists(ef) {
-        return "RC1|partial|" + target + "|" + entry + ">" + target + "|||delete-failed:" + entry + "|"
-    }
-    return "RC1|ok|" + target + "|" + entry + ">" + target + "||||"
-}
-
-// ===== restore_all =====
-
-fn lc_plan_restore_all() str {
+fn lc_plan_restore_all() Plan {
+    var p Plan = empty_plan()
     var tr List<str> = lc_trash_entries()
-    var fps List<str> = []
-    var olds List<str> = []
-    var news List<str> = []
     var i int = 0
     while i < tr.len() {
         var entry str = tr[i]
         var okp bool = true
-        if !entry.contains("..") {
-            var up = util.split_once(entry, ".trash/")
-            if up.len() == 2 {
-                var under str = up[1]
-                var segs = under.split("/")
-                var fname str = segs[segs.len() - 1]
-                var parts = fname.split(".ad")
-                var base str = parts[0]
-                var stem str = wsys.trash_stem_strip(base)
-                if stem == "" {
-                    okp = false
-                } else {
-                    // 冲突条目同样入方案（整批 schema 完整——前端门覆盖被占用
-                    // 目标；commit 期逐条复核，仍冲突者如实 error 续行）
-                    var target str = wsys.dir_of(under) + stem + ".ad"
-                    olds.push(entry)
-                    news.push(target)
-                    var f1 str = lc_fp(entry)
-                    if f1 != "" {
-                        fps.push(f1)
-                    }
-                }
-            } else {
-                okp = false
-            }
-        } else {
+        if entry.contains("..") {
             okp = false
         }
+        var target str = ""
+        if okp {
+            target = lc_restore_target(entry)
+            if target == "" {
+                okp = false
+            }
+        }
+        if okp {
+            // 冲突条目同样入方案（整批 schema 完整——commit 期逐条复核，
+            // 仍冲突者如实 error 续行）
+            p.moves = jadd(p.moves, entry + ">" + target)
+        }
         i = i + 1
     }
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|" + lc_join_pairs(olds, news) + "||"
+    return lc_finish(p)
 }
 
-fn lc_commit_restore_all(basis str) str {
-    var bs str = basis
-    var fresh str = lc_plan_restore_all()
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
-    }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
-    }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
-    }
-    var movesf str = fseg[4]
-    var olds List<str> = []
-    var news List<str> = []
-    var errs List<str> = []
-    var pairs = movesf.split("*")
+fn lc_plan_purge() Plan {
+    var p Plan = empty_plan()
+    var tr List<str> = lc_trash_entries()
     var i int = 0
-    while i < pairs.len() {
-        if movesf != "" {
-            var pr str = pairs[i]
-            var pp = pr.split(">")
-            var entry str = pp[0]
-            var target str = pp[1]
-            var okr bool = false
-            // 逐条目标冲突复核（批内先恢复者占位 → 后者冲突——如实 error 续行）
-            if !File.exists(lc_resolve(target)) {
-                var up = util.split_once(entry, ".trash/")
-                var under str = up[1]
-                var pd str = wsys.dir_of(target)
-                if pd != "" {
-                    fs.create_dir(lc_resolve(wsys.dir_norm(pd)))
-                }
-                var ef str = lc_resolve(entry)
-                var tf str = lc_resolve(target)
-                File.write_text(tf, File.read_text(ef))
-                if File.exists(tf) {
-                    fs.delete(ef)
-                    if !File.exists(ef) {
-                        okr = true
-                    }
-                }
+    while i < tr.len() {
+        var entry str = tr[i]
+        p.trash = jadd(p.trash, entry + ">")
+        i = i + 1
+    }
+    p.dir = ".trash"
+    return lc_finish(p)
+}
+
+// ===== 执行 =====
+
+/// 按方案把一份文档的精确改动写回：读版本 → 逐条核对旧字节 → 版本化原子
+/// 写 → 整读回与写入内容比对。
+fn lc_apply_file(p Plan, rel str, np str) str {
+    var rel0 str = rel
+    var np0 str = np
+    var full str = lc_resolve(np0)
+    var envr str = fs.versioned_read(full)
+    var env List<str> = envr.split("\n")
+    if env[0] != "ok" {
+        return "read-failed"
+    }
+    var ver str = env[1]
+    var head int = blen(env[0]) + blen(env[1]) + blen(env[2]) + 3
+    var text str = envr.sub(head, blen(envr))
+    var edits = file_edits(p.edits, rel0)
+    var res List<str> = apply_edits(text, edits)
+    if res[1] != "" {
+        return "edit-mismatch"
+    }
+    var wr str = fs.versioned_write(full, ver, res[0], "replace")
+    var w List<str> = wr.split("\n")
+    if w[0] != "saved" {
+        return "write-failed"
+    }
+    if File.read_text(full) != res[0] {
+        return "rewrite-failed"
+    }
+    return ""
+}
+
+fn lc_rc(status str, dir str, moves List<str>, rews List<str>, dels List<str>, errs List<str>, extra str) str {
+    var s0 str = status
+    var d0 str = dir
+    var e0 str = extra
+    return "RC1|" + s0 + "|" + d0 + "|" + lc_join_items(moves) + "|" + lc_join_items(rews) + "|" + lc_join_items(dels) + "|" + lc_join_items(errs) + "|" + e0
+}
+
+/// 提交：回收（先保全覆盖目标）→ 迁移 → 改写 → 清理空目录。回收与迁移
+/// 失败即停（源保留，如实 partial）；改写逐份继续并逐份记错。
+fn lc_execute(p Plan) str {
+    var p0 Plan = p
+    var kind str = p0.kind
+    var errs List<str> = []
+    var dmoves List<str> = []
+    var dtrash List<str> = []
+    var rews List<str> = []
+    if kind == "purge" {
+        var t str = lc_resolve(".trash")
+        if File.exists(t) {
+            fs.remove_dir_all(t)
+            if File.exists(t) {
+                errs.push("purge-failed:.trash")
+                return lc_rc("partial", ".trash", dmoves, rews, jlist(p0.trash), errs, "")
             }
-            if okr {
-                olds.push(entry)
-                news.push(target)
+        }
+        return lc_rc("ok", ".trash", dmoves, rews, jlist(p0.trash), errs, "")
+    }
+    var stop bool = false
+    // A failed move without its verified target in place must not leave
+    // rewritten links pointing at a document that is not there.
+    var broken bool = false
+    var trash List<str> = jlist(p0.trash)
+    var i int = 0
+    while i < trash.len() {
+        if !stop {
+            var tr str = trash[i]
+            var orig str = lc_pair_old(tr)
+            var r str = xfer(orig, lc_pair_new(tr), lc_sha_of(p0, orig))
+            if r == "" {
+                dtrash.push(tr)
             } else {
-                errs.push("restore-rejected:" + entry)
+                errs.push(r + ":" + orig)
+                stop = true
+                broken = !r.starts_with("delete-failed")
             }
         }
         i = i + 1
+    }
+    var lenient bool = false
+    if kind == "restore_all" {
+        lenient = true
+    }
+    var moves List<str> = jlist(p0.moves)
+    var j int = 0
+    while j < moves.len() {
+        if !stop {
+            var mv str = moves[j]
+            var old str = lc_pair_old(mv)
+            var new_rel str = lc_pair_new(mv)
+            var r2 str = xfer(old, new_rel, lc_sha_of(p0, old))
+            if r2 == "" {
+                dmoves.push(mv)
+            } else {
+                if lenient {
+                    errs.push("restore-rejected:" + old)
+                    broken = true
+                } else {
+                    errs.push(r2 + ":" + old)
+                    stop = true
+                    if broken {
+                        broken = true
+                    } else {
+                        broken = !r2.starts_with("delete-failed")
+                    }
+                }
+            }
+        }
+        j = j + 1
+    }
+    var files List<str> = edit_files(p0.edits)
+    if broken {
+        if files.len() > 0 {
+            errs.push("links-deferred:" + files.len().str())
+        }
+        files = []
+    }
+    var k int = 0
+    while k < files.len() {
+        var fe str = files[k]
+        var np str = fe
+        if lc_map_get(moves, fe) != "" {
+            np = lc_map_get(moves, fe)
+        }
+        var r3 str = lc_apply_file(p0, fe, np)
+        if r3 == "" {
+            rews.push(np)
+        } else {
+            errs.push(r3 + ":" + np)
+        }
+        k = k + 1
+    }
+    if !stop {
+        // Deepest directories first (the walk lists a parent before its children).
+        var clean List<str> = jlist(p0.clean)
+        var done List<str> = []
+        var m int = 0
+        while m < clean.len() {
+            var deepest str = ""
+            var best int = -1
+            var q int = 0
+            while q < clean.len() {
+                var cd str = clean[q]
+                if !lc_list_has(done, cd) {
+                    var depth int = cd.split("/").len()
+                    if depth > best {
+                        best = depth
+                        deepest = cd
+                    }
+                }
+                q = q + 1
+            }
+            done.push(deepest)
+            if File.exists(lc_resolve(deepest)) {
+                fs.remove_dir(lc_resolve(deepest))
+            }
+            m = m + 1
+        }
+        if clean.len() > 0 {
+            var top str = clean[clean.len() - 1]
+            if File.exists(lc_resolve(top)) {
+                errs.push("cleanup-failed:" + top)
+            }
+        }
     }
     var status str = "ok"
     if errs.len() > 0 {
         status = "partial"
     }
-    return "RC1|" + status + "||" + lc_join_pairs(olds, news) + "|||" + lc_join_items(errs) + "|"
+    return lc_rc(status, p0.dir, dmoves, rews, dtrash, errs, "")
 }
 
-// ===== purge =====
+fn lc_build(kind str, a str, b str, c str) Plan {
+    var k0 str = kind
+    var a0 str = a
+    var b0 str = b
+    var c0 str = c
+    var p Plan = empty_plan()
+    if k0 == "rename" {
+        p = lc_plan_rename(a0, b0)
+    }
+    if k0 == "move" {
+        p = lc_plan_move(a0, b0)
+    }
+    if k0 == "delete" {
+        p = lc_plan_delete(a0)
+    }
+    if k0 == "deldir" {
+        p = lc_plan_deldir(a0)
+    }
+    if k0 == "rendir" {
+        p = lc_plan_rendir(a0, b0)
+    }
+    if k0 == "movedir" {
+        p = lc_plan_movedir(a0, b0, c0)
+    }
+    if k0 == "linkify" {
+        p = lc_plan_linkify(a0, b0)
+    }
+    if k0 == "restore" {
+        p = lc_plan_restore(a0)
+    }
+    if k0 == "restore_all" {
+        p = lc_plan_restore_all()
+    }
+    if k0 == "purge" {
+        p = lc_plan_purge()
+    }
+    p.kind = k0
+    p.a = a0
+    p.b = b0
+    p.c = c0
+    return p
+}
 
-fn lc_plan_purge() str {
-    var tr List<str> = lc_trash_entries()
-    var fps List<str> = []
-    var dels List<str> = []
+pub fn lc_plan_impl(kind str, a str, b str, c str) str {
+    var k0 str = kind
+    var p Plan = lc_build(k0, a, b, c)
+    if !p.ok {
+        return "LP1|reject|||||" + p.reason
+    }
+    var olds List<str> = []
+    var news List<str> = []
+    var mv List<str> = jlist(p.moves)
     var i int = 0
-    while i < tr.len() {
-        var entry str = tr[i]
-        dels.push(entry + ">")
-        var f1 str = lc_fp(entry)
-        if f1 != "" {
-            fps.push(f1)
-        }
+    while i < mv.len() {
+        olds.push(lc_pair_old(mv[i]))
+        news.push(lc_pair_new(mv[i]))
         i = i + 1
     }
-    return "LP1|ok|" + lc_basis(fps) + "|" + lc_join_items(fps) + "|||" + lc_join_items(dels)
+    var dels List<str> = jlist(p.trash)
+    var rws List<str> = edit_files(p.edits)
+    return "LP1|ok|" + p.basis + "|" + p.fps + "|" + lc_join_pairs(olds, news) + "|" + lc_join_items(rws) + "|" + lc_join_items(dels) + "|"
 }
 
-fn lc_commit_purge(basis str) str {
-    var bs str = basis
-    var fresh str = lc_plan_purge()
-    var fseg = fresh.split("|")
-    if fseg.len() < 2 {
-        return "RC1|stale||||||"
+pub fn lc_commit_impl(kind str, a str, b str, c str, basis str) str {
+    var k0 str = kind
+    var s0 str = basis
+    var none List<str> = []
+    // 重启后未完成的迁移先恢复（只恢复未完成项，不回滚外部改动）。
+    recover_run()
+    var p Plan = lc_build(k0, a, b, c)
+    if !p.ok {
+        return lc_rc("reject", "", none, none, none, none, p.reason)
     }
-    if fseg[1] != "ok" {
-        return "RC1|reject||||||"
+    if p.basis != s0 {
+        return lc_rc("stale", "", none, none, none, none, "")
     }
-    if fseg[2] != bs {
-        return "RC1|stale||||||"
+    return lc_execute(p)
+}
+
+/// 影响面预览：同一份方案，逐行文本。
+pub fn lc_preview_impl(kind str, a str, b str, c str) str {
+    var k0 str = kind
+    var p Plan = lc_build(k0, a, b, c)
+    var rows List<str> = []
+    var st str = "ok"
+    if !p.ok {
+        st = "reject"
     }
-    var t str = lc_resolve(".trash")
-    if File.exists(t) {
-        fs.remove_dir_all(t)
-        if File.exists(t) {
-            return "RC1|partial|.trash||||purge-failed:.trash|"
+    rows.push("S|" + st + "|" + p.reason)
+    var mv List<str> = jlist(p.moves)
+    var i int = 0
+    while i < mv.len() {
+        var m1 str = mv[i]
+        rows.push("M|" + lc_pair_old(m1) + "|" + lc_pair_new(m1))
+        i = i + 1
+    }
+    var tr List<str> = jlist(p.trash)
+    var j int = 0
+    while j < tr.len() {
+        var t1 str = tr[j]
+        rows.push("D|" + lc_pair_old(t1) + "|" + lc_pair_new(t1))
+        j = j + 1
+    }
+    var files List<str> = edit_files(p.edits)
+    var k int = 0
+    while k < files.len() {
+        var fe str = files[k]
+        var eds = file_edits(p.edits, fe)
+        var m int = 0
+        while m < eds.len() {
+            var ed Edit = eds[m]
+            rows.push("E|" + fe + "|" + ed.a0.str() + "|" + ed.b0.str() + "|" + ed.was + "|" + ed.now)
+            m = m + 1
         }
+        k = k + 1
     }
-    // deletes = 计划清单如实回执（目标已不存在——dir=.trash 表整目录清空）
-    var delsf str = fseg[6]
-    return "RC1|ok|.trash|||" + delsf + "||"
+    var probs List<str> = jlist(p.problems)
+    var q int = 0
+    while q < probs.len() {
+        var pr str = probs[q]
+        rows.push("P|" + pr)
+        q = q + 1
+    }
+    var out str = ""
+    var r int = 0
+    while r < rows.len() {
+        if r > 0 {
+            out = out + "\n"
+        }
+        var row str = rows[r]
+        out = out + row
+        r = r + 1
+    }
+    return out
+}
+
+/// 未完成迁移的恢复入口：逐条恢复并回报每条结果（"result|src|dst"）。
+pub fn lc_recover_impl() str {
+    return recover_run()
+}
+
+/// 旧原始接口的受检通道：分析后立即提交（同一套方案、核验与日志）。
+pub fn lc_raw_impl(kind str, a str, b str, c str) str {
+    var k0 str = kind
+    var p Plan = lc_build(k0, a, b, c)
+    var none List<str> = []
+    if !p.ok {
+        return lc_rc("reject", "", none, none, none, none, p.reason)
+    }
+    return lc_execute(p)
 }
 
 // ===== bundle 入口（PLAN-032 T-06 追加；单参形态——VM 跨模块多参调用
-// 槽位覆写实证延伸至 front→back 调用（13-file 组 conflictHold/mvCycleHold
-// + LC3 三弧：kind 残留上一笔操作的值），单参绑定无位序混淆面）。
+// 槽位覆写实证延伸至 front→back 调用，单参绑定无位序混淆面）。
 // bundle 文法："kind|a|b|c"（plan）/ "kind|a|b|c|basis"（commit）——| 为
 // NTFS 文件名非法字符，路径/策略/basis 结构性不含。=====
 
@@ -1524,104 +1852,212 @@ pub fn lc_plan_b_impl(bundle str) str {
     var b0 str = bundle
     var parts = b0.split("|")
     if parts.len() < 4 {
-        return "LP1|reject|||||"
+        return "LP1|reject||||||bad-bundle"
     }
     var k0 str = parts[0]
     var a0 str = parts[1]
-    var b0 str = parts[2]
+    var b1 str = parts[2]
     var c0 str = parts[3]
-    return lc_plan_impl(k0, a0, b0, c0)
+    return lc_plan_impl(k0, a0, b1, c0)
+}
+
+pub fn lc_preview_b_impl(bundle str) str {
+    var b0 str = bundle
+    var parts = b0.split("|")
+    if parts.len() < 4 {
+        return "S|reject|bad-bundle"
+    }
+    var k0 str = parts[0]
+    var a0 str = parts[1]
+    var b1 str = parts[2]
+    var c0 str = parts[3]
+    return lc_preview_impl(k0, a0, b1, c0)
 }
 
 pub fn lc_commit_b_impl(bundle str) str {
     var b0 str = bundle
     var parts = b0.split("|")
-    if parts.len() < 5 {
-        return "RC1|stale||||||"
+    if parts.len() < 4 {
+        return "RC1|stale|||||||bad-bundle"
     }
     var k0 str = parts[0]
     var a0 str = parts[1]
-    var b0 str = parts[2]
+    var b1 str = parts[2]
     var c0 str = parts[3]
-    var s0 str = parts[4]
-    return lc_commit_impl(k0, a0, b0, c0, s0)
+    var s0 str = ""
+    if parts.len() >= 5 {
+        c0 = parts[3]
+        s0 = parts[4]
+    } else {
+        // 无参操作（restore_all / purge）的 "k|||basis" 形态：末段是基线。
+        if lc_is_basis(c0) {
+            s0 = c0
+            c0 = ""
+        } else {
+            return "RC1|stale|||||||bad-bundle"
+        }
+    }
+    return lc_commit_impl(k0, a0, b1, c0, s0)
 }
 
-// ===== 契约入口（api 直调；参数入口快照——T-01 硬纪律）=====
-
-pub fn lc_plan_impl(kind str, a str, b str, c str) str {
-    var k0 str = kind
-    var a0 str = a
-    var b0 str = b
-    var c0 str = c
-    if k0 == "rename" {
-        return lc_plan_rename(a0, b0)
+/// 基线串形："F<数量>*…"（见 lc_basis）。
+fn lc_is_basis(t str) bool {
+    var t0 str = t
+    if !t0.starts_with("F") {
+        return false
     }
-    if k0 == "move" {
-        return lc_plan_move(a0, b0)
+    if !t0.contains("*") {
+        return false
     }
-    if k0 == "delete" {
-        return lc_plan_delete(a0)
-    }
-    if k0 == "deldir" {
-        return lc_plan_deldir(a0)
-    }
-    if k0 == "rendir" {
-        return lc_plan_rendir(a0, b0)
-    }
-    if k0 == "movedir" {
-        return lc_plan_movedir(a0, b0, c0)
-    }
-    if k0 == "linkify" {
-        return lc_plan_linkify(a0, b0)
-    }
-    if k0 == "restore" {
-        return lc_plan_restore(a0)
-    }
-    if k0 == "restore_all" {
-        return lc_plan_restore_all()
-    }
-    if k0 == "purge" {
-        return lc_plan_purge()
-    }
-    return "LP1|reject|||||"
+    var head str = t0.split("*")[0]
+    return blen(head) > 1
 }
 
-pub fn lc_commit_impl(kind str, a str, b str, c str, basis str) str {
+// ===== 旧原始接口的受检适配（PLAN-047：旧 API 不能绕开受检提交）=====
+// 旧端点签名与返回契约不变（成功 = 路径/计数，拒绝 = ""），执行面改为
+// 分析后立即走同一套受检提交。
+
+fn lc_json_esc(s str) str {
+    var s0 str = s
+    var r str = s0.replace("\\", "\\\\")
+    return r.replace("\"", "\\\"")
+}
+
+fn lc_raw_ok(kind str, a str, b str, c str) str {
     var k0 str = kind
-    var a0 str = a
-    var b0 str = b
-    var c0 str = c
-    var s0 str = basis
-    if k0 == "rename" {
-        return lc_commit_rename(a0, b0, s0)
+    var rc str = lc_raw_impl(k0, a, b, c)
+    var segs = rc.split("|")
+    if segs[1] != "ok" {
+        return ""
     }
-    if k0 == "move" {
-        return lc_commit_move(a0, b0, s0)
+    return rc
+}
+
+pub fn lc_raw_delete(path str) str {
+    var p0 str = path
+    var rc str = lc_raw_ok("delete", p0, "", "")
+    if rc == "" {
+        return ""
     }
-    if k0 == "delete" {
-        return lc_commit_delete(a0, s0)
+    return p0
+}
+
+pub fn lc_raw_rename(old_path str, new_name str) str {
+    var o0 str = old_path
+    var n0 str = new_name
+    var rc str = lc_raw_ok("rename", o0, n0, "")
+    if rc == "" {
+        return ""
     }
-    if k0 == "deldir" {
-        return lc_commit_deldir(a0, s0)
+    var segs = rc.split("|")
+    return segs[2]
+}
+
+pub fn lc_raw_move(path str, dir str) str {
+    var p0 str = path
+    var d0 str = dir
+    var rc str = lc_raw_ok("move", p0, d0, "")
+    if rc == "" {
+        return ""
     }
-    if k0 == "rendir" {
-        return lc_commit_rendir(a0, b0, s0)
+    var segs = rc.split("|")
+    return segs[2]
+}
+
+pub fn lc_raw_delete_dir(path str) str {
+    var p0 str = path
+    var rc str = lc_raw_ok("deldir", p0, "", "")
+    if rc == "" {
+        return ""
     }
-    if k0 == "movedir" {
-        return lc_commit_movedir(a0, b0, c0, s0)
+    var segs = rc.split("|")
+    return segs[2]
+}
+
+pub fn lc_raw_rename_dir(path str, new_name str) str {
+    var p0 str = path
+    var n0 str = new_name
+    var rc str = lc_raw_ok("rendir", p0, n0, "")
+    if rc == "" {
+        return ""
     }
-    if k0 == "linkify" {
-        return lc_commit_linkify(a0, b0, s0)
+    var segs = rc.split("|")
+    return segs[2]
+}
+
+/// 旧 move_dir 返回形：{"dir":D,"moves":[["old","new"],…]}（迁移对与
+/// 回收对同列）。旧 `merge` 布尔不再决定行为：目标已存在时策略必须明确。
+pub fn lc_raw_move_dir(path str, new_parent str, strategy str) str {
+    var p0 str = path
+    var n0 str = new_parent
+    var s0 str = strategy
+    var rc str = lc_raw_ok("movedir", p0, n0, s0)
+    if rc == "" {
+        return ""
     }
-    if k0 == "restore" {
-        return lc_commit_restore(a0, s0)
+    var segs = rc.split("|")
+    var out str = "{\"dir\":\"" + lc_json_esc(segs[2]) + "\",\"moves\":["
+    var m int = 0
+    var lists List<str> = []
+    lists.push(segs[3])
+    lists.push(segs[5])
+    var li int = 0
+    while li < lists.len() {
+        var field str = lists[li]
+        if field != "" {
+            var pairs = field.split("*")
+            var q int = 0
+            while q < pairs.len() {
+                var pr str = pairs[q]
+                var pp = pr.split(">")
+                if pp.len() == 2 {
+                    if pp[1] != "" {
+                        if m > 0 {
+                            out = out + ","
+                        }
+                        out = out + "[\"" + lc_json_esc(pp[0]) + "\",\"" + lc_json_esc(pp[1]) + "\"]"
+                        m = m + 1
+                    }
+                }
+                q = q + 1
+            }
+        }
+        li = li + 1
     }
-    if k0 == "restore_all" {
-        return lc_commit_restore_all(s0)
+    return out + "]}"
+}
+
+/// 旧 linkify 返回形：改写处数（"0" = 无可转换处；"" = 拒）。
+pub fn lc_raw_linkify(path str, stem str) str {
+    var p0 str = path
+    var s0 str = stem
+    var rc str = lc_raw_ok("linkify", p0, s0, "")
+    if rc == "" {
+        return ""
     }
-    if k0 == "purge" {
-        return lc_commit_purge(s0)
+    var segs = rc.split("|")
+    return segs[2]
+}
+
+pub fn lc_raw_restore(entry str) str {
+    var e0 str = entry
+    var rc str = lc_raw_ok("restore", e0, "", "")
+    if rc == "" {
+        return ""
     }
-    return "RC1|reject||||||"
+    var segs = rc.split("|")
+    return segs[2]
+}
+
+pub fn lc_raw_purge() str {
+    var rc str = lc_raw_ok("purge", "", "", "")
+    if rc == "" {
+        return ""
+    }
+    return "ok"
+}
+
+/// A fresh plan record with every field cleared.
+pub fn plan_new() Plan {
+    return Plan { ok: true, reason: "", kind: "", a: "", b: "", c: "", dir: "", basis: "", fps: "", moves: "", trash: "", edits: "", clean: "", problems: "" }
 }

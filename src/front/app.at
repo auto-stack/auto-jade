@@ -35,7 +35,7 @@ use bps.navigation.filetree.tree_icon: TreeIcon
 // themes` 声明使包可解析，本 use 把包内 pub 主题收进收集链；无此行 themes
 // 树不注册，design.theme/follow 宿主候选都会在 C-11 未注册拒绝）。
 use themes.themes: Auto
-use back.api: tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_source, read_source_versioned, lc_plan_b, lc_commit_b, resolve_wiki_link, create_document
+use back.api: lc_impact_b, lc_recover, tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_source, read_source_versioned, lc_plan_b, lc_commit_b, resolve_wiki_link, create_document
 
 style warn_label = "text-[12px] text-amber-400 mr-1"
 
@@ -1442,6 +1442,75 @@ fn orphan_rows_of(pages List) List {
     return out
 }
 
+// 影响面记录（lc_impact_b 行集："S|status|reason"、"M|old|new"、
+// "D|old|trash"、"E|file|start|end|old|new"、"P|problem"）→ 展示行
+// （label 预拼供视图直读；未知行型原样显示）。
+fn lc_impact_rows_of(text str) List {
+    var out List = []
+    if text == "" {
+        return out
+    }
+    var lines = text.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        if ln != "" {
+            var f = ln.split("|")
+            var k str = f[0]
+            if k == "S" {
+                if f.len() >= 3 {
+                    var st str = f[1]
+                    var rs str = f[2]
+                    if st == "ok" {
+                        out.push({ label: "方案可行" })
+                    } else {
+                        out.push({ label: "方案被拒绝：" + rs })
+                    }
+                }
+            } else {
+                if k == "M" {
+                    var o1 str = f[1]
+                    var n1 str = f[2]
+                    out.push({ label: "移动：" + o1 + " → " + n1 })
+                } else {
+                    if k == "D" {
+                        var o2 str = f[1]
+                        out.push({ label: "移入回收站：" + o2 })
+                    } else {
+                        if k == "E" {
+                            var fl str = f[1]
+                            var o3 str = f[4]
+                            var n3 str = f[5]
+                            out.push({ label: "改写链接：" + fl + "「" + o3 + "」→「" + n3 + "」" })
+                        } else {
+                            out.push({ label: "问题：" + ln })
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// 影响面预览弹层摘要与可确认位（PLAN-047 T-02；模块纯函数——computed
+/// 委托，trash_purge_desc_of 同族形态）。
+/// 摘要：操作类型 + 条目数；预览后文件有变化时前置提示。
+fn lc_impact_desc_of(text str, kind str, changed bool) str {
+    var cnt int = lc_impact_rows_of(text).len()
+    var head str = "将执行 " + kind + "（影响 " + cnt.str() + " 项）"
+    if changed {
+        head = "文件在预览之后有变化——以下是重新分析的影响面。" + head
+    }
+    return head
+}
+
+/// 预览可确认（方案行 S|ok）；拒绝态只可取消。
+fn lc_impact_ok_of(text str) bool {
+    return text.starts_with("S|ok")
+}
+
 /// 清空回收站强确认文案（PLAN-016 T-02；M 本地派生——trash_rows 现算
 /// 长度。⚠ 模块纯函数形态（computed 委托——deldir_files_preview 同族；
 /// T-02 实勘：computed 表达式内联 `+` 串接不发射——vm 快照描述节点缺
@@ -1781,6 +1850,10 @@ widget App {
         // 清空回收站强确认文案（PLAN-016；M 本地派生——trash_purge_desc_
         // of 模块纯函数委托，computed 不入 dump）。
         trash_purge_desc => trash_purge_desc_of(.trash_rows)
+        // 影响面预览弹层摘要/可确认位（PLAN-047 T-02；模块纯函数委托——
+        // trash_purge_desc 同族形态）。
+        lc_impact_desc => lc_impact_desc_of(.store.lc_impact_text, .store.lc_kind, .store.lc_impact_changed)
+        lc_impact_ok => lc_impact_ok_of(.store.lc_impact_text)
         // 移动目录弹层·目标同名预览行（PLAN-019 T-02；本地派生零 fetch
         // ——movedir_preview_text 纯函数委托；D-28② 规避在册形态）。
         movedir_preview => movedir_preview_text(.ft_nodes, .movedir_src, .movedir_dst)
@@ -3043,6 +3116,29 @@ widget App {
                 }
             }
 
+            // —— 影响面预览确认弹层（PLAN-047 T-02）：受检流在提交前列出
+            // 后端算出的移动对、回收对、链接改写与问题；确认才提交（入口重
+            // 入并复核基线），取消 = 零提交。拒绝态无确认钮。裸 text 节点
+            // （computed 插值描述位不渲染——014 同款规避）。
+            alert-dialog (open: .store.lc_impact_open) {
+                alert-dialog-content {
+                    alert-dialog-header {
+                        alert-dialog-title "确认文件操作的影响"
+                        alert-dialog-description "只改写下面列出的地址；代码、转义与未列出的文档保持不变。"
+                    }
+                    text .lc_impact_desc { style: "text-[12px] text-muted-foreground px-1" }
+                    for r in .store.lc_impact_rows {
+                        text r.label { style: "text-[12px] text-muted-foreground px-1" }
+                    }
+                    alert-dialog-footer {
+                        alert-dialog-cancel "取消" { onclick: .LcImpactCancel }
+                        if .lc_impact_ok {
+                            alert-dialog-action "确认执行" { onclick: .LcImpactGo }
+                        }
+                    }
+                }
+            }
+
             // —— 编辑命令说明（PLAN-035；alert-dialog 在册族新实例——
             // 单「关闭」钮，lc_block 同形）：六宿主编辑命令当前无执行桥
             // （034 SD-01 在录），菜单入口与旧 ID 直派共口开此说明。文案
@@ -3098,6 +3194,9 @@ widget App {
             // try/catch backend-offline 不炸 boot）→ 行集 + 来源实读状态；
             // 有待恢复项自动开面板（关闭不丢记录——RecoverOpen 可重开）。
             .RecoverReload()
+            // —— 未完成迁移恢复（PLAN-047 T-03）：上次会话中断留下的迁移
+            // 按操作日志续完（后端缺席容错——不炸 boot）。
+            .LcRecoverRun()
         }
 
         // —— recents 持久化共享口（PLAN-021；SD-2101 保存半——变更即存，
@@ -3332,6 +3431,74 @@ widget App {
         .ReloadCancel -> { store.ReloadCancel() }
         .ReloadDiscard -> { store.ReloadDiscard() }
         .LcBlockCancel -> { store.LcBlockCancel() }
+        .LcImpactCancel -> { store.LcImpactCancel() }
+
+        // —— 影响面预览确认（PLAN-047 T-02）：确认 = 记确认位后按操作类型重入
+        // 原入口（入口重新走 plan → 门 → 漂移；基线与预览一致才提交）。
+        // 拒绝态预览只可取消。----
+        .LcImpactGo -> {
+            if .lc_impact_ok {
+                var k str = .store.lc_kind
+                store.LcImpactConfirm()
+                if k == "rename" {
+                    .RenameGo()
+                }
+                if k == "move" {
+                    .MoveGo()
+                }
+                if k == "delete" {
+                    .DeleteGo()
+                }
+                if k == "deldir" {
+                    .DelDirGo()
+                }
+                if k == "rendir" {
+                    .RenDirGo()
+                }
+                if k == "movedir" {
+                    .MoveDirExec()
+                }
+                if k == "linkify" {
+                    .LinkifyGo(.store.lc_a)
+                }
+                if k == "restore" {
+                    .TrashRestore(.store.lc_a)
+                }
+                if k == "restore_all" {
+                    .TrashRestoreAll()
+                }
+                if k == "purge" {
+                    .TrashPurgeGo()
+                }
+            }
+        }
+
+        // —— 未完成迁移恢复（PLAN-047 T-03）：启动时一次；回执为 partial 时
+        // 再跑一次（后端按操作日志续完未完成项——只删除已有核验副本的
+        // 源，不回滚外部改动；结果行落控制台，有动作即刷新树与索引）。
+        .LcAfterCommit -> {
+            if .store.lc_status == "partial" {
+                .LcRecoverRun()
+            }
+        }
+        .LcRecoverRun -> {
+            var rec str = ""
+            var rok bool = true
+            try {
+                rec = lc_recover().wait
+            } catch (e) {
+                rok = false
+            }
+            if !rok {
+                console_log("lc-recover: unavailable")
+            }
+            if rec != "" {
+                console_log("lc-recover: " + rec.replace("\n", " ; "))
+                .TreeRefresh()
+                .TagsRefresh()
+                .LinksRefreshOf(.store.active_path)
+            }
+        }
 
         // —— 生命周期受检执行（PLAN-032 T-04；架构 = App 发起全部 fetch、
         // store 同步策略机——032-lifecycle-protocol §4）：plan fetch →
@@ -3608,19 +3775,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+         // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+         if .store.lc_verdict == "reject" {
+             var rwhy str = ""
+             var rparts = lr.split("|")
+             var rlast str = rparts[rparts.len() - 1]
+             rwhy = rlast
+             store.LcImpact("S|reject|" + rwhy)
+         }
          if .store.lc_verdict == "ok" {
-             var lbasis str = .store.lc_basis
-             var lcr str = ""
-             var lcok bool = true
-             try {
-                 lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-             } catch (e11) {
-                 lcok = false
+             // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+             // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+             // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+             var show_imp bool = true
+             if .store.lc_confirmed {
+                 if .store.lc_basis == .store.lc_prev_basis {
+                     show_imp = false
+                 }
              }
-             if !lcok {
-                 lcr = ""
+             if show_imp {
+                 var limp str = ""
+                 if .store.lc_confirmed {
+                     store.LcImpactChanged()
+                 }
+                 try {
+                     limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+                 } catch (eimp) {
+                     limp = "S|reject|preview-unavailable"
+                 }
+                 store.LcImpact(limp)
              }
-             store.LcResolve(lcr)
+         }
+         if .store.lc_confirmed {
+             if .store.lc_verdict == "ok" {
+                 var lbasis str = .store.lc_basis
+                 var lcr str = ""
+                 var lcok bool = true
+                 try {
+                     lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+                 } catch (e11) {
+                     lcok = false
+                 }
+                 if !lcok {
+                     lcr = ""
+                 }
+                 store.LcResolve(lcr)
+                 .LcAfterCommit()
+             }
          }
      }
                     if .store.lc_status == "ok" {
@@ -4654,19 +4855,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+        // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+        if .store.lc_verdict == "reject" {
+            var rwhy str = ""
+            var rparts = lr.split("|")
+            var rlast str = rparts[rparts.len() - 1]
+            rwhy = rlast
+            store.LcImpact("S|reject|" + rwhy)
+        }
         if .store.lc_verdict == "ok" {
-            var lbasis str = .store.lc_basis
-            var lcr str = ""
-            var lcok bool = true
-            try {
-                lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-            } catch (e11) {
-                lcok = false
+            // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+            // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+            // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+            var show_imp bool = true
+            if .store.lc_confirmed {
+                if .store.lc_basis == .store.lc_prev_basis {
+                    show_imp = false
+                }
             }
-            if !lcok {
-                lcr = ""
+            if show_imp {
+                var limp str = ""
+                if .store.lc_confirmed {
+                    store.LcImpactChanged()
+                }
+                try {
+                    limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+                } catch (eimp) {
+                    limp = "S|reject|preview-unavailable"
+                }
+                store.LcImpact(limp)
             }
-            store.LcResolve(lcr)
+        }
+        if .store.lc_confirmed {
+            if .store.lc_verdict == "ok" {
+                var lbasis str = .store.lc_basis
+                var lcr str = ""
+                var lcok bool = true
+                try {
+                    lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+                } catch (e11) {
+                    lcok = false
+                }
+                if !lcok {
+                    lcr = ""
+                }
+                store.LcResolve(lcr)
+                .LcAfterCommit()
+            }
         }
     }
                 if .store.lc_status == "ok" {
@@ -4792,19 +5027,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+        // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+        if .store.lc_verdict == "reject" {
+            var rwhy str = ""
+            var rparts = lr.split("|")
+            var rlast str = rparts[rparts.len() - 1]
+            rwhy = rlast
+            store.LcImpact("S|reject|" + rwhy)
+        }
         if .store.lc_verdict == "ok" {
-            var lbasis str = .store.lc_basis
-            var lcr str = ""
-            var lcok bool = true
-            try {
-                lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-            } catch (e11) {
-                lcok = false
+            // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+            // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+            // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+            var show_imp bool = true
+            if .store.lc_confirmed {
+                if .store.lc_basis == .store.lc_prev_basis {
+                    show_imp = false
+                }
             }
-            if !lcok {
-                lcr = ""
+            if show_imp {
+                var limp str = ""
+                if .store.lc_confirmed {
+                    store.LcImpactChanged()
+                }
+                try {
+                    limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+                } catch (eimp) {
+                    limp = "S|reject|preview-unavailable"
+                }
+                store.LcImpact(limp)
             }
-            store.LcResolve(lcr)
+        }
+        if .store.lc_confirmed {
+            if .store.lc_verdict == "ok" {
+                var lbasis str = .store.lc_basis
+                var lcr str = ""
+                var lcok bool = true
+                try {
+                    lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+                } catch (e11) {
+                    lcok = false
+                }
+                if !lcok {
+                    lcr = ""
+                }
+                store.LcResolve(lcr)
+                .LcAfterCommit()
+            }
         }
     }
                 if .store.lc_status == "ok" {
@@ -5037,19 +5306,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+        // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+        if .store.lc_verdict == "reject" {
+            var rwhy str = ""
+            var rparts = lr.split("|")
+            var rlast str = rparts[rparts.len() - 1]
+            rwhy = rlast
+            store.LcImpact("S|reject|" + rwhy)
+        }
         if .store.lc_verdict == "ok" {
-            var lbasis str = .store.lc_basis
-            var lcr str = ""
-            var lcok bool = true
-            try {
-                lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-            } catch (e11) {
-                lcok = false
+            // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+            // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+            // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+            var show_imp bool = true
+            if .store.lc_confirmed {
+                if .store.lc_basis == .store.lc_prev_basis {
+                    show_imp = false
+                }
             }
-            if !lcok {
-                lcr = ""
+            if show_imp {
+                var limp str = ""
+                if .store.lc_confirmed {
+                    store.LcImpactChanged()
+                }
+                try {
+                    limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+                } catch (eimp) {
+                    limp = "S|reject|preview-unavailable"
+                }
+                store.LcImpact(limp)
             }
-            store.LcResolve(lcr)
+        }
+        if .store.lc_confirmed {
+            if .store.lc_verdict == "ok" {
+                var lbasis str = .store.lc_basis
+                var lcr str = ""
+                var lcok bool = true
+                try {
+                    lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+                } catch (e11) {
+                    lcok = false
+                }
+                if !lcok {
+                    lcr = ""
+                }
+                store.LcResolve(lcr)
+                .LcAfterCommit()
+            }
         }
     }
                 if .store.lc_status == "ok" {
@@ -5138,19 +5441,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+        // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+        if .store.lc_verdict == "reject" {
+            var rwhy str = ""
+            var rparts = lr.split("|")
+            var rlast str = rparts[rparts.len() - 1]
+            rwhy = rlast
+            store.LcImpact("S|reject|" + rwhy)
+        }
         if .store.lc_verdict == "ok" {
-            var lbasis str = .store.lc_basis
-            var lcr str = ""
-            var lcok bool = true
-            try {
-                lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-            } catch (e11) {
-                lcok = false
+            // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+            // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+            // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+            var show_imp bool = true
+            if .store.lc_confirmed {
+                if .store.lc_basis == .store.lc_prev_basis {
+                    show_imp = false
+                }
             }
-            if !lcok {
-                lcr = ""
+            if show_imp {
+                var limp str = ""
+                if .store.lc_confirmed {
+                    store.LcImpactChanged()
+                }
+                try {
+                    limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+                } catch (eimp) {
+                    limp = "S|reject|preview-unavailable"
+                }
+                store.LcImpact(limp)
             }
-            store.LcResolve(lcr)
+        }
+        if .store.lc_confirmed {
+            if .store.lc_verdict == "ok" {
+                var lbasis str = .store.lc_basis
+                var lcr str = ""
+                var lcok bool = true
+                try {
+                    lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+                } catch (e11) {
+                    lcok = false
+                }
+                if !lcok {
+                    lcr = ""
+                }
+                store.LcResolve(lcr)
+                .LcAfterCommit()
+            }
         }
     }
                 if .store.lc_status == "ok" {
@@ -5248,19 +5585,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+         // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+         if .store.lc_verdict == "reject" {
+             var rwhy str = ""
+             var rparts = lr.split("|")
+             var rlast str = rparts[rparts.len() - 1]
+             rwhy = rlast
+             store.LcImpact("S|reject|" + rwhy)
+         }
          if .store.lc_verdict == "ok" {
-             var lbasis str = .store.lc_basis
-             var lcr str = ""
-             var lcok bool = true
-             try {
-                 lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-             } catch (e11) {
-                 lcok = false
+             // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+             // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+             // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+             var show_imp bool = true
+             if .store.lc_confirmed {
+                 if .store.lc_basis == .store.lc_prev_basis {
+                     show_imp = false
+                 }
              }
-             if !lcok {
-                 lcr = ""
+             if show_imp {
+                 var limp str = ""
+                 if .store.lc_confirmed {
+                     store.LcImpactChanged()
+                 }
+                 try {
+                     limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+                 } catch (eimp) {
+                     limp = "S|reject|preview-unavailable"
+                 }
+                 store.LcImpact(limp)
              }
-             store.LcResolve(lcr)
+         }
+         if .store.lc_confirmed {
+             if .store.lc_verdict == "ok" {
+                 var lbasis str = .store.lc_basis
+                 var lcr str = ""
+                 var lcok bool = true
+                 try {
+                     lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+                 } catch (e11) {
+                     lcok = false
+                 }
+                 if !lcok {
+                     lcr = ""
+                 }
+                 store.LcResolve(lcr)
+                 .LcAfterCommit()
+             }
          }
      }
                     if .store.lc_status == "ok" {
@@ -5397,19 +5768,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+        // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+        if .store.lc_verdict == "reject" {
+            var rwhy str = ""
+            var rparts = lr.split("|")
+            var rlast str = rparts[rparts.len() - 1]
+            rwhy = rlast
+            store.LcImpact("S|reject|" + rwhy)
+        }
         if .store.lc_verdict == "ok" {
-            var lbasis str = .store.lc_basis
-            var lcr str = ""
-            var lcok bool = true
-            try {
-                lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-            } catch (e11) {
-                lcok = false
+            // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+            // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+            // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+            var show_imp bool = true
+            if .store.lc_confirmed {
+                if .store.lc_basis == .store.lc_prev_basis {
+                    show_imp = false
+                }
             }
-            if !lcok {
-                lcr = ""
+            if show_imp {
+                var limp str = ""
+                if .store.lc_confirmed {
+                    store.LcImpactChanged()
+                }
+                try {
+                    limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+                } catch (eimp) {
+                    limp = "S|reject|preview-unavailable"
+                }
+                store.LcImpact(limp)
             }
-            store.LcResolve(lcr)
+        }
+        if .store.lc_confirmed {
+            if .store.lc_verdict == "ok" {
+                var lbasis str = .store.lc_basis
+                var lcr str = ""
+                var lcok bool = true
+                try {
+                    lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+                } catch (e11) {
+                    lcok = false
+                }
+                if !lcok {
+                    lcr = ""
+                }
+                store.LcResolve(lcr)
+                .LcAfterCommit()
+            }
         }
     }
                 if .store.lc_status == "ok" {
@@ -5494,19 +5899,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+        // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+        if .store.lc_verdict == "reject" {
+            var rwhy str = ""
+            var rparts = lr.split("|")
+            var rlast str = rparts[rparts.len() - 1]
+            rwhy = rlast
+            store.LcImpact("S|reject|" + rwhy)
+        }
         if .store.lc_verdict == "ok" {
-            var lbasis str = .store.lc_basis
-            var lcr str = ""
-            var lcok bool = true
-            try {
-                lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-            } catch (e11) {
-                lcok = false
+            // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+            // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+            // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+            var show_imp bool = true
+            if .store.lc_confirmed {
+                if .store.lc_basis == .store.lc_prev_basis {
+                    show_imp = false
+                }
             }
-            if !lcok {
-                lcr = ""
+            if show_imp {
+                var limp str = ""
+                if .store.lc_confirmed {
+                    store.LcImpactChanged()
+                }
+                try {
+                    limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+                } catch (eimp) {
+                    limp = "S|reject|preview-unavailable"
+                }
+                store.LcImpact(limp)
             }
-            store.LcResolve(lcr)
+        }
+        if .store.lc_confirmed {
+            if .store.lc_verdict == "ok" {
+                var lbasis str = .store.lc_basis
+                var lcr str = ""
+                var lcok bool = true
+                try {
+                    lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+                } catch (e11) {
+                    lcok = false
+                }
+                if !lcok {
+                    lcr = ""
+                }
+                store.LcResolve(lcr)
+                .LcAfterCommit()
+            }
         }
     }
                 if .store.lc_status == "ok" {
@@ -5577,19 +6016,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+       // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+       if .store.lc_verdict == "reject" {
+           var rwhy str = ""
+           var rparts = lr.split("|")
+           var rlast str = rparts[rparts.len() - 1]
+           rwhy = rlast
+           store.LcImpact("S|reject|" + rwhy)
+       }
        if .store.lc_verdict == "ok" {
-           var lbasis str = .store.lc_basis
-           var lcr str = ""
-           var lcok bool = true
-           try {
-               lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-           } catch (e11) {
-               lcok = false
+           // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+           // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+           // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+           var show_imp bool = true
+           if .store.lc_confirmed {
+               if .store.lc_basis == .store.lc_prev_basis {
+                   show_imp = false
+               }
            }
-           if !lcok {
-               lcr = ""
+           if show_imp {
+               var limp str = ""
+               if .store.lc_confirmed {
+                   store.LcImpactChanged()
+               }
+               try {
+                   limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+               } catch (eimp) {
+                   limp = "S|reject|preview-unavailable"
+               }
+               store.LcImpact(limp)
            }
-           store.LcResolve(lcr)
+       }
+       if .store.lc_confirmed {
+           if .store.lc_verdict == "ok" {
+               var lbasis str = .store.lc_basis
+               var lcr str = ""
+               var lcok bool = true
+               try {
+                   lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+               } catch (e11) {
+                   lcok = false
+               }
+               if !lcok {
+                   lcr = ""
+               }
+               store.LcResolve(lcr)
+               .LcAfterCommit()
+           }
        }
    }
             if .store.lc_status == "ok" {
@@ -5678,19 +6151,53 @@ widget App {
                 store.LcDrift(cbody)
             }
         }
+       // 被拒方案（PLAN-047）：原因进影响面弹层（无确认钮）——不再静默留置弹层。
+       if .store.lc_verdict == "reject" {
+           var rwhy str = ""
+           var rparts = lr.split("|")
+           var rlast str = rparts[rparts.len() - 1]
+           rwhy = rlast
+           store.LcImpact("S|reject|" + rwhy)
+       }
        if .store.lc_verdict == "ok" {
-           var lbasis str = .store.lc_basis
-           var lcr str = ""
-           var lcok bool = true
-           try {
-               lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
-           } catch (e11) {
-               lcok = false
+           // 影响面预览确认步（PLAN-047 T-02）：先看后端算出的移动对、回收对、
+           // 链接改写与问题，确认后入口重入；重入分析的基线与预览时不一致即
+           // 重新预览（不沿用旧预览、不盲写）。取消 = 零提交。
+           var show_imp bool = true
+           if .store.lc_confirmed {
+               if .store.lc_basis == .store.lc_prev_basis {
+                   show_imp = false
+               }
            }
-           if !lcok {
-               lcr = ""
+           if show_imp {
+               var limp str = ""
+               if .store.lc_confirmed {
+                   store.LcImpactChanged()
+               }
+               try {
+                   limp = lc_impact_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c).wait
+               } catch (eimp) {
+                   limp = "S|reject|preview-unavailable"
+               }
+               store.LcImpact(limp)
            }
-           store.LcResolve(lcr)
+       }
+       if .store.lc_confirmed {
+           if .store.lc_verdict == "ok" {
+               var lbasis str = .store.lc_basis
+               var lcr str = ""
+               var lcok bool = true
+               try {
+                   lcr = lc_commit_b(.store.lc_kind + "|" + .store.lc_a + "|" + .store.lc_b + "|" + .store.lc_c + "|" + .store.lc_basis).wait
+               } catch (e11) {
+                   lcok = false
+               }
+               if !lcok {
+                   lcr = ""
+               }
+               store.LcResolve(lcr)
+               .LcAfterCommit()
+           }
        }
    }
             if .store.lc_status == "ok" {

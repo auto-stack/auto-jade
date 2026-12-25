@@ -1,0 +1,323 @@
+// back/xfer.at — PLAN-047 verified file transfers with an operation journal.
+//
+// Every lifecycle move, delete-to-trash and restore goes through `xfer`:
+// the intent is journaled before the first write, the copy is read back and
+// compared in full, the source is confirmed unchanged, and only then is the
+// source deleted. Failures are returned by name; the source is never
+// removed before the target is verified. Platform primitives here fail
+// silently (rename/write/delete), so every step is checked by reading back.
+//
+// Journal: one record per transfer in `<workspace>/.auto-jade/lc/<n>.rec`
+// with the lines src / dst / sha. A record is removed when the transfer is
+// complete. `recover` resumes what an interrupted run left behind and never
+// writes to a target: it only deletes a source whose verified copy exists.
+//
+// Fault injection for tests (environment AUTO_JADE_LC_FAULT): no-rename
+// (force the copy path), copy-flip (same size, wrong bytes), write-full
+// (short write), delete-fail (source survives), crash (pause between the
+// verified copy and the source deletion for AUTO_JADE_LC_PAUSE_MS whole
+// seconds; the test kills the process meanwhile).
+
+use util
+use wsys: resolve_path, dir_of
+
+fn journal_files() List<str> {
+    var out List<str> = []
+    var dir str = journal_dir()
+    if !fs.is_dir(dir) {
+        return out
+    }
+    var names = fs.dir_names(dir)
+    var i int = 0
+    while i < names.len() {
+        var nm str = names[i]
+        if nm.ends_with(".rec") {
+            out.push(dir + "/" + nm)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+
+/// Pause (ms) between the verified copy and the source deletion; a test
+/// kills the process during the pause to imitate a crash.
+fn pause_ms() int {
+    return util.parse_int(Env.get("AUTO_JADE_LC_PAUSE_MS"))
+}
+
+fn fault() str {
+    return Env.get("AUTO_JADE_LC_FAULT")
+}
+
+/// The fault string is a comma-separated token list.
+fn fault_on(token str) bool {
+    var f str = fault()
+    var parts = f.split(",")
+    var i int = 0
+    while i < parts.len() {
+        var p str = parts[i]
+        if p == token {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn journal_dir() str {
+    return resolve_path(".auto-jade/lc")
+}
+
+fn journal_path(n int) str {
+    return journal_dir() + "/" + n.str() + ".rec"
+}
+
+fn journal_free() int {
+    var n int = 1
+    while File.exists(journal_path(n)) {
+        n = n + 1
+    }
+    return n
+}
+
+/// Write the record and return its path ("" = not written).
+fn journal_write(src str, dst str, sha str) str {
+    fs.create_dir(journal_dir())
+    var full str = journal_path(journal_free())
+    var body str = "src\n" + src + "\ndst\n" + dst + "\nsha\n" + sha + "\n"
+    File.write_text(full, body)
+    if !File.exists(full) {
+        return ""
+    }
+    return full
+}
+
+fn journal_remove(full str) bool {
+    fs.delete(full)
+    return !File.exists(full)
+}
+
+fn journal_field(lines List<str>, key str) str {
+    var i int = 0
+    while i + 1 < lines.len() {
+        var k str = lines[i]
+        if k == key {
+            var v str = lines[i + 1]
+            return v
+        }
+        i = i + 2
+    }
+    return ""
+}
+
+/// Same byte size, different bytes (fault copy-flip).
+fn corrupt(t str) str {
+    var t0 str = t
+    var pairs List<str> = []
+    pairs.push("a")
+    pairs.push("e")
+    pairs.push("0")
+    pairs.push(" ")
+    pairs.push("x")
+    var dst1 List<str> = []
+    dst1.push("b")
+    dst1.push("f")
+    dst1.push("1")
+    dst1.push("_")
+    dst1.push("y")
+    var i int = 0
+    while i < pairs.len() {
+        var src1 str = pairs[i]
+        if t0.contains(src1) {
+            return t0.replace(src1, dst1[i])
+        }
+        i = i + 1
+    }
+    if t0.contains("中") {
+        return t0.replace("中", "文")
+    }
+    return t0
+}
+
+/// Transfer one file. `sha` is the planned content hash of the source
+/// ("" = not checked). Returns "" on success, otherwise a slug:
+/// source-missing | source-changed | target-exists | verify-failed |
+/// delete-failed | journal-failed.
+pub fn xfer(src str, dst str, sha str) str {
+    var s0 str = src
+    var d0 str = dst
+    var h0 str = sha
+    var sfull str = resolve_path(s0)
+    var dfull str = resolve_path(d0)
+    if !File.exists(sfull) {
+        return "source-missing"
+    }
+    if h0 != "" {
+        if Hash.file_sha256(sfull) != h0 {
+            return "source-changed"
+        }
+    }
+    if File.exists(dfull) {
+        return "target-exists"
+    }
+    var parent str = dir_of(d0)
+    if parent != "" {
+        fs.create_dir(resolve_path(parent))
+    }
+    if File.exists(dfull) {
+        return "target-exists"
+    }
+    var rec str = journal_write(s0, d0, h0)
+    if rec == "" {
+        return "journal-failed"
+    }
+    // Same-volume rename: atomic, nothing to verify but the result.
+    if !fault_on("no-rename") {
+        try {
+            fs.rename(sfull, dfull)
+        } catch (e) {
+            // fall through to the copy path
+        }
+    }
+    if !File.exists(sfull) {
+        var rh str = ""
+        if File.exists(dfull) {
+            rh = Hash.file_sha256(dfull)
+        }
+        if h0 != "" {
+            if rh != h0 {
+                return "verify-failed"
+            }
+        } else {
+            if rh == "" {
+                return "verify-failed"
+            }
+        }
+        journal_remove(rec)
+        return ""
+    }
+    // Rename did not happen (cross-volume or refused): copy and verify.
+    var text str = File.read_text(sfull)
+    var body str = text
+    if fault_on("copy-flip") {
+        body = corrupt(text)
+    }
+    if fault_on("write-full") {
+        body = ""
+    }
+    File.write_text(dfull, body)
+    var good bool = false
+    if File.exists(dfull) {
+        good = File.read_text(dfull) == text
+    }
+    if !good {
+        if File.exists(dfull) {
+            fs.delete(dfull)
+        }
+        journal_remove(rec)
+        return "verify-failed"
+    }
+    if fault_on("crash") {
+        // The process is killed from outside during this pause.
+        var waited int = 0
+        while waited < pause_ms() {
+            time.sleep_ms(1000)
+            waited = waited + 1
+        }
+    }
+    if fault_on("delete-fail") {
+        return "delete-failed"
+    }
+    // The source must still be the original before it is removed.
+    if h0 != "" {
+        if Hash.file_sha256(sfull) != h0 {
+            return "source-changed"
+        }
+    }
+    fs.delete(sfull)
+    if File.exists(sfull) {
+        return "delete-failed"
+    }
+    journal_remove(rec)
+    return ""
+}
+
+fn recover_one(full str) str {
+    var raw str = File.read_text(full)
+    var lines List<str> = raw.split("\n")
+    var src str = journal_field(lines, "src")
+    var dst str = journal_field(lines, "dst")
+    var sha str = journal_field(lines, "sha")
+    if src == "" || dst == "" {
+        return "unreadable|" + src + "|" + dst
+    }
+    var sfull str = resolve_path(src)
+    var dfull str = resolve_path(dst)
+    var s_in bool = File.exists(sfull)
+    var d_in bool = File.exists(dfull)
+    var dsha str = ""
+    if d_in {
+        dsha = Hash.file_sha256(dfull)
+    }
+    if d_in {
+        if sha != "" {
+            if dsha != sha {
+                // The target is not the verified copy: never touch it.
+                return "needs-manual|" + src + "|" + dst
+            }
+        }
+        if !s_in {
+            journal_remove(full)
+            return "already-done|" + src + "|" + dst
+        }
+        if sha != "" {
+            if Hash.file_sha256(sfull) != sha {
+                // The source was edited again after the interrupted run:
+                // keep both files, roll nothing back.
+                journal_remove(full)
+                return "kept-both|" + src + "|" + dst
+            }
+        }
+        fs.delete(sfull)
+        if File.exists(sfull) {
+            return "delete-failed|" + src + "|" + dst
+        }
+        journal_remove(full)
+        return "resumed|" + src + "|" + dst
+    }
+    if !s_in {
+        return "missing-both|" + src + "|" + dst
+    }
+    if sha != "" {
+        if Hash.file_sha256(sfull) != sha {
+            return "needs-manual|" + src + "|" + dst
+        }
+    }
+    // Nothing was written: the user's retry re-plans from the original.
+    journal_remove(full)
+    return "aborted|" + src + "|" + dst
+}
+
+/// Resume every unfinished transfer. Returns one line per record
+/// ("result|src|dst"), "\n" separated.
+pub fn recover_run() str {
+    var out str = ""
+    var files = journal_files()
+    var i int = 0
+    while i < files.len() {
+        var full str = files[i]
+        var row str = recover_one(full)
+        if out != "" {
+            out = out + "\n"
+        }
+        out = out + row
+        i = i + 1
+    }
+    return out
+}
+
+pub fn pending_count() int {
+    var files = journal_files()
+    return files.len()
+}

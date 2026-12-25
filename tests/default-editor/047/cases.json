@@ -1,0 +1,57 @@
+{
+  "plan": "047",
+  "cases": [
+    {
+      "id": "047-v01-backend",
+      "plan": "047",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: rename and move rewrite exactly the listed link addresses (UTF-8 byte ranges); examples, escapes, aliases, display text, titles and anchors stay byte for byte; relative links are recomputed in both directions; the document's own links follow; mention-to-link touches plain text only; an unclosed fence refuses to rewrite",
+      "track": "generated Rust backend (prebuilt binary, HTTP)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/047/v01-backend.test.mjs"],
+      "expected_assertions": 60,
+      "result_file": "tests/default-editor/047/.results/047-v01-backend.json"
+    },
+    {
+      "id": "047-v02-backend",
+      "plan": "047",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: a plan whose files changed afterwards commits nothing (stale); ambiguous bare links, case-only renames and case collisions, mixed directories and self-nesting are refused with zero writes; movedir's three merge choices (skip/overwrite/both) each match their preview; legacy raw endpoints run through the checked path",
+      "track": "generated Rust backend (prebuilt binary, HTTP)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/047/v02-backend.test.mjs"],
+      "expected_assertions": 82,
+      "result_file": "tests/default-editor/047/.results/047-v02-backend.json"
+    },
+    {
+      "id": "047-v03-backend",
+      "plan": "047",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: copy-flip, short write, surviving source and a killed process never lose the last good copy and never report full success; recovery resumes, keeps both or asks for a human decision; restore and restore_all behave the same under faults",
+      "track": "generated Rust backend (prebuilt binary, HTTP, fault injection)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/047/v03-backend.test.mjs"],
+      "expected_assertions": 68,
+      "result_file": "tests/default-editor/047/.results/047-v03-backend.json"
+    },
+    {
+      "id": "047-v04-vue",
+      "plan": "047",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 + V-03/AC-03 (Vue): every lifecycle entry shows the impact list and commits only after confirmation; cancel writes nothing; a change after the preview triggers a fresh preview; a refused plan shows its reason without a confirm button; a dirty page blocks before any preview; an interrupted move is recovered at startup",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/047/v04-vue.test.mjs"],
+      "expected_assertions": 38,
+      "result_file": "tests/default-editor/047/.results/047-v04-vue.json"
+    }
+  ]
+}

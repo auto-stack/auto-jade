@@ -23,9 +23,9 @@
 // 实现模块名 wsys（非 fs/ws）：与内建 fs 对象同名会在限定调用处遮蔽冲突
 // （auto-edit T-03 实勘同款）。
 
-use wsys: create_dir_impl, create_document_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
+use wsys: create_dir_impl, create_document_impl, create_page_impl, daily_note_impl, env_lookup, links_json, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, tree_json, write_body
 use drafts: d_alloc, d_alloc_ext, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
-use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl
+use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl, lc_preview_b_impl, lc_recover_impl, lc_raw_delete, lc_raw_delete_dir, lc_raw_linkify, lc_raw_move, lc_raw_move_dir, lc_raw_purge, lc_raw_rename, lc_raw_rename_dir, lc_raw_restore
 use versioned_save: read_source_versioned_impl, write_source_versioned_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
@@ -220,7 +220,7 @@ pub fn create_document(title str, format str) str {
 /// POST /api/delete_page
 #[api(method = "POST", path = "/api/delete_page")]
 pub fn delete_page(path str) str {
-    return delete_page_impl(path)
+    return lc_raw_delete(path)
 }
 
 /// 页面重命名 + 反链源文改写（PLAN-006 第四切片；知识完整性件——auto-jade
@@ -235,7 +235,7 @@ pub fn delete_page(path str) str {
 /// POST /api/rename_page
 #[api(method = "POST", path = "/api/rename_page")]
 pub fn rename_page(old_path str, new_name str) str {
-    return rename_page_impl(old_path, new_name)
+    return lc_raw_rename(old_path, new_name)
 }
 
 /// 工作区标签索引（PLAN-008 第六切片；frontmatter 消费面**只读首开**
@@ -259,7 +259,7 @@ pub fn tags_index(path str, depth int) str {
 /// POST /api/linkify_page
 #[api(method = "POST", path = "/api/linkify_page")]
 pub fn linkify_page(path str, stem str) str {
-    return linkify_page_impl(path, stem)
+    return lc_raw_linkify(path, stem)
 }
 
 /// 页面元数据读（PLAN-011 立面 + PLAN-013 三项扩；D-14 受控写面读半）：
@@ -318,7 +318,7 @@ pub fn create_dir(name str) str {
 /// POST /api/move_page
 #[api(method = "POST", path = "/api/move_page")]
 pub fn move_page(path str, dir str) str {
-    return move_page_impl(path, dir)
+    return lc_raw_move(path, dir)
 }
 
 /// 删除目录（PLAN-014 第十切片；**目录生命周期收口**——SD-701 入链悬
@@ -333,7 +333,7 @@ pub fn move_page(path str, dir str) str {
 /// POST /api/delete_dir
 #[api(method = "POST", path = "/api/delete_dir")]
 pub fn delete_dir(path str) str {
-    return delete_dir_impl(path)
+    return lc_raw_delete_dir(path)
 }
 
 /// 重命名目录（PLAN-014；**三联对照目录级**——重命名 = 同层改名，
@@ -350,7 +350,7 @@ pub fn delete_dir(path str) str {
 /// POST /api/rename_dir
 #[api(method = "POST", path = "/api/rename_dir")]
 pub fn rename_dir(path str, new_name str) str {
-    return rename_dir_impl(path, new_name)
+    return lc_raw_rename_dir(path, new_name)
 }
 
 /// 移动目录（PLAN-018 第十六切片 + PLAN-019 扩参 merge + **PLAN-025 扩参
@@ -390,7 +390,7 @@ pub fn rename_dir(path str, new_name str) str {
 /// POST /api/move_dir
 #[api(method = "POST", path = "/api/move_dir")]
 pub fn move_dir(path str, new_parent str, merge bool, strategy str) str {
-    return move_dir_impl(path, new_parent, merge, strategy)
+    return lc_raw_move_dir(path, new_parent, strategy)
 }
 
 /// 今日笔记（PLAN-015 第一切片；上游 Time 解锁兑现——back 侧 Date 独占
@@ -428,7 +428,7 @@ pub fn trash_list() str {
 /// POST /api/trash_restore
 #[api(method = "POST", path = "/api/trash_restore")]
 pub fn trash_restore(entry str) str {
-    return trash_restore_impl(entry)
+    return lc_raw_restore(entry)
 }
 
 /// 清空回收站（PLAN-016；SD-1601）：remove_dir_all(.trash) + 双复核；
@@ -438,7 +438,7 @@ pub fn trash_restore(entry str) str {
 /// POST /api/trash_purge
 #[api(method = "POST", path = "/api/trash_purge")]
 pub fn trash_purge() str {
-    return trash_purge_impl()
+    return lc_raw_purge()
 }
 
 
@@ -598,4 +598,18 @@ pub fn lc_plan_b(bundle str) str {
 #[api(method = "POST", path = "/api/lc_commit_b")]
 pub fn lc_commit_b(bundle str) str {
     return lc_commit_b_impl(bundle)
+}
+
+/// 影响面预览（PLAN-047）：同一份方案的逐行文本。bundle 文法见 lifecycle.at。
+/// POST /api/lc_impact_b
+#[api(method = "POST", path = "/api/lc_impact_b")]
+pub fn lc_impact_b(bundle str) str {
+    return lc_preview_b_impl(bundle)
+}
+
+/// 未完成迁移的恢复入口（PLAN-047）：恢复中断遗留的迁移并回报结果。
+/// GET /api/lc_recover
+#[api(method = "GET", path = "/api/lc_recover")]
+pub fn lc_recover() str {
+    return lc_recover_impl()
 }

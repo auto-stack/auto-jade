@@ -2,10 +2,12 @@
 
 范围：页面/目录改名、移动、删除，目录合并三择，提及转链接，回收站单条/
 全部恢复和清空——十类应用内文件操作的统一受检门、真实回执与定向协调。
-权威实现：`src/back/lifecycle.at`（协议本体）+ `src/back/api.at` lc_plan_b/
-lc_commit_b/lc_plan/lc_commit 端点 + `src/front/editor_store.at`（LcGate/
-LcDrift/LcResolve/LcMarkReview/LcBlockCancel 策略机 + Save/QuitSaveClose
-待核验门）+ `src/front/app.at`（十入口受检内联流程 + 阻断弹层）。
+权威实现：`src/back/lifecycle.at`（协议本体）+ `src/back/ranges.at`（明区
+切分、链接地址扫描、编辑应用）+ `src/back/xfer.at`（核验迁移与操作日志）
++ `src/back/api.at` lc_plan_b/lc_commit_b/lc_impact_b/lc_recover 端点 +
+`src/front/editor_store.at`（LcGate/LcDrift/LcResolve/LcImpact/LcMarkReview/
+LcBlockCancel 策略机 + Save/QuitSaveClose 待核验门）+ `src/front/app.at`
+（十入口受检内联流程 + 阻断弹层 + 影响面预览确认弹层）。
 本文件是局部新规范（PLAN-032 SD-01..05）；`docs/ARCHITECTURE.md` 单源与
 双轨纪律继续适用。契约决策与 T-01 实证 =
 `docs/plans/attachments/032-lifecycle-protocol.md`。
@@ -96,3 +98,36 @@ await——ConfirmKeepClose 排水检查先于回执，"保留草稿并关闭"�
 - vm_matrix merged：全组 PASS（含 13-file/dir 组受检语义适配）+ LC 组
   LC1/LC2 弧绿；LC3-delete 弧 = F-32-R2 上游 blocker（安全终态验证在
   案）。split 臂与 vm_matrix 结构基线 v25 随本批落位。
+
+## 6. 影响面预览、核验迁移与恢复（PLAN-047 · SD-0601）
+
+PLAN-047 起十类入口在门判定通过之后、提交之前多一步**影响面确认**；迁移、
+回收与恢复统一走带操作日志的核验迁移；旧原始 API 不再能绕开受检提交。
+链接地址的改写规则见 [wiki-link-navigation §6](wiki-link-navigation.md)。
+本节修订 §1 的流程与 §2 的回执/基线；定向协调（§3）不变。
+
+| 面 | 规则 |
+| --- | --- |
+| 流程 | lc_plan_b → LcGate → 漂移探测 → **lc_impact_b 影响面弹层** → 确认 → 入口重入（重新 lc_plan_b → 门 → 漂移）→ 重算基线与预览时**一致**才 lc_commit_b → LcResolve。被拒方案同样进弹层：显示拒绝原因，无确认钮（不再静默留置对话框） |
+| 影响面记录 | `POST /api/lc_impact_b`（bundle = kind\|a\|b\|c）返回与方案同源逐行文本：`S\|status\|reason`、`M\|old\|new`（移动）、`D\|old\|trash`（回收）、`E\|file\|start\|end\|old\|new`（链接地址，UTF-8 字节区间）、`P\|problem`。同一份方案在提交时逐项执行——预览即待办清单 |
+| 取消 / 过期 | 取消 = 零提交。确认后若文件在预览之后有变化（基线不同），不沿用旧预览也不盲写：弹层以「文件在预览之后有变化」重新列出当前影响面，再确认才提交。提交本身仍按 §2 复核基线（stale 零写） |
+| 核验迁移 | 每次移动、入回收站、恢复经 `xfer`：先写操作日志（`.auto-jade/lc/<n>.rec`：src/dst/sha）→ 同卷 rename 并读回核对 sha；rename 未生效（跨卷或被拒）则复制→**全文读回比对**→确认源仍是原版本→才删源→删日志。失败以名字入回执（source-missing / source-changed / target-exists / verify-failed / delete-failed / journal-failed） |
+| 无最后一份丢失 | 坏副本（同尺寸错字节、短写）当场删除、源保留；源删不掉时两份都在且日志留存。任何迁移失败（除 delete-failed——目标已是核验副本）即**不执行链接改写**，回执记 `links-deferred:<n>`，不留指向不存在文档的链接。status=partial，不报全成功 |
+| 恢复 | 启动时、回执为 partial 时、以及每次提交之前调用 `GET /api/lc_recover`：逐条日志判定——目标 = 核验副本且源已无 → already-done；目标 = 核验副本且源仍在 → 删源（resumed）；源在中断后被改 → kept-both（两份都留）；目标不是核验副本 → needs-manual（不覆盖，记录留给人）；两份都无 → missing-both；只余源 → aborted（未写入，重新发起）。恢复只删除「已有核验副本」的源，从不写目标。恢复改变工作区，故其后第一次提交因基线过期返回 stale，重新发起即可 |
+| 基线 | 覆盖 `.ad` ∪ `.md` 全部文档与 `.trash` 条目（名称目录自 PLAN-046 起同域）；回收、目录成员变化、目标占位都使旧方案过期 |
+| 旧原始 API | rename_page / move_page / delete_page / linkify_page / delete_dir / rename_dir / move_dir / trash_restore / trash_purge 签名与返回形不变，执行面 = 分析后立即走同一套受检提交（同样的守卫、核验迁移与链接改写）；被拒或 partial 返回 `""`。`move_dir` 的 `merge` 布尔不再决定行为：目标子目录已存在时必须给 `strategy`（skip/overwrite/both），否则拒绝 |
+| 目录语义 | 移动目录 = 成为目标目录的子目录；与既有同名子目录合并时三择——skip：源中冲突文件入回收站；overwrite：目标旧文件入回收站、源文件迁入；both：源文件以 `<stem>--<n>` 保留在旁。任一裸链接同时指向冲突双方则整笔拒绝（同名歧义在提交前阻断） |
+
+证据：`tests/default-editor/047`（后端 `047-v01-backend`、`047-v02-backend`、
+`047-v03-backend`；Vue 轨 `047-v04-vue`），`node scripts/editor-check.mjs --plan 047`。
+
+已知边界（如实分列）：
+
+- 跨卷迁移未在真实跨卷环境验证；用例以 `AUTO_JADE_LC_FAULT=no-rename` 强制
+  走复制路径注入错字节、短写、删源失败与中途退出（进程被杀）。
+- `needs-manual` 记录保留在 `.auto-jade/lc`，由人处理；界面只在控制台列出
+  恢复结果行，没有专门的恢复面板。
+- 影响面弹层只在前端 Vue 轨用例里验证；原生 AV 轨共用同一组 handler 与
+  store 消息，未单独跑 AV 用例。032 的 vm 臂矩阵与 probe 未随本案重跑。
+- 恢复后的第一次提交固定返回 stale（设计使然，前端重新发起）。
+
