@@ -4,8 +4,8 @@ status: drafting
 feature_name: 增加文内查找替换和标签视图恢复
 author: [codex]
 created_at: 2026-12-22T08:10:17Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
 depends_on: [PLAN-048]
@@ -47,11 +47,15 @@ Auto Store、原生选区与滚动控制器、Vue selection、原文范围。文
 
 ## 4. 需求分析与背景调查
 
-`find_panel.at` 面向工作区，`Ctrl+P` 和 `Ctrl+Shift+F` 已有用途。`editor-host-capabilities` 记录 caret/reveal 原语缺口。
+2026-12-25 实勘基线：`find_panel.at` 面向工作区，`Ctrl+P` 和 `Ctrl+Shift+F` 已有用途。`auto-ui` `code_editor` 已有只读选区 `code_editor_selection`、单点光标 `code_editor_set_cursor`、高亮 `code_editor_set_range_highlight` 及 `scroll/controller.rs`（含 6 指标快照与代次状态机），但缺少带方向的 `code_editor_set_selection` 以及回报实际可见视口/首行且处理失效或用户滚动取消的 `reveal_range`（当前 `code_editor_provider.rs::scroll_to` 恒返 `true`）；`auto-down` `selection-map.ts` 缺少 `SrcDoc` UTF-8 字节区间 ↔ 显示选区偏移的映射。
 
-核对 auto-ui 167 的 Rust 组件滚动契约与本应用实际宿主，不能以控制器接收消息证明视口已移动。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-049)及[editor-host-capabilities](../specs/editor-host-capabilities.md)、[editor-safety](../specs/editor-safety.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+核对 auto-ui 167 的 Rust 组件滚动契约与本应用实际宿主，不能以控制器接收消息证明视口已移动。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-049)及[editor-host-capabilities](../specs/editor-host-capabilities.md)、[editor-safety](../specs/editor-safety.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
+
+### 界面设计图
+
+![PLAN-049 文内查找替换浮层与视口定位设计图](attachments/designs/049-in-doc-find-replace.jpg)
 
 Ctrl+F 查找、Ctrl+H 替换，首版按字面匹配，支持大小写选项、前后跳转、计数和选区范围。空查询禁止替换。全部替换基于同一修订的非重叠匹配，逆序一次提交。预览只查不改。切页保存光标、选区方向、首个可见原文位置及偏移，重挂载后恢复。文本变短时夹到合法位置，用户主动滚动取消迟到定位。
 
@@ -68,7 +72,7 @@ Ctrl+F 查找、Ctrl+H 替换，首版按字面匹配，支持大小写选项、
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/049/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 049` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 049 --desktop-only` 串行核验 V-01、V-03 的原生快捷键与真实视口。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/049/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 049` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 049 --desktop-only` 串行核验 V-01、V-03 的原生快捷键与真实视口。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -88,7 +92,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-049-document-search-and-view-state`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-049/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-049-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-049/<repo>`（Wave 2，待 PLAN-048 合入后与 PLAN-052、PLAN-055 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `app.at` 和新搜索条区分文内查询与 `find_panel.at`，auto-ui 验证跳转。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down、auto-jade 在原文范围上完成单次与批量替换，核对历史和版本门。
@@ -98,6 +102,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-049 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，补充界面设计图 `attachments/designs/049-in-doc-find-replace.jpg`，纳入 Wave 2 与 PLAN-052/055 并行实施队列（前置 PLAN-048 不变）。
 - 2026-12-22 · `stage: new` · PLAN-049 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [048](048-ime-history-and-commands.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

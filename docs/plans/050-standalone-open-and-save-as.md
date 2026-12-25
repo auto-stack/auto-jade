@@ -4,11 +4,11 @@ status: drafting
 feature_name: 接通独立文件、桌面打开与另存为
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
-depends_on: [PLAN-049]
+depends_on: [PLAN-047]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/release-readiness.md
@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 隔离安装后可双击、再次打开、拖放和另存，两个后缀可独立撤销关联。
 
-前置为 [049](049-document-search-and-view-state.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-050)移交。
+前置为 [047](archived/047-safe-workspace-mutations.md)（已交付，涵盖 044 版本保存与 045 稳定身份；与 048/049 功能正交，Wave 1 可与 048 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-050)移交。
 
 ## 1. 目标
 
@@ -47,11 +47,19 @@ touched_goals:
 
 ## 4. 需求分析与背景调查
 
-`auto-os/apps.manifest` 还指向 `../jade-edit`，Explorer `app_for_ext` 把 md 交给 `041-auto-edit`。`pac.at` 未声明 opens。`app.at` 先初始化工作区，`scripts/regen-vue.mjs` 用取消模拟文件对话框。
+2026-12-25 实勘基线：
+- `auto-os/apps.manifest:116-125` 仍指向 `jade-edit` / `../jade-edit`；`auto-explorer/src/front/components/fs_util.at:658-666` 的 `app_for_ext` 仍把 `.md` 交给 `041-auto-edit` 且无 `.ad` 条目。
+- `auto-jade/pac.at` 尚未声明 `opens`；`app.at` 仍先初始化工作区，`scripts/regen-vue.mjs` 中 `dialog_open/dialog_save` 返回 `""` 模拟取消。
+- `auto-ui` 已有 `app_registry.rs::normalize_opens` 与 `rfd` `ui/dialog.rs`，但 `ui/native_dnd.rs` 仅支持 Windows，Linux Iced 尚未接 `window::Event::FileDropped`；应用级单实例运行中文件投递队列尚缺。
+- `auto-lang` `stdlib/auto/process.at:8` 已声明 `args() []str`，但 `crates/a2r-std/src/process.rs` 仅实现 `spawn`，缺 `args()` 实现。
 
-auto-ui 261 覆盖窗口文件服务。外部需 AutoOS 和 Explorer 维护者确认实际生效的登记表及分派版本，应用仓不能单独签署桌面接管。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-050)及[release-readiness](../specs/release-readiness.md)、[editor-safety](../specs/editor-safety.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+外部需 AutoOS 和 Explorer 维护者确认实际生效的登记表及分派版本，应用仓不能单独签署桌面接管。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-050)及[release-readiness](../specs/release-readiness.md)、[editor-safety](../specs/editor-safety.md)。已获用户授权进入 Wave 1 并行实施。
 
 ## 5. 详细设计
+
+### 界面设计图
+
+![PLAN-050 独立文件模式、拖放与另存为设计图](attachments/designs/050-standalone-and-save-as.jpg)
 
 应用入口优先消费显式文件，重复请求复用现有脏页，不自动扫描或创建知识库。增加菜单和 Ctrl+Shift+S，取消、权限拒绝和并发新建失败保留旧绑定。成功后更新最近列表和新路径草稿，旧文件不变。Vue 提供真实导入及下载副本，无写回权限时明确区分导出与已保存。外部对齐 `auto-os/apps.manifest`、独立及随系统的 `auto-explorer/src/front/components/fs_util.at::app_for_ext`，记录安装、冷暖路由和恢复原处理器。全程用隔离账户或虚拟机。
 
@@ -68,7 +76,7 @@ auto-ui 261 覆盖窗口文件服务。外部需 AutoOS 和 Explorer 维护者�
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/050/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 050` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 050 --desktop-only` 串行核验 V-01 至 V-03 的隔离安装、真对话框与系统分派。系统关联只签署实际验证的原生平台，Vue 仅签署其实际文件能力。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/050/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 050` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 050 --desktop-only` 串行核验 V-01 至 V-03 的隔离安装、真对话框与系统分派。系统关联只签署实际验证的原生平台，Vue 仅签署其实际文件能力。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -88,7 +96,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-050-standalone-open-and-save-as`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-050/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-050-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-050/<repo>`（Wave 1 与 PLAN-048 并行开发，串行合入主线）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-ui、auto-lang 贯通 `pac.at` 到 `Open`，联调 AutoOS/Explorer 隔离包的冷暖分派。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 从菜单和快捷键接入另存，auto-ui、auto-down 验证选择、取消与字节，补 Vue 实际导入导出。
@@ -98,6 +106,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-050 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，解除对 048/049 的非实质串行依赖（改 `depends_on: [PLAN-047]`，纳入 Wave 1 与 PLAN-048 并行开发），补充界面设计图 `attachments/designs/050-standalone-and-save-as.jpg` 及 `a2r-std/process.rs`、`FileDropped` 实勘缺口。
 - 2026-12-22 · `stage: new` · PLAN-050 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [049](049-document-search-and-view-state.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

@@ -4,11 +4,11 @@ status: drafting
 feature_name: 集中收尾、缺陷修复、完整回归与默认关联决策
 author: [codex]
 created_at: 2026-12-22T08:14:58Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 7
-depends_on: [PLAN-056]
+depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/release-readiness.md
@@ -23,7 +23,7 @@ touched_goals:
 
 **auto-jade 牵头。** 一份冻结候选、一套可追溯的完整结果，以及按平台和格式分别签署的采用或暂缓建议。
 
-前置为 [056](056-writing-workspace-layout.md) 的交付回执。收尾结束后分别给出两种扩展名的建议，保留原关联。
+前置为 048–056 全部交付回执（`depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]`，Wave 5 收尾）。收尾结束后分别给出两种扩展名的建议，保留原关联。
 
 ## 1. 目标
 
@@ -48,9 +48,11 @@ touched_goals:
 
 历史 `scripts/gate.mjs` 和 `tests/vm_matrix.mjs` 依赖旧 VM，`tests/ace_acceptance.py` 含 Windows 前提且直接发 Edit，历史全绿不能说明当前真键或磁盘行为。
 
-覆盖本产品原有完整功能套件和本路线新增能力，包括参与的上游编辑器与桌面服务。外部处理器和实际平台分别签署，不把无关项目或独立发布流程并入本案。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-057)及[release-readiness](../specs/release-readiness.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+覆盖本产品原有完整功能套件和本路线新增能力，包括参与的上游编辑器与桌面服务。外部处理器和实际平台分别签署，不把无关项目或独立发布流程并入本案。2026-12-25 实勘：`auto` CLI 位于 `/home/zpm/autostack/auto-man/target/debug/auto`，`auto-ui-tool` 位于 `/home/zpm/autostack/auto-ui/target/debug/auto-ui-tool`；T-03 要求至少 5 位真实作者连续 10 个工作日自愿试用，严禁伪造模拟试用记录（若外部人类试用尚未完成，最终报告须如实保留人工试用门禁为待外部签署）。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-057)及[release-readiness](../specs/release-readiness.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
+
+> 界面说明：本计划聚焦总清单盘点、缺陷修复、候选冻结、完整回归与默认关联决策，无新增界面布局，无需配套界面设计图。
 
 ### T-01 至 T-04 · 准备与定向修复
 
@@ -98,7 +100,7 @@ T-01 从当前实际入口生成清单，以下命令仅供 T-05 核对。AutoJa
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 PLAN-057 最终阶段 T-05 执行。** T-01 至 T-04 仅准备清单、做试用与定向修复。审核、合并复用 T-05 同一候选的结果，不再启动全套。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/057/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 057` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 057 --desktop-only` 串行核验本案修复中确需真机的用例，无相应用例时不调用桌面入口。试用为实际日常使用，独立登记。完整桌面测试仅 T-05 调度。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/057/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 057` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 057 --desktop-only` 串行核验本案修复中确需真机的用例，无相应用例时不调用桌面入口。试用为实际日常使用，独立登记。完整桌面测试仅 T-05 调度。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -124,7 +126,7 @@ T-04 拟生成本地清单 `e2e/.runtime/default-editor/057/candidate.json`，�
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-057-final-regression-and-bugfix`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-057/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-057-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-057/<repo>`（Wave 5，待 048–056 全部合入后执行）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `scripts/editor-check.mjs` 新增受限最终模式和拟建 `tests/default-editor/057/` 总清单，四仓对账旧断言并验证拒绝条件。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）四仓按 §5 建立缺陷账，修复已知问题并为每项提交最小复验和正常对照。
@@ -136,6 +138,7 @@ T-04 拟生成本地清单 `e2e/.runtime/default-editor/057/candidate.json`，�
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-057 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，明确 `depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]`（Wave 5），确认无新增界面布局无需设计图，重申真实作者试用不可模拟替代。
 - 2026-12-22 · `stage: new` · PLAN-057 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [056](056-writing-workspace-layout.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

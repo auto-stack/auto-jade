@@ -4,11 +4,11 @@ status: drafting
 feature_name: 控制启动、输入、草稿和索引延迟
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
-depends_on: [PLAN-050]
+depends_on: [PLAN-048, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/release-readiness.md
@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 200 页基准下有可复跑的冷开、热开和按键到可见的 P95 数据。
 
-前置为 [050](050-standalone-open-and-save-as.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)移交。
+前置为 [048](048-ime-history-and-commands.md) 与 [050](050-standalone-open-and-save-as.md) 的交付回执（Wave 3 与 053、054 并行）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)移交。
 
 ## 1. 目标
 
@@ -49,9 +49,11 @@ touched_goals:
 
 `tests/bench_release_150.mjs` 仍依赖旧 VM。旧版曾记录深层页面打开 23.88 秒。`editor_store.at` 整文回传、`drafts.at` 检查点及 `app.at` 保存后多次刷新均需重新归因。
 
-本案仅运行新增的性能场景，150 页旧矩阵留到 057。auto-down 088 的出版模板计时不替代编辑器指标。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)及[release-readiness](../specs/release-readiness.md)、[draft-recovery](../specs/draft-recovery.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+本案仅运行新增的性能场景，150 页旧矩阵留到 057。auto-down 088 的出版模板计时不替代编辑器指标。2026-12-25 实勘：`auto-ui` `code_editor` 已有 rope/delta/分页加载基础，`auto-down` `parseSourceMap` 目前每次全量遍历 `charsOf(src)` 尚无增量或取消机制。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)及[release-readiness](../specs/release-readiness.md)、[draft-recovery](../specs/draft-recovery.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
+
+> 界面说明：本计划聚焦启动、输入、草稿检查点合并与增量索引性能优化，无新增界面布局，无需配套界面设计图。
 
 锁定机器、电源、系统、显示协议、构建、缓存和语料。200 页深度至 8，日常样本含 100 KiB 上界，另测 1 MiB。冷开为无应用进程到内容可见且接受输入，热开为已有进程接到另一个文件到同一终点，输入为事件到对应文字第一帧。每端分别至少 30 次冷开、50 次热开、500 次输入，逐组按排序第 ceil(0.95N) 项取 P95，保留原始样本与超时。提议冷开 ≤2 s、热开 ≤500 ms、输入 ≤50 ms。1 MiB 单列观测，不套小文件时限。
 
@@ -68,7 +70,7 @@ touched_goals:
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/051/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 051` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 051 --desktop-only` 串行核验 V-01、V-02 的实际帧测量，使用专用测试会话。按目标平台与端别分别出表，禁止混算。无呈现时钟只能报告代理计时。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/051/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 051` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 051 --desktop-only` 串行核验 V-01、V-02 的实际帧测量，使用专用测试会话。按目标平台与端别分别出表，禁止混算。无呈现时钟只能报告代理计时。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -88,7 +90,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-051-editor-performance-budget`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-051/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-051-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-051/<repo>`（Wave 3 与 PLAN-053、PLAN-054 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `tests/default-editor/051/` 建可复现基准，分段归因并消除单文件启动对整库的依赖。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down 根据帧和解析数据优化输入，更改前后同机比较并验证长文。
@@ -98,6 +100,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-051 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，明确 `depends_on: [PLAN-048, PLAN-050]`（纳入 Wave 3），确认无界面布局改动无需设计图。
 - 2026-12-22 · `stage: new` · PLAN-051 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [050](050-standalone-open-and-save-as.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

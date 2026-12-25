@@ -4,8 +4,8 @@ status: drafting
 feature_name: 打通中文输入、跨段选择、撤销与剪贴板命令
 author: [codex]
 created_at: 2026-12-22T08:10:17Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
 depends_on: [PLAN-047]
@@ -47,11 +47,19 @@ AutoUI 原生键鼠及 IME、Vue composition、系统剪贴板和 Auto 操作绑
 
 ## 4. 需求分析与背景调查
 
-原生 `ImeCommit("中文")` 后撤销仍留中文，普通 X 可撤销。`app.at` 的宿主六命令尚未接线，旧生成键表存在丢失 Shift 的记录。
+2026-12-25 实勘基线（P0 041–047 已全部归档交付，auto-jade `57bbf1d`，auto-down `9805c15`，auto-ui `5245b313`，auto-lang `509f1c99a4`）：
+- `auto-ui` `code_editor/core/mod.rs` 已实现 `ImeCommit` 单步撤销与选区恢复（`L1709-1750, L2507-2530`）及失焦清 preedit；但 `autodown_editor/core.rs:1306-1323` 的 `DocInput::ImeCommit` 仍直接 `insert_string` 未包裹 `start_change/finish_change` 且未先删除 `doc_selection`。
+- `auto-ui` `EditorClipboard::write` 返回 `()`，导致 `code_editor` `do_cut`/`Ctrl+X` 与 `autodown_editor` `Ctrl+X` 在剪贴板写失败时仍删掉选区；`do_paste`/`Ctrl+V` 未独立成笔撤销。
+- `auto-ui-compiler/src/action_config.rs:371-400`、`ui_gen/vue/script.rs:2070-2122` 及 `iced/renderer/subscriptions.rs:368-380` 丢弃 `Shift` 修饰键（导致 `Ctrl+Shift+Z/F/O/S` 塌缩）。
+- `code_editor` 与 `auto-down` 源码态缺少列表/引用 Enter 续写规则（现有 `list-commands.ts` 仅覆盖富文本块树）；`app.at` 六命令仍为 035 禁用守卫。
 
-对接 auto-ui 261 的剪贴板、IME 和焦点支持，核验 Jade 真窗。先修源码和公共输入，富文本生产写回由 052 验收。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-048)及[editor-command-availability](../specs/editor-command-availability.md)、[editor-host-capabilities](../specs/editor-host-capabilities.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+对接 auto-ui 261 的剪贴板、IME 和焦点支持，核验 Jade 真窗。先修源码和公共输入，富文本生产写回由 052 验收。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-048)及[editor-command-availability](../specs/editor-command-availability.md)、[editor-host-capabilities](../specs/editor-host-capabilities.md)。已获用户授权进入实施与交付。
 
 ## 5. 详细设计
+
+### 界面设计图
+
+![PLAN-048 编辑命令菜单、跨段选择与中文 IME 组合输入设计图](attachments/designs/048-edit-commands-and-ime.jpg)
 
 预编辑不改原文、dirty 或草稿，取消和失焦清除组合态，提交一次写历史。Ctrl+Z/Y 对称，跨段替换按一次撤销。源文本粘贴保持文字，剪贴板写失败不剪掉原文。Enter 续写列表及引用，空项退出，代码块不续写。弹窗输入框和只读预览不夺取正文命令。无法执行的功能明确禁用。
 
@@ -68,7 +76,7 @@ AutoUI 原生键鼠及 IME、Vue composition、系统剪贴板和 Auto 操作绑
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/048/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 048` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 048 --desktop-only` 串行核验 V-01 至 V-03 中的真输入法、系统剪贴板及修饰键。使用目标系统实际启用的中文输入法和外部文本应用，记录输入法、会话、键位及控件实例。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/048/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 048` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 048 --desktop-only` 串行核验 V-01 至 V-03 中的真输入法、系统剪贴板及修饰键。使用目标系统实际启用的中文输入法和外部文本应用，记录输入法、会话、键位及控件实例。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -88,7 +96,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-048-ime-history-and-commands`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-048/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-048-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-048/<repo>`（与 PLAN-050 第 1 批并行开发，串行合入主线）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-ui、auto-down 在输入处理路径复现并修复组合提交撤销，auto-jade 核对修订数量。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-jade 将六命令接到当前控件，验证跨段与剪贴板故障。
@@ -98,6 +106,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-048 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，补齐上游精确代码定位（`autodown_editor/core.rs`、`EditorClipboard::write`、`action_config.rs` Shift 丢位），补充界面设计图 `attachments/designs/048-edit-commands-and-ime.jpg`，纳入 Wave 1 与 PLAN-050 并行实施队列。
 - 2026-12-22 · `stage: new` · PLAN-048 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [047](archived/047-safe-workspace-mutations.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

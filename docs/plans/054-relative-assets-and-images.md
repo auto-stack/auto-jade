@@ -4,11 +4,11 @@ status: drafting
 feature_name: 支持相对图片预览、粘贴与附件管理
 author: [codex]
 created_at: 2026-12-22T08:13:23Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
-depends_on: [PLAN-053]
+depends_on: [PLAN-047, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/document-lifecycle.md
@@ -23,7 +23,7 @@ touched_goals:
 
 **auto-jade、auto-ui 牵头。** 相对图片可预览，插入附件不覆盖同名资源，失败不留下无效链接。
 
-前置为 [053](053-outline-anchors-and-reading.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-054)移交。
+前置为 [047](archived/047-safe-workspace-mutations.md) 与 [050](050-standalone-open-and-save-as.md) 的交付回执（承接 047 移动预览与 050 另存基准目录变更，Wave 3 可与 053、051 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-054)移交。
 
 ## 1. 目标
 
@@ -48,9 +48,13 @@ AutoDown 图片节点、AutoUI 媒体服务、文件对话框、二进制文件�
 
 Vue 序列化曾去掉图片标题。`auto-ui` 的 `ui/image_pipeline.rs` 是共享媒体管线入口，实际消费和文档相对路径映射仍需打通。
 
-首批支持本地 PNG、JPEG 和普通文件链接。网络图片只显示地址，未获授权不自动获取或扩张本地访问范围。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-054)及[document-lifecycle](../specs/document-lifecycle.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+首批支持本地 PNG、JPEG 和普通文件链接。网络图片只显示地址，未获授权不自动获取或扩张本地访问范围。2026-12-25 实勘：`auto-down/auto/parser/markdown_parser.at:155,1914` (`imageNode`) 仍丢弃图片 `title` 且 `render-node.ts:135` 以 `alt` 代替 `title`；`auto-ui` `ui/image_pipeline.rs` 与 `stdlib/auto/image.at` 已存在，但 `autodown_render.rs` 尚未接回 `View::Image`；`clipboard_media_provider.rs` 仅支持 Windows。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-054)及[document-lifecycle](../specs/document-lifecycle.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
+
+### 界面设计图
+
+![PLAN-054 相对图片预览、缺失占位与附件冲突插入弹窗设计图](attachments/designs/054-relative-images-and-assets.jpg)
 
 已有相对地址以文档目录为基准，保留标题与转义。插入时显示目标目录，未命名文档先选保存位置。文件已存在时另取唯一文件名或明确复用相同内容，禁止覆盖。插入作为单笔编辑可撤销，撤销只移除引用。文件已复制但文档修订变化时提示未引用副本及位置，不能自动删除可能被其他文件使用的资源。移动或另存改变基准目录时预览相对地址变化，经确认后只调整目标片段。
 
@@ -66,7 +70,7 @@ Vue 序列化曾去掉图片标题。`auto-ui` 的 `ui/image_pipeline.rs` 是共
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/054/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 054` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 054 --desktop-only` 串行核验 V-01、V-02 的原生图片、剪贴板及拖放。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/054/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 054` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 054 --desktop-only` 串行核验 V-01、V-02 的原生图片、剪贴板及拖放。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -86,7 +90,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-054-relative-assets-and-images`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-054/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-054-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-054/<repo>`（Wave 3 与 PLAN-053、PLAN-051 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-jade、auto-ui 打通相对资源解析与图片显示，在 047 文件操作中接地址预览。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui、auto-lang 在 `assets.at` 与文件服务实现先确认文件再插入，验证同名及撤销。
@@ -96,6 +100,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-054 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，改 `depends_on: [PLAN-047, PLAN-050]`（纳入 Wave 3 与 053/051 并行开发），补充界面设计图 `attachments/designs/054-relative-images-and-assets.jpg`。
 - 2026-12-22 · `stage: new` · PLAN-054 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [053](053-outline-anchors-and-reading.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

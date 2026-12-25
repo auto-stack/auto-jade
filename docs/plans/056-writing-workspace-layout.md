@@ -4,11 +4,11 @@ status: drafting
 feature_name: 整理写作工作区、窄窗和专注模式
 author: [codex]
 created_at: 2026-12-22T08:14:58Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
-depends_on: [PLAN-055]
+depends_on: [PLAN-050, PLAN-053, PLAN-055]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/editor-host-capabilities.md
@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade、auto-ui 牵头。** 单文件可以专注写作，工作区导航与当前文档工具互不挤占，窄窗仍能操作。
 
-前置为 [055](055-local-version-history.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-056)移交。
+前置为 [050](050-standalone-open-and-save-as.md)、[053](053-outline-anchors-and-reading.md) 与 [055](055-local-version-history.md) 的交付回执（Wave 4 汇合全部左右面板、单文件起始页与专注/窄窗布局）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-056)移交。
 
 ## 1. 目标
 
@@ -49,9 +49,13 @@ AutoUI 布局、主题令牌、键盘焦点、原生与 Vue 视口及偏好设�
 
 `app.at` 的文件树和右侧叠放面板依赖 `hidden md:flex`。旧路线 R-05b 延后。增加大纲和历史后，工作区查找和当前文档工具需要单独入口。
 
-只改变布局与可操作性，保留 038 快开、049 文内搜索和已有命令。主题复用现有令牌，不编辑 `vendor/themes`。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-056)及[editor-host-capabilities](../specs/editor-host-capabilities.md)、[theme-adoption](../specs/theme-adoption.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+只改变布局与可操作性，保留 038 快开、049 文内搜索和已有命令。主题复用现有令牌，不编辑 `vendor/themes`。2026-12-25 实勘：`app.at` 现有左右栏仍依赖 `hidden md:flex`，新增大纲（053）与历史（055）后按本案收拢为左栏工作区导航 + 右栏当前文档工具 + 专注模式 + 640×480 临时抽屉。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-056)及[editor-host-capabilities](../specs/editor-host-capabilities.md)、[theme-adoption](../specs/theme-adoption.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
+
+### 界面设计图
+
+![PLAN-056 三栏写作工作区、专注模式与 640×480 窄窗抽屉设计图](attachments/designs/056-workspace-focus-and-narrow-layout.jpg)
 
 单文件默认收起库导航。工作区左侧容纳树、工作区搜索、标签与回收站，右侧切换大纲、反链、历史。窄窗使用可关闭的临时面板，Escape 回编辑。专注模式隐藏工具仍显示文件名、未保存、冲突和恢复入口。记住栏宽与显隐，损坏或超出屏幕范围的配置回退到可用默认。布局变化不触发文档重建或写入。
 
@@ -68,7 +72,7 @@ AutoUI 布局、主题令牌、键盘焦点、原生与 Vue 视口及偏好设�
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/056/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 056` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 056 --desktop-only` 串行核验 V-01、V-02 的原生焦点、窗口缩放与遮挡。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/056/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 056` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 056 --desktop-only` 串行核验 V-01、V-02 的原生焦点、窗口缩放与遮挡。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -88,7 +92,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-056-writing-workspace-layout`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-056/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-056-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-056/<repo>`（Wave 4，待 050/053/055 均合入后实施）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 组织 `app.at` 左右面板和专注模式，auto-ui 补焦点归还和状态可见性。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down、auto-lang 核对缩放和窄窗条件布局，加入可操作性断言。
@@ -98,6 +102,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-056 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，明确 `depends_on: [PLAN-050, PLAN-053, PLAN-055]`（Wave 4），补充界面设计图 `attachments/designs/056-workspace-focus-and-narrow-layout.jpg`。
 - 2026-12-22 · `stage: new` · PLAN-056 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [055](055-local-version-history.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

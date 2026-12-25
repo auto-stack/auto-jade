@@ -4,11 +4,11 @@ status: drafting
 feature_name: 提供本地版本历史、差异比较与恢复副本
 author: [codex]
 created_at: 2026-12-22T08:13:23Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
-depends_on: [PLAN-054]
+depends_on: [PLAN-047, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/draft-recovery.md
@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 历史版本可以定位、比较和恢复，清理历史不影响任何待恢复草稿。
 
-前置为 [054](054-relative-assets-and-images.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-055)移交。
+前置为 [047](archived/047-safe-workspace-mutations.md) 与 [050](050-standalone-open-and-save-as.md) 的交付回执（承接 044 原子保存、045 稳定身份、047 改名继承与 050 另存新身份，与 049/052 正交，Wave 2 可并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-055)移交。
 
 ## 1. 目标
 
@@ -49,9 +49,13 @@ Auto 本地存储、原文差异、文件服务、保留与清理策略。文中
 
 `src/back/drafts.at` 为未保存稿提供检查点，保存后结算。`lifecycle.at` 保护回收站，两者均不提供持续的已保存版本列表。
 
-只覆盖本地文档历史。不承诺同步、回退附件实体或无上限保留。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-055)及[draft-recovery](../specs/draft-recovery.md)、[editor-safety](../specs/editor-safety.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+只覆盖本地文档历史。不承诺同步、回退附件实体或无上限保留。2026-12-25 实勘：`auto-ui` `ui/code_editor/diff` 已提供 `diff_lines`/`diff_snapshots`/`refine_inline` 纯差异算法，`auto-lang` `env::local_data_dir()` 已就绪；可组合双只读对比视图展示版本差异。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-055)及[draft-recovery](../specs/draft-recovery.md)、[editor-safety](../specs/editor-safety.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
+
+### 界面设计图
+
+![PLAN-055 本地版本历史侧栏与只读双栏差异对比设计图](attachments/designs/055-version-history-and-diff.jpg)
 
 首改保留原版，后续按内容去重，无改动、取消、失败不新增成功记录。改名保持来源，另存建立新身份。拟设每文档最多 20 个历史版本、全局 512 MiB，配置可调。先确认新记录可读再按最旧淘汰，正在查看或恢复中的记录不删。历史不足或写失败时明示本次无历史保护并提供取消，不得伪造回执。恢复副本先可比较，明确选择写回才重新走 044 冲突检查。
 
@@ -68,7 +72,7 @@ Auto 本地存储、原文差异、文件服务、保留与清理策略。文中
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/055/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 055` 仅跑无头项。本案用无头浏览器或离屏控件完成，无需占用用户桌面。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/055/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 055` 仅跑无头项。本案用无头浏览器或离屏控件完成，无需占用用户桌面。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -88,7 +92,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-055-local-version-history`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-055/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-055-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-055/<repo>`（Wave 2 与 PLAN-049、PLAN-052 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `history.at` 建独立存储、提交状态与来源映射，验证重启选取。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui、auto-down 在历史面板接只读差异及恢复副本，验证冲突保护。
@@ -98,6 +102,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-055 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，改 `depends_on: [PLAN-047, PLAN-050]`（纳入 Wave 2 与 049/052 并行开发），补充界面设计图 `attachments/designs/055-version-history-and-diff.jpg`。
 - 2026-12-22 · `stage: new` · PLAN-055 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [054](054-relative-assets-and-images.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

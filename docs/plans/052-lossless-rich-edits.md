@@ -4,11 +4,11 @@ status: drafting
 feature_name: 按原文范围开放受限富文本编辑
 author: [codex]
 created_at: 2026-12-22T08:12:23Z
-updated_at: 2026-12-22T08:17:46Z
-plan_revision: 1
+updated_at: 2026-12-25T05:35:00Z
+plan_revision: 2
 current_step: 0
 total_steps: 5
-depends_on: [PLAN-051]
+depends_on: [PLAN-048]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
 supersedes_spec_components:
   - docs/specs/editor-host-capabilities.md
@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-down、auto-ui 牵头。** 两端已开放的富文本操作只修改指定范围，无法证明保真时安全返回源码。
 
-前置为 [051](051-editor-performance-budget.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-052)移交。
+前置为 [048](048-ime-history-and-commands.md) 的交付回执（复用 042 `source_map.at`、044 保存与 048 IME/撤销，Wave 2 可与 049、055 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-052)移交。
 
 ## 1. 目标
 
@@ -49,9 +49,13 @@ AutoDown `applyOp`、Rust 原生编辑内核、Vue EngineEditor、AutoJade 源�
 
 原生 `flatten_inlines/emit_seg` 不能重建全部行内标记。对 13 份非空样例原生精确通过 0 份、Vue 1 份，Vue 局部样本还会失去图片标题、缩进和转义。
 
-本案分端、分格式、分操作登记支持表，默认仍进源码模式。不得通过拒绝全部输入满足保真率。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-052)及[editor-host-capabilities](../specs/editor-host-capabilities.md)、[editor-safety](../specs/editor-safety.md)。本轮授权为制定计划，未变更实现、关联或发行状态。
+本案分端、分格式、分操作登记支持表，默认仍进源码模式。不得通过拒绝全部输入满足保真率。2026-12-25 实勘：`auto-down/auto/parser/source_map.at` 已提供字节区间、保护段分类与 `applySourcePatches/invertPatches`，但 `EngineEditor.vue:492-499` 与 `auto-ui/autodown_editor/core.rs` 仍走全量重序列化回写。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-052)及[editor-host-capabilities](../specs/editor-host-capabilities.md)、[editor-safety](../specs/editor-safety.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
+
+### 界面设计图
+
+![PLAN-052 受限保真富文本模式与受保护语法安全回退设计图](attachments/designs/052-lossless-rich-edit-and-fallback.jpg)
 
 最小支持集为普通标题和普通段落内连续纯文本的插入、删除和替换，含中文提交。源文混合标记时只开放能唯一定位的文本区间。输入会改变语法边界、跨块、未知节点和过期版本一律不直接写。给出回源码的原位置与待输入内容，用户确认后只应用一次。显式排版和结构变换另议。引擎自带保存按钮继续隐藏或代理宿主唯一保存入口。
 
@@ -68,7 +72,7 @@ AutoDown `applyOp`、Rust 原生编辑内核、Vue EngineEditor、AutoJade 源�
 
 **本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
-沿用 041 拟建选择器。work 在 `tests/default-editor/052/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 052` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 052 --desktop-only` 串行核验 V-01、V-02 的原生局部输入和中文提交。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
+沿用 041 已交付选择器。work 在 `tests/default-editor/052/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 052` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 052 --desktop-only` 串行核验 V-01、V-02 的原生局部输入和中文提交。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
 | 用例 | 输入及生产入口 | 断言与证据 |
 | --- | --- | --- |
@@ -88,7 +92,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 8. 执行步骤
 
-拟用分支 `codex/jade-052-lossless-rich-edits`，按实际改动仓使用 `/home/zpm/.codex/worktrees/jade-052/<repo>`。开工登记真实基点、上游版本和工作树，评审复用同树。
+拟用分支 `plan-052-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-052/<repo>`（Wave 2 与 PLAN-049、PLAN-055 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
 - [ ] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-ui 以 042 切片替代两端全量重建，记录支持表与真实输入结果。
 - [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 在 `editor_store.at` 贯通历史、输入法与保存链路，auto-lang 核载荷。
@@ -98,6 +102,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: new` · PLAN-052 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，解除对 051 的非实质串行依赖（改 `depends_on: [PLAN-048]`，纳入 Wave 2 与 049/055 并行开发），补充界面设计图 `attachments/designs/052-lossless-rich-edit-and-fallback.jpg`。
 - 2026-12-22 · `stage: new` · PLAN-052 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [051](051-editor-performance-budget.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项

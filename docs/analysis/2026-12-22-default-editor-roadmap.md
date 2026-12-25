@@ -62,32 +62,34 @@
 
 ### P1 · 达到自选日用试用条件
 
-| 计划 | 前置 | 牵头仓 | 交付判据 |
+**并行开发批次（r2 修订，2026-12-25）**　解除 P1/P2 间的非实质串行链，按真实数据与接口依赖拆为五波并行开发、串行合入主线：Wave 1（`048` ∥ `050`）→ Wave 2（`049` ∥ `052` ∥ `055`）→ Wave 3（`053` ∥ `054` ∥ `051`）→ Wave 4（`056`）→ Wave 5（`057`）。含界面改动的 8 份计划（048/049/050/052/053/054/055/056）均已配齐 Nano Banana 3 设计图并嵌入各计划 §5（`docs/plans/attachments/designs/`）。
+
+| 计划 | 波次 / 前置 | 牵头仓 | 交付判据 |
 | --- | --- | --- | --- |
-| <a id="plan-048"></a>[048 打通中文输入、跨段选择、撤销与剪贴板命令](../plans/048-ime-history-and-commands.md) | 047 | auto-ui、auto-down | 一次组合输入只提交一次，六个编辑命令可从菜单和快捷键正确操作当前选区。 |
-| <a id="plan-049"></a>[049 增加文内查找替换和标签视图恢复](../plans/049-document-search-and-view-state.md) | 048 | auto-jade、auto-ui | 查找定位到可见文字，全部替换可一次撤销，切页恢复光标和视口。 |
-| <a id="plan-050"></a>[050 接通独立文件、桌面打开与另存为](../plans/050-standalone-open-and-save-as.md) | 049 | auto-jade | 隔离安装后可双击、再次打开、拖放和另存，两个后缀可独立撤销关联。 |
-| <a id="plan-051"></a>[051 控制启动、输入、草稿和索引延迟](../plans/051-editor-performance-budget.md) | 050 | auto-jade | 200 页基准下有可复跑的冷开、热开和按键到可见的 P95 数据。 |
+| <a id="plan-048"></a>[048 打通中文输入、跨段选择、撤销与剪贴板命令](../plans/048-ime-history-and-commands.md) | Wave 1 · 047 | auto-ui、auto-down | 一次组合输入只提交一次，六个编辑命令可从菜单和快捷键正确操作当前选区。 |
+| <a id="plan-049"></a>[049 增加文内查找替换和标签视图恢复](../plans/049-document-search-and-view-state.md) | Wave 2 · 048 | auto-jade、auto-ui | 查找定位到可见文字，全部替换可一次撤销，切页恢复光标和视口。 |
+| <a id="plan-050"></a>[050 接通独立文件、桌面打开与另存为](../plans/050-standalone-open-and-save-as.md) | Wave 1 · 047 | auto-jade | 隔离安装后可双击、再次打开、拖放和另存，两个后缀可独立撤销关联。 |
+| <a id="plan-051"></a>[051 控制启动、输入、草稿和索引延迟](../plans/051-editor-performance-budget.md) | Wave 3 · 048、050 | auto-jade | 200 页基准下有可复跑的冷开、热开和按键到可见的 P95 数据。 |
 
 **阶段出口**　按平台和后缀开放自选试用。拟议基准为 200 页、日常文件至 100 KiB，输入至可见、热开、冷开 P95 依次不超过 50 ms、500 ms、2 s。1 MiB 另记压力结果。未达标的组合记录原因，保留原程序。
 
 ### P2 · 补齐长文、资料和写作体验
 
-| 计划 | 前置 | 牵头仓 | 交付判据 |
+| 计划 | 波次 / 前置 | 牵头仓 | 交付判据 |
 | --- | --- | --- | --- |
-| <a id="plan-052"></a>[052 按原文范围开放受限富文本编辑](../plans/052-lossless-rich-edits.md) | 051 | auto-down、auto-ui | 两端已开放的富文本操作只修改指定范围，无法证明保真时安全返回源码。 |
-| <a id="plan-053"></a>[053 增加文档大纲、锚点定位与阅读模式](../plans/053-outline-anchors-and-reading.md) | 052 | auto-jade、auto-down | 从大纲和链接能滚到正确段落，阅读后返回原编辑位置。 |
-| <a id="plan-054"></a>[054 支持相对图片预览、粘贴与附件管理](../plans/054-relative-assets-and-images.md) | 053 | auto-jade、auto-ui | 相对图片可预览，插入附件不覆盖同名资源，失败不留下无效链接。 |
-| <a id="plan-055"></a>[055 提供本地版本历史、差异比较与恢复副本](../plans/055-local-version-history.md) | 054 | auto-jade | 历史版本可以定位、比较和恢复，清理历史不影响任何待恢复草稿。 |
-| <a id="plan-056"></a>[056 整理写作工作区、窄窗和专注模式](../plans/056-writing-workspace-layout.md) | 055 | auto-jade、auto-ui | 单文件可以专注写作，工作区导航与当前文档工具互不挤占，窄窗仍能操作。 |
+| <a id="plan-052"></a>[052 按原文范围开放受限富文本编辑](../plans/052-lossless-rich-edits.md) | Wave 2 · 048 | auto-down、auto-ui | 两端已开放的富文本操作只修改指定范围，无法证明保真时安全返回源码。 |
+| <a id="plan-053"></a>[053 增加文档大纲、锚点定位与阅读模式](../plans/053-outline-anchors-and-reading.md) | Wave 3 · 049 | auto-jade、auto-down | 从大纲和链接能滚到正确段落，阅读后返回原编辑位置。 |
+| <a id="plan-054"></a>[054 支持相对图片预览、粘贴与附件管理](../plans/054-relative-assets-and-images.md) | Wave 3 · 047、050 | auto-jade、auto-ui | 相对图片可预览，插入附件不覆盖同名资源，失败不留下无效链接。 |
+| <a id="plan-055"></a>[055 提供本地版本历史、差异比较与恢复副本](../plans/055-local-version-history.md) | Wave 2 · 047、050 | auto-jade | 历史版本可以定位、比较和恢复，清理历史不影响任何待恢复草稿。 |
+| <a id="plan-056"></a>[056 整理写作工作区、窄窗和专注模式](../plans/056-writing-workspace-layout.md) | Wave 4 · 050、053、055 | auto-jade、auto-ui | 单文件可以专注写作，工作区导航与当前文档工具互不挤占，窄窗仍能操作。 |
 
 **阶段出口**　进入候选准备。源码仍是默认编辑模式，富文本写能力按操作单独验收。大纲、附件和历史必须使用同一份未被重排的原文。不得把富文本未通过的项合并计入源码通过率。
 
 ### 收尾 · 完整验收和默认关联决策
 
-| 计划 | 前置 | 牵头仓 | 交付判据 |
+| 计划 | 波次 / 前置 | 牵头仓 | 交付判据 |
 | --- | --- | --- | --- |
-| <a id="plan-057"></a>[057 集中收尾、缺陷修复、完整回归与默认关联决策](../plans/057-final-regression-and-bugfix.md) | 056 | auto-jade | 一份冻结候选、一套可追溯的完整结果，以及按平台和格式分别签署的采用或暂缓建议。 |
+| <a id="plan-057"></a>[057 集中收尾、缺陷修复、完整回归与默认关联决策](../plans/057-final-regression-and-bugfix.md) | Wave 5 · 051、052、054、056 | auto-jade | 一份冻结候选、一套可追溯的完整结果，以及按平台和格式分别签署的采用或暂缓建议。 |
 
 | 057 的阶段 | 本阶段允许的验证 | 结束条件 |
 | --- | --- | --- |
