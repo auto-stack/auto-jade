@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-058
-status: drafting
+status: executing
 feature_name: 为 AutoLookup 提供按文档授权查询与原文精确定位
 author: [Codex]
 created_at: 2026-12-25
 updated_at: 2026-12-25
 plan_revision: 1
-current_step: 0
+current_step: 2
 total_steps: 7
 depends_on: [PLAN-042, PLAN-043]
 affects: [auto-jade]
@@ -123,9 +123,9 @@ node scripts/editor-check.mjs --plan 058 --desktop-only
 
 按应用仓规约在 `D:/autostack/auto-jade` 独立 clone 的 `main` 顺序执行和复审。开工登记实际基点、任务 ID、工具与依赖版本。与编辑器系列协调共享文件的单写入时段。改动其他仓的实现需由所属仓安排。
 
-- [ ] T-01 对齐两端契约并验证可行性
+- [x] T-01 对齐两端契约并验证可行性
   - owner_stage: work。以 §4 为基线即可开始。核对 002 T-01，验证 §10 各项，新增 `docs/plans/attachments/058-provider-contract.md` 和测试清单，记录可重放请求、预期、缺口及责任方。对应 V-01 至 V-07、AC-01 至 AC-05。
-- [ ] T-02 约束授权和读取范围
+- [x] T-02 约束授权和读取范围
   - owner_stage: work。依赖 T-01 的身份与通道结论。在 `src/back/` 新增独立受限入口，核对 `api.at`、`wsys.at` 边界，验证冷启、授权交集、拒绝和日志。对应 V-01、V-03，AC-01。
 - [ ] T-03 查询已保存正文并生成引用
   - owner_stage: work。依赖 T-02 和可靠文件身份。新增受限文档读取、首命中范围与片段生成，核对旧 `search_json` 兼容性。对应 V-02、V-03，AC-02。
@@ -141,6 +141,7 @@ node scripts/editor-check.mjs --plan 058 --desktop-only
 ## 9. 复审记录
 
 - 2026-12-25 · stage: new · plan_id: PLAN-058 · plan_revision: r1 · outcome: pass · next: work T-01。已核对 §4 所列基线和 §6 示例库 Git 原始字节。仅立项，未实施，功能验证与独立复审均待执行。
+- 2026-12-25 · stage: work · plan_id: PLAN-058 · plan_revision: r1 · worktree: `D:/autostack/auto-jade` · branch: `main` · base: `f4bfc50` · outcome: partial（T-01、T-02 通过；T-03 已实现但未签收）· next: 解除 G1–G3 后继续 T-03/T-04。进入 `executing`。新增 [提供方契约、实测与缺口](attachments/058-provider-contract.md) 和 `tests/default-editor/058/`。真实生成 Rust 后端上完成 `/api/knowledge-provider/1/{health,capabilities,lookup,reveal}`：可信策略文件逐调用重读；`grant_epoch` 按策略文件 SHA-256 与单调序号变化，重授原策略不回旧代次；按原主体/应用/库/文档交集查正文，UTF-8 字节范围、首命中与标量片段通过独立原字节对照（`[77,89)`、`[155,179)`、`[363,369)`）。提交 `0e17a2b`。准备入口 `AUTO_UI_ACE_VUE=1 auto-ui-tool gen-vue .` 后跑 `node tests/default-editor/058/tools/prepare-backend.mjs`（本轮 READY 12 s）；`node scripts/editor-check.mjs --plan 058` 实际 4/4：`058-v01-auth` 66/66/885 ms、`058-v02-content` 61/61/1081 ms、`058-v03-limits-compat` 33/33/895 ms、`058-v04-invalidation` 51/51/894 ms（每案 ≤10 s，均含夹具/启动/断言/清理；生成与编译在准备期，不计入案内）。**未签收/未执行**：T-03 的同路径同字节且 mtime 未变重建仍复用旧引用（`probe-identity-gap.mjs` 实测 `same? true same locator? true`；当前通用文件 API 只有秒粒度 mtime+size+摘要，不足以作完整实例身份）；`reveal` 对校验通过的引用故意返回 `source_unavailable`，尚未有实际源码视口选中/高亮回执；V-04 窗口侧、V-05、V-06、V-07、V-03 的 500 ms 传输超时、`--desktop-only` 均未执行。三项上游缺口及解除条件记于契约 §7（G1 两轨精确可见定位、G2 文档实例身份、G3 AV 跨进程入口），需 AutoUI/AutoLang 供给或另案，不篡改本仓验收。T-03/T-04..T-07 保持未勾选。
 
 ## 10. 待澄清事项
 
