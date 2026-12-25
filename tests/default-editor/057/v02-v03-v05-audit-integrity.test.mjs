@@ -140,11 +140,13 @@ check(
   'docs/specs/release-readiness.md records PLAN-057 SD-01 (--final 057 & sign-off/rollback gates)',
 )
 
-const planPath = path.join(REPO, 'docs', 'plans', '057-final-regression-and-bugfix.md')
+const planPathActive = path.join(REPO, 'docs', 'plans', '057-final-regression-and-bugfix.md')
+const planPathArchived = path.join(REPO, 'docs', 'plans', 'archived', '057-final-regression-and-bugfix.md')
+const planPath = fs.existsSync(planPathActive) ? planPathActive : planPathArchived
 const planDoc = fs.readFileSync(planPath, 'utf8')
 check(
   planDoc.includes('DEF-057-') && planDoc.includes('暂缓默认切换'),
-  'docs/plans/057-final-regression-and-bugfix.md updated with measured defect ledger and honest deferral decision',
+  'PLAN-057 document (active or archived) updated with measured defect ledger and honest deferral decision',
 )
 
 const wallMs = Math.round(performance.now() - tStart)
