@@ -29,6 +29,15 @@ fn cv_bool_str(b bool) str {
 }
 
 fn cv_json_esc(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc.slice(1, enc.len() - 1)
+    }
     var r str = s.replace("\\", "\\\\")
     r = r.replace("\"", "\\\"")
     r = r.replace("\n", "\\n")

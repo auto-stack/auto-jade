@@ -390,6 +390,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - `POST /api/canvas_save` 强制校验待写 `content` 为合法 JSON Canvas 根对象（非法 JSON 直接以 `status: "invalid-json"` 拒写，零落盘）。
    - `mode == "create"` 经 PLAN-044 `write_source_versioned_impl(..., "create")` 排他创建，目标已存在时返回 `status: "exists"` 且零覆写。
    - `mode == "replace"` 强制要求非空 `expected_version` 与磁盘当前 SHA-256 版本一致；空版本或陈旧版本一律返回 `ok: false, status: "conflict"` 且**零磁盘写入**。
-   - 序列化落盘保留所有 JSON Canvas 1.0 未知顶层、节点级与连线级扩展字段不丢弃；「思考卡转独立笔记 `.ad`」同样经 PLAN-044 `mode="create"` 排他创建，遇重名冲突拒绝覆盖并保持原卡片不变。
+   - 序列化落盘保留所有 JSON Canvas 1.0 未知顶层、节点级与连线级扩展字段不丢弃；「思考卡转独立笔记 `.ad`」同样执行严格分段路径校验（拒绝穿越段、绝对路径、反斜杠、控制字符及 `.auto-jade/` / `.trash/` / `.hidden.ad` 等点前缀段）并经 PLAN-044 `mode="create"` 排他创建，遇重名或非法路径安全拒绝零写盘并保持原卡片不变。
+   - 渲染与几何计算严格强制数值有限化（`safeCoord`/`safeDim`）与 `nodes`/`edges` 非对象元素容错，杜绝恶意 `.canvas` 节点坐标属性逃逸注入 XSS 或空元素崩溃；后端 JSON 响应经 RFC 8259 完整控制字符转义（`json.encode`），确保含控制字符的损坏 `.canvas` 亦可靠返回 `corrupt: true`。
 
 

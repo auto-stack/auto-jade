@@ -98,6 +98,90 @@ function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;')
 }
 
+function safeFiniteNum(v: unknown, fallback: number): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v)
+    if (Number.isFinite(n)) return n
+  }
+  return fallback
+}
+
+function safeCoord(v: unknown, fallback = 40): number {
+  const n = safeFiniteNum(v, fallback)
+  return Math.max(-100000, Math.min(100000, n))
+}
+
+function safeDim(v: unknown, fallback = 240, min = 60): number {
+  const n = safeFiniteNum(v, fallback)
+  return Math.max(min, Math.min(20000, n))
+}
+
+function sanitizeCanvasNode(raw: unknown, idx: number): CanvasNode | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  return {
+    ...obj,
+    id: typeof obj.id === 'string' && obj.id.length > 0 ? obj.id : `node-${idx}`,
+    type: typeof obj.type === 'string' && obj.type.length > 0 ? obj.type : 'text',
+    x: safeCoord(obj.x, 40 + (idx % 6) * 40),
+    y: safeCoord(obj.y, 40 + (idx % 6) * 40),
+    width: safeDim(obj.width, 260, 80),
+    height: safeDim(obj.height, 150, 60),
+  }
+}
+
+function sanitizeCanvasEdge(raw: unknown, idx: number): CanvasEdge | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  if (typeof obj.fromNode !== 'string' || typeof obj.toNode !== 'string') return null
+  const validSides: CanvasSide[] = ['top', 'right', 'bottom', 'left']
+  const out: CanvasEdge = {
+    ...obj,
+    id: typeof obj.id === 'string' && obj.id.length > 0 ? obj.id : `edge-${idx}`,
+    fromNode: obj.fromNode,
+    toNode: obj.toNode,
+  }
+  if (typeof obj.fromSide === 'string' && validSides.includes(obj.fromSide as CanvasSide)) {
+    out.fromSide = obj.fromSide as CanvasSide
+  } else {
+    delete out.fromSide
+  }
+  if (typeof obj.toSide === 'string' && validSides.includes(obj.toSide as CanvasSide)) {
+    out.toSide = obj.toSide as CanvasSide
+  } else {
+    delete out.toSide
+  }
+  return out
+}
+
+function validateAdNoteRelPath(rawFilename: string): { ok: true; path: string } | { ok: false; error: string } {
+  const raw = String(rawFilename ?? '')
+  if (/[\x00-\x1f\x7f]/.test(raw) || raw.includes('\\')) {
+    return { ok: false, error: '文件名不允许包含反斜杠或控制字符' }
+  }
+  let fname = raw.trim()
+  if (!fname) return { ok: false, error: '请输入目标笔记文件名' }
+  if (fname.startsWith('/') || fname.endsWith('/') || fname.includes(':') || /[*?"<>|]/.test(fname)) {
+    return { ok: false, error: '文件名不允许包含绝对路径、盘符或非法字符' }
+  }
+  if (!fname.toLowerCase().endsWith('.ad')) {
+    fname = fname.replace(/\.md$/i, '') + '.ad'
+  }
+  const segs = fname.split('/')
+  for (const seg of segs) {
+    if (!seg || seg === '.' || seg === '..' || seg.startsWith('.')) {
+      return { ok: false, error: '路径不允许包含空段、穿越段或隐藏点目录/点文件（如 .auto-jade / .hidden.ad）' }
+    }
+  }
+  const last = segs[segs.length - 1]
+  const stem = last.slice(0, -3)
+  if (!stem || stem.startsWith('.')) {
+    return { ok: false, error: '目标 .ad 笔记文件名必须包含非空主名且不能以点开头' }
+  }
+  return { ok: true, path: fname }
+}
+
 function resolveColorHex(c?: string): string {
   if (!c) return DEFAULT_ACCENT
   const trimmed = String(c).trim()
@@ -1108,15 +1192,27 @@ async function apiPostText(url: string, body: Record<string, unknown>): Promise<
 }
 
 function getSidePoint(node: CanvasNode, side: CanvasSide): { x: number; y: number } {
-  if (side === 'top') return { x: node.x + node.width / 2, y: node.y }
-  if (side === 'right') return { x: node.x + node.width, y: node.y + node.height / 2 }
-  if (side === 'bottom') return { x: node.x + node.width / 2, y: node.y + node.height }
-  return { x: node.x, y: node.y + node.height / 2 }
+  const nx = safeCoord(node.x, 0)
+  const ny = safeCoord(node.y, 0)
+  const nw = safeDim(node.width, 260, 80)
+  const nh = safeDim(node.height, 150, 60)
+  if (side === 'top') return { x: nx + nw / 2, y: ny }
+  if (side === 'right') return { x: nx + nw, y: ny + nh / 2 }
+  if (side === 'bottom') return { x: nx + nw / 2, y: ny + nh }
+  return { x: nx, y: ny + nh / 2 }
 }
 
 function autoBestSides(from: CanvasNode, to: CanvasNode): { fromSide: CanvasSide; toSide: CanvasSide } {
-  const fc = { x: from.x + from.width / 2, y: from.y + from.height / 2 }
-  const tc = { x: to.x + to.width / 2, y: to.y + to.height / 2 }
+  const fx = safeCoord(from.x, 0)
+  const fy = safeCoord(from.y, 0)
+  const fw = safeDim(from.width, 260, 80)
+  const fh = safeDim(from.height, 150, 60)
+  const tx = safeCoord(to.x, 0)
+  const ty = safeCoord(to.y, 0)
+  const tw = safeDim(to.width, 260, 80)
+  const th = safeDim(to.height, 150, 60)
+  const fc = { x: fx + fw / 2, y: fy + fh / 2 }
+  const tc = { x: tx + tw / 2, y: ty + th / 2 }
   const dx = tc.x - fc.x
   const dy = tc.y - fc.y
   if (Math.abs(dx) >= Math.abs(dy)) {
@@ -1174,7 +1270,7 @@ class AutoCanvasController {
   private undoStack: CanvasDocument[] = []
   private redoStack: CanvasDocument[] = []
   private filePreviewCache = new Map<string, string>()
-  private modal: null | 'new' | 'pick-file' | 'promote' = null
+  private modal: null | 'new' | 'save-new' | 'pick-file' | 'promote' = null
   private modalError = ''
   private modalInput = ''
   private modalPages: WorkspacePageName[] = []
@@ -1314,8 +1410,18 @@ class AutoCanvasController {
     try {
       const parsed = JSON.parse(String(res.content || '{}'))
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const nodes = Array.isArray(parsed.nodes) ? parsed.nodes : []
-        const edges = Array.isArray(parsed.edges) ? parsed.edges : []
+        const rawNodes: unknown[] = Array.isArray(parsed.nodes) ? parsed.nodes : []
+        const rawEdges: unknown[] = Array.isArray(parsed.edges) ? parsed.edges : []
+        const nodes: CanvasNode[] = []
+        rawNodes.forEach((rn, idx) => {
+          const sn = sanitizeCanvasNode(rn, idx)
+          if (sn) nodes.push(sn)
+        })
+        const edges: CanvasEdge[] = []
+        rawEdges.forEach((re, idx) => {
+          const se = sanitizeCanvasEdge(re, idx)
+          if (se) edges.push(se)
+        })
         this.doc = { ...parsed, nodes, edges }
       } else {
         this.corrupt = true
@@ -1332,11 +1438,11 @@ class AutoCanvasController {
     await this.ensureFilePreviews()
   }
 
-  public async createCanvas(rawName: string): Promise<{ ok: boolean; error?: string; path?: string }> {
+  public async createCanvas(rawName: string, preserveCurrentDoc = false): Promise<{ ok: boolean; error?: string; path?: string }> {
     let name = String(rawName || '').trim()
     if (!name) return { ok: false, error: '请输入白板文件名' }
     if (!name.toLowerCase().endsWith('.canvas')) name += '.canvas'
-    const initial: CanvasDocument = { nodes: [], edges: [] }
+    const initial: CanvasDocument = preserveCurrentDoc ? cloneDoc(this.doc) : { nodes: [], edges: [] }
     const content = JSON.stringify(initial, null, 2) + '\n'
     const res = await apiPost('/api/canvas_save', {
       path: name,
@@ -1354,19 +1460,32 @@ class AutoCanvasController {
     this.dirty = false
     this.corrupt = false
     this.corruptError = ''
-    this.undoStack = []
-    this.redoStack = []
-    this.selectedNodeId = ''
-    this.selectedEdgeId = ''
+    if (!preserveCurrentDoc) {
+      this.undoStack = []
+      this.redoStack = []
+      this.selectedNodeId = ''
+      this.selectedEdgeId = ''
+      this.panX = 120
+      this.panY = 100
+      this.zoom = 1
+    }
     this.modal = null
     this.modalError = ''
     const listRes = await apiGet('/api/canvas_list')
     if (listRes?.ok && Array.isArray(listRes.items)) this.items = listRes.items
-    this.panX = 120
-    this.panY = 100
-    this.zoom = 1
-    this.showToast(`已创建白板 ${createdPath}`, 'ok')
+    this.showToast(preserveCurrentDoc ? `已保存白板 ${createdPath}` : `已创建白板 ${createdPath}`, 'ok')
     return { ok: true, path: createdPath }
+  }
+
+  private flushPendingEdits(): void {
+    if (this.editingNodeId) {
+      this.commitInlineEdit()
+    }
+    const edgeInp = this.host?.querySelector('[data-edge-label-input]') as HTMLInputElement | null
+    if (edgeInp) {
+      const eid = edgeInp.getAttribute('data-edge-label-input') || ''
+      if (eid) this.setEdgeLabel(eid, edgeInp.value)
+    }
   }
 
   public async save(): Promise<{ ok: boolean; error?: string }> {
@@ -1374,8 +1493,9 @@ class AutoCanvasController {
       this.showToast('当前白板 JSON 已损坏，保存已锁定（零覆写原文件）', 'error')
       return { ok: false, error: 'corrupt-locked' }
     }
+    this.flushPendingEdits()
     if (!this.currentPath) {
-      this.openModal('new')
+      this.openModal('save-new')
       return { ok: false, error: 'no-active-canvas' }
     }
     const content = JSON.stringify(this.doc, null, 2) + '\n'
@@ -1440,10 +1560,15 @@ class AutoCanvasController {
     let maxX = -Infinity
     let maxY = -Infinity
     for (const n of this.doc.nodes) {
-      minX = Math.min(minX, n.x)
-      minY = Math.min(minY, n.y - (n.type === 'group' ? 30 : 0))
-      maxX = Math.max(maxX, n.x + n.width)
-      maxY = Math.max(maxY, n.y + n.height)
+      if (!n || typeof n !== 'object') continue
+      const nx = safeCoord(n.x, 0)
+      const ny = safeCoord(n.y, 0)
+      const nw = safeDim(n.width, 260, 80)
+      const nh = safeDim(n.height, 150, 60)
+      minX = Math.min(minX, nx)
+      minY = Math.min(minY, ny - (n.type === 'group' ? 30 : 0))
+      maxX = Math.max(maxX, nx + nw)
+      maxY = Math.max(maxY, ny + nh)
     }
     const bw = Math.max(200, maxX - minX)
     const bh = Math.max(160, maxY - minY)
@@ -1714,14 +1839,11 @@ class AutoCanvasController {
     const node = this.doc.nodes[idx]
     if (node.type !== 'text') return { ok: false, error: '仅支持将文本卡转为独立 .ad 笔记' }
 
-    let fname = String(rawFilename || '').trim().replace(/\\/g, '/')
-    if (!fname) return { ok: false, error: '请输入目标笔记文件名' }
-    if (fname.startsWith('/') || fname.includes('..') || fname.includes(':')) {
-      return { ok: false, error: '文件名不允许包含绝对路径或穿越段' }
+    const checked = validateAdNoteRelPath(rawFilename)
+    if (!checked.ok) {
+      return { ok: false, error: checked.error }
     }
-    if (!fname.toLowerCase().endsWith('.ad')) {
-      fname = fname.replace(/\.md$/i, '') + '.ad'
-    }
+    const fname = checked.path
 
     const body = String(node.text ?? '')
     const rawResp = await apiPostText('/api/write_source_versioned', {
@@ -1755,10 +1877,10 @@ class AutoCanvasController {
     return { ok: true, path: fname }
   }
 
-  private openModal(kind: 'new' | 'pick-file' | 'promote'): void {
+  private openModal(kind: 'new' | 'save-new' | 'pick-file' | 'promote'): void {
     this.modal = kind
     this.modalError = ''
-    if (kind === 'new') {
+    if (kind === 'new' || kind === 'save-new') {
       this.modalInput = '架构思考.canvas'
     } else if (kind === 'promote') {
       const node = this.doc.nodes.find((n) => n.id === this.selectedNodeId)
@@ -1958,10 +2080,18 @@ class AutoCanvasController {
     let maxX = -Infinity
     let maxY = -Infinity
     for (const n of nodes) {
-      minX = Math.min(minX, n.x)
-      minY = Math.min(minY, n.y)
-      maxX = Math.max(maxX, n.x + n.width)
-      maxY = Math.max(maxY, n.y + n.height)
+      if (!n || typeof n !== 'object') continue
+      const nx = safeCoord(n.x, 0)
+      const ny = safeCoord(n.y, 0)
+      const nw = safeDim(n.width, 260, 80)
+      const nh = safeDim(n.height, 150, 60)
+      minX = Math.min(minX, nx)
+      minY = Math.min(minY, ny)
+      maxX = Math.max(maxX, nx + nw)
+      maxY = Math.max(maxY, ny + nh)
+    }
+    if (!Number.isFinite(minX)) {
+      return `<svg class="jade-canvas-minimap-svg" viewBox="0 0 ${W} ${H}"><rect x="14" y="14" width="156" height="70" rx="6" fill="none" stroke="rgba(148,163,184,0.22)" stroke-dasharray="4 4"/></svg>`
     }
     const pad = 60
     minX -= pad
@@ -1975,11 +2105,16 @@ class AutoCanvasController {
     const offY = (H - bh * scale) / 2
 
     const rects = nodes
+      .filter((n) => n && typeof n === 'object')
       .map((n) => {
-        const x = offX + (n.x - minX) * scale
-        const y = offY + (n.y - minY) * scale
-        const w = Math.max(6, n.width * scale)
-        const h = Math.max(4, n.height * scale)
+        const nx = safeCoord(n.x, 0)
+        const ny = safeCoord(n.y, 0)
+        const nw = safeDim(n.width, 260, 80)
+        const nh = safeDim(n.height, 150, 60)
+        const x = offX + (nx - minX) * scale
+        const y = offY + (ny - minY) * scale
+        const w = Math.max(6, nw * scale)
+        const h = Math.max(4, nh * scale)
         const hex = resolveColorHex(n.color)
         if (n.type === 'group') {
           return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="rgba(99,102,241,0.16)" stroke="rgba(129,140,248,0.65)" stroke-width="1"/>`
@@ -2004,15 +2139,16 @@ class AutoCanvasController {
     const errHtml = this.modalError
       ? `<div class="jade-canvas-modal-err">${escapeHtml(this.modalError)}</div>`
       : ''
-    if (this.modal === 'new') {
+    if (this.modal === 'new' || this.modal === 'save-new') {
+      const isSaveScratch = this.modal === 'save-new'
       return `<div class="jade-canvas-modal-backdrop" data-modal-bg="1">
         <div class="jade-canvas-modal jade-canvas-new-modal">
-          <div class="jade-canvas-modal-title">新建 JSON Canvas 白板</div>
+          <div class="jade-canvas-modal-title">${isSaveScratch ? '保存当前白板为 .canvas' : '新建 JSON Canvas 白板'}</div>
           <input class="jade-canvas-modal-input" data-modal-input="new" value="${escapeHtml(this.modalInput)}" placeholder="例如：架构思考.canvas" />
           ${errHtml}
           <div class="jade-canvas-modal-actions">
             <button type="button" class="jc-btn-ghost" data-modal-cancel="1">取消</button>
-            <button type="button" class="jc-btn-primary" data-modal-confirm="new">排他创建</button>
+            <button type="button" class="jc-btn-primary" data-modal-confirm="new">${isSaveScratch ? '排他保存' : '排他创建'}</button>
           </div>
         </div>
       </div>`
@@ -2085,7 +2221,9 @@ class AutoCanvasController {
 
     // Render SVG edges + label pills
     const nodeById = new Map<string, CanvasNode>()
-    for (const n of this.doc.nodes) nodeById.set(n.id, n)
+    for (const n of this.doc.nodes) {
+      if (n && typeof n === 'object' && typeof n.id === 'string') nodeById.set(n.id, n)
+    }
 
     const markerDefs: string[] = [
       `<marker id="jc-arrow-default" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--jc-edge-stroke)"/></marker>`,
@@ -2099,6 +2237,7 @@ class AutoCanvasController {
     const edgeSvgs: string[] = []
     const edgeLabels: string[] = []
     for (const edge of this.doc.edges) {
+      if (!edge || typeof edge !== 'object') continue
       const fn = nodeById.get(edge.fromNode)
       const tn = nodeById.get(edge.toNode)
       if (!fn || !tn) continue
@@ -2144,18 +2283,24 @@ class AutoCanvasController {
       }
     }
 
-    // Render Nodes (groups first, then cards)
+    // Render Nodes (groups first, then cards) — filter out any invalid non-object entries
+    const safeNodes = this.doc.nodes.filter((n) => n && typeof n === 'object')
     const orderedNodes = [
-      ...this.doc.nodes.filter((n) => n.type === 'group'),
-      ...this.doc.nodes.filter((n) => n.type !== 'group'),
+      ...safeNodes.filter((n) => n.type === 'group'),
+      ...safeNodes.filter((n) => n.type !== 'group'),
     ]
 
     const nodesHtml = orderedNodes
       .map((node) => {
+        const nx = safeCoord(node.x, 40)
+        const ny = safeCoord(node.y, 40)
+        const nw = safeDim(node.width, 260, 80)
+        const nh = safeDim(node.height, 150, 60)
         const selected = node.id === this.selectedNodeId
         const editing = node.id === this.editingNodeId
         const colorPop = node.id === this.colorPopoverNodeId
         const hex = resolveColorHex(node.color)
+        const groupBorderStyle = node.color && /^#[0-9a-fA-F]{6}$/.test(hex) ? `border-color:${escapeHtml(hex)}88;` : ''
         const portsHtml = (['top', 'right', 'bottom', 'left'] as CanvasSide[])
           .map(
             (side) =>
@@ -2186,7 +2331,7 @@ class AutoCanvasController {
                 <button type="button" class="jc-mb-btn is-danger jade-canvas-delete-btn" data-delete-node="${escapeHtml(node.id)}">删除</button>
               </div>`
             : ''
-          return `<div class="jade-canvas-node jade-canvas-group ${selected ? 'is-selected' : ''}" data-node-id="${escapeHtml(node.id)}" data-node-type="group" style="left:${node.x}px;top:${node.y}px;width:${node.width}px;height:${node.height}px;border-color:${escapeHtml(node.color ? hex + '88' : '')}">
+          return `<div class="jade-canvas-node jade-canvas-group ${selected ? 'is-selected' : ''}" data-node-id="${escapeHtml(node.id)}" data-node-type="group" style="left:${nx}px;top:${ny}px;width:${nw}px;height:${nh}px;${groupBorderStyle}">
             <div class="jade-canvas-group-tab" data-group-tab="${escapeHtml(node.id)}">${tabInner}</div>
             ${miniBar}
             ${swatchHtml}
@@ -2213,7 +2358,7 @@ class AutoCanvasController {
                 <button type="button" class="jc-mb-btn is-danger jade-canvas-delete-btn" data-delete-node="${escapeHtml(node.id)}">删除</button>
               </div>`
             : ''
-          return `<div class="jade-canvas-node jade-canvas-card jade-canvas-file ${selected ? 'is-selected' : ''}" data-node-id="${escapeHtml(node.id)}" data-node-type="file" data-file-path="${escapeHtml(relPath)}" style="left:${node.x}px;top:${node.y}px;width:${node.width}px;height:${node.height}px">
+          return `<div class="jade-canvas-node jade-canvas-card jade-canvas-file ${selected ? 'is-selected' : ''}" data-node-id="${escapeHtml(node.id)}" data-node-type="file" data-file-path="${escapeHtml(relPath)}" style="left:${nx}px;top:${ny}px;width:${nw}px;height:${nh}px">
             ${miniBar}
             ${swatchHtml}
             <div class="jade-canvas-card-clip">
@@ -2246,7 +2391,7 @@ class AutoCanvasController {
         const bodyInner = editing
           ? `<textarea class="jade-canvas-inline-editor" data-text-edit="${escapeHtml(node.id)}">${escapeHtml(node.text || '')}</textarea>`
           : renderCardMarkdown(node.text || '', 9)
-        return `<div class="jade-canvas-node jade-canvas-card jade-canvas-text ${selected ? 'is-selected' : ''}" data-node-id="${escapeHtml(node.id)}" data-node-type="text" style="left:${node.x}px;top:${node.y}px;width:${node.width}px;height:${node.height}px">
+        return `<div class="jade-canvas-node jade-canvas-card jade-canvas-text ${selected ? 'is-selected' : ''}" data-node-id="${escapeHtml(node.id)}" data-node-type="text" style="left:${nx}px;top:${ny}px;width:${nw}px;height:${nh}px">
           ${miniBar}
           ${swatchHtml}
           <div class="jade-canvas-card-clip">
@@ -2543,7 +2688,8 @@ class AutoCanvasController {
     const newBtn = host.querySelector('[data-modal-confirm="new"]') as HTMLButtonElement | null
     if (newBtn) {
       newBtn.onclick = async () => {
-        const res = await this.createCanvas(this.modalInput)
+        const preserveDoc = this.modal === 'save-new'
+        const res = await this.createCanvas(this.modalInput, preserveDoc)
         if (!res.ok) {
           this.modalError = res.error || '新建失败'
           this.render()

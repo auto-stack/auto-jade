@@ -40,6 +40,7 @@ fs.writeFileSync(path.join(ws, 'notes.md'), '# Not a canvas\n', 'utf8')
 fs.writeFileSync(path.join(ws, '.hidden.canvas'), '{"nodes":[],"edges":[]}\n', 'utf8')
 fs.writeFileSync(path.join(ws, '.auto-jade', 'internal.canvas'), '{"nodes":[],"edges":[]}\n', 'utf8')
 fs.writeFileSync(path.join(ws, 'corrupt.canvas'), '{ "nodes": [ broken json', 'utf8')
+fs.writeFileSync(path.join(ws, 'corrupt-ctrl.canvas'), '\x01\x02{broken\x07control', 'utf8')
 fs.writeFileSync(path.join(ws, 'bad-shape.canvas'), '{"nodes": "not-an-array", "edges": []}', 'utf8')
 fs.writeFileSync(path.join(ws, 'binary.canvas'), Buffer.from([0xff, 0xfe, 0x00, 0x80, 0x81]))
 
@@ -113,6 +114,16 @@ try {
 
   const readBadShape = await apiPost('/api/canvas_read', { path: 'bad-shape.canvas' })
   r.eq(readBadShape.corrupt, true, 'canvas_read flags non-array nodes as corrupt:true')
+
+  // F-03 regression: corrupt UTF-8 .canvas with ASCII control chars (\x01\x02\x07) returns valid RFC 8259 JSON
+  const ctrlBefore = readBytes(path.join(ws, 'corrupt-ctrl.canvas'))
+  const snapBeforeCtrl = snapshotDir(ws)
+  const readCtrl = await apiPost('/api/canvas_read', { path: 'corrupt-ctrl.canvas' })
+  r.eq(readCtrl.ok, true, 'F-03: canvas_read control-char corrupt file returns valid JSON ok:true')
+  r.eq(readCtrl.corrupt, true, 'F-03: canvas_read control-char corrupt file flags corrupt:true')
+  r.eq(readCtrl.error, 'Invalid JSON Canvas format', 'F-03: canvas_read control-char corrupt file returns clear error')
+  r.check(eqBuf(ctrlBefore, readBytes(path.join(ws, 'corrupt-ctrl.canvas'))), 'F-03: corrupt-ctrl.canvas bytes untouched')
+  r.eq(JSON.stringify(snapshotDir(ws)), JSON.stringify(snapBeforeCtrl), 'F-03: control-char corrupt read performs ZERO disk writes')
 
   // 4. POST /api/canvas_save mode="create" — exclusive create + collision refusal
   const createBody = '{"nodes":[{"id":"c1","type":"text","x":0,"y":0,"width":220,"height":120,"text":"新建白板"}],"edges":[]}\n'

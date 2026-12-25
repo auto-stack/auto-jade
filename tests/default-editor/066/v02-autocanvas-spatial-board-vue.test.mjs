@@ -168,6 +168,27 @@ const corruptCanvasPath = path.join(ws, '损坏白板.canvas')
 const corruptBytes = Buffer.from('{ "nodes": [ corrupted json', 'utf8')
 fs.writeFileSync(corruptCanvasPath, corruptBytes)
 
+// F-01 regression fixtures: malicious geometry XSS payload + null entry in nodes/edges
+fs.writeFileSync(
+  path.join(ws, '安全回归-xss.canvas'),
+  JSON.stringify({
+    nodes: [
+      {
+        id: 'n_geom',
+        type: 'text',
+        x: '10px"><img src=x onerror="window.__xss_geom=1"><div style="',
+        y: 20,
+        width: 220,
+        height: 120,
+        text: 'geom xss test',
+      },
+      null,
+    ],
+    edges: [null],
+  }) + '\n',
+  'utf8',
+)
+
 const sess = await ensureVue('v02', {
   ws,
   backEnv: {
@@ -182,6 +203,8 @@ try {
   browser = await chromium.launch({ headless: true })
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await ctx.newPage()
+  const pageErrors = []
+  page.on('pageerror', (err) => pageErrors.push(String(err)))
 
   await page.goto(sess.url, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.jade-tree-file', { timeout: 8000 })
@@ -325,6 +348,17 @@ try {
   await page.waitForSelector('.jade-canvas-modal-err', { timeout: 3000 })
   r.eq(fs.readFileSync(existingNotePath, 'utf8'), existingNoteOrig, 'Card-to-Note collision refuses overwrite of existing .ad')
 
+  // F-02 regression: reject hidden dotdirs (.auto-jade/evil.ad) & dotfiles (.hidden.ad) with ZERO disk writes
+  const dotdirRes = await page.evaluate(async () => {
+    const r1 = await window.__autoJadeCanvasEngine.promoteNodeToAd('text-offline', '.auto-jade/evil.ad')
+    const r2 = await window.__autoJadeCanvasEngine.promoteNodeToAd('text-offline', '.hidden.ad')
+    return { r1, r2 }
+  })
+  r.eq(dotdirRes.r1.ok, false, 'F-02: promoteNodeToAd rejects .auto-jade/evil.ad')
+  r.eq(dotdirRes.r2.ok, false, 'F-02: promoteNodeToAd rejects .hidden.ad')
+  r.check(!fs.existsSync(path.join(ws, '.auto-jade', 'evil.ad')), 'F-02: .auto-jade/evil.ad not written to disk')
+  r.check(!fs.existsSync(path.join(ws, '.hidden.ad')), 'F-02: .hidden.ad not written to disk')
+
   // Now promote to fresh .ad file
   await page.fill('.jade-canvas-promote-modal .jade-canvas-modal-input', '离线优先原则.ad')
   await page.click('.jade-canvas-promote-confirm')
@@ -391,7 +425,46 @@ try {
   await page.waitForTimeout(80)
   r.check(eqBuf(readBytes(corruptCanvasPath), corruptBytes), 'corrupt .canvas untouched after open & Ctrl+S (ZERO silent overwrite)')
 
-  // 7. File card ↗ jump-to-source opens AutoBase.ad and closes canvas overlay
+  // 7. F-01 regression: malicious geometry string XSS + null nodes/edges renders with ZERO XSS & ZERO pageerror
+  await page.selectOption('.jade-canvas-select', '安全回归-xss.canvas')
+  await page.waitForSelector('[data-node-id="n_geom"]', { timeout: 4000 })
+  const xssState = await page.evaluate(() => ({
+    xssFired: window.__xss_geom,
+    nodeLeft: document.querySelector('[data-node-id="n_geom"]')?.style?.left,
+  }))
+  r.eq(xssState.xssFired, undefined, 'F-01: geometry attribute injection does NOT execute JS (window.__xss_geom === undefined)')
+  r.check(/^-?\d+px$/.test(xssState.nodeLeft || ''), 'F-01: geometry style coerced to safe finite pixel value')
+  r.eq(pageErrors.length, 0, 'F-01: null nodes/edges + malformed geometry produce ZERO pageerrors')
+
+  // 8. F-04a regression: inline edit + immediate Ctrl+S (without blur) commits & saves typed text to disk
+  await page.dblclick('[data-card-body="n_geom"]')
+  await page.waitForSelector('.jade-canvas-inline-editor', { timeout: 3000 })
+  await page.fill('.jade-canvas-inline-editor', 'TYPED_BEFORE_CTRL_S_F04A')
+  await page.keyboard.press('Control+s')
+  await page.waitForFunction(() => window.__autoJadeCanvasEngine?.getState?.().dirty === false, { timeout: 4000 })
+  const savedAfterCtrlS = JSON.parse(fs.readFileSync(path.join(ws, '安全回归-xss.canvas'), 'utf8'))
+  r.eq(savedAfterCtrlS.nodes[0]?.text, 'TYPED_BEFORE_CTRL_S_F04A', 'F-04a: Ctrl+S during inline edit commits & persists typed text')
+
+  // 9. F-04b regression: saving an unsaved scratch canvas (!currentPath) with cards preserves all cards on disk
+  await page.evaluate(() => {
+    const eng = window.__autoJadeCanvasEngine
+    eng.currentPath = ''
+    eng.expectedVersion = ''
+    eng.corrupt = false
+    eng.doc = { nodes: [], edges: [] }
+    eng.addTextNode('### 草稿卡片保留测试', '4')
+    eng.render()
+  })
+  await page.click('.jade-canvas-save-btn')
+  await page.waitForSelector('.jade-canvas-new-modal', { timeout: 3000 })
+  await page.fill('.jade-canvas-new-modal .jade-canvas-modal-input', 'scratch-saved.canvas')
+  await page.click('[data-modal-confirm="new"]')
+  await page.waitForSelector('.jade-canvas-new-modal', { state: 'detached', timeout: 4000 })
+  const scratchDisk = JSON.parse(fs.readFileSync(path.join(ws, 'scratch-saved.canvas'), 'utf8'))
+  r.eq(scratchDisk.nodes.length, 1, 'F-04b: saving scratch canvas preserves in-memory nodes on disk')
+  r.check(String(scratchDisk.nodes[0]?.text || '').includes('草稿卡片保留测试'), 'F-04b: scratch canvas card text preserved verbatim')
+
+  // 10. File card ↗ jump-to-source opens AutoBase.ad and closes canvas overlay
   await page.selectOption('.jade-canvas-select', '架构思考.canvas')
   await page.waitForSelector('[data-node-id="file-base"]', { timeout: 4000 })
   await page.click('[data-node-id="file-base"] .jade-canvas-jump-btn')
