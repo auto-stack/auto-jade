@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-053
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 增加文档大纲、锚点定位与阅读模式
 author: [codex]
 created_at: 2026-12-22T08:12:23Z
-updated_at: 2026-12-25T07:30:00Z
+updated_at: 2026-12-25T15:50:00Z
 plan_revision: 2
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-049]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade、auto-down 牵头。** 从大纲和链接能滚到正确段落，阅读后返回原编辑位置。
 
-前置为 [049](archived/049-document-search-and-view-state.md) 的交付回执（承接 042 解析、046 链接锚点与 049 定位接口，不依赖 052 富文本回写，Wave 3 可与 054、051 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-053)移交。
+前置为 [049](049-document-search-and-view-state.md) 的交付回执（承接 042 解析、046 链接锚点与 049 定位接口，不依赖 052 富文本回写，Wave 3 可与 054、051 并行开发）。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-053)移交。
 
 ## 1. 目标
 
@@ -43,19 +44,19 @@ touched_goals:
 
 ## 3. 技术栈
 
-AutoDown 解析与 `src/render/MarkdownRender.vue`、原生阅读控件、Auto Store。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+AutoDown 解析与 `src/render/MarkdownRender.vue`、原生阅读控件、Auto Store。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../../ARCHITECTURE.md#default-editor-design)核对。
 
 ## 4. 需求分析与背景调查
 
 `wiki-link-navigation` 明确锚点可以传递但尚未完成定位。`app.at` 保存 `navc_anchor`。AutoDown 另有 `BookReadingView.vue`，需要区分书籍投影与单篇阅读。
 
-承接 046 解析和 049 定位。不改变 Markdown 标题原文，不给旧文档自动写入 ID。2026-12-25 实勘：`auto-down/auto/parser/source_map.at` 尚未发射标题树（层级/文本/显式锚点/字节范围），`MarkdownRender.vue` 尚未输出 `data-source-start`/`data-anchor`；`auto-ui` `autodown_editor/core.rs:1200` 在只读视图拦截全部输入（阻断选择复制）且 `autodown_render.rs` 默认 `selectable: false`。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-053)及[wiki-link-navigation](../specs/wiki-link-navigation.md)、[editor-host-capabilities](../specs/editor-host-capabilities.md)。已获用户授权按依赖顺序实施与交付。
+承接 046 解析和 049 定位。不改变 Markdown 标题原文，不给旧文档自动写入 ID。2026-12-25 实勘：`auto-down/auto/parser/source_map.at` 尚未发射标题树（层级/文本/显式锚点/字节范围），`MarkdownRender.vue` 尚未输出 `data-source-start`/`data-anchor`；`auto-ui` `autodown_editor/core.rs:1200` 在只读视图拦截全部输入（阻断选择复制）且 `autodown_render.rs` 默认 `selectable: false`。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-053)及[wiki-link-navigation](../../specs/wiki-link-navigation.md)、[editor-host-capabilities](../../specs/editor-host-capabilities.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
 
 ### 界面设计图
 
-![PLAN-053 文档大纲面板、同名锚点消歧与只读阅读模式设计图](attachments/designs/053-outline-and-reading-mode.jpg)
+![PLAN-053 文档大纲面板、同名锚点消歧与只读阅读模式设计图](../attachments/designs/053-outline-and-reading-mode.jpg)
 
 标题树绑定文档修订，重复标题按位置独立列出。显式锚点优先，无显式值时按唯一可读标题匹配，歧义让用户选择。缺失时提示且不伪报已定位。导航应使用目标页内存中的脏版本。阅读允许复制和链接，禁止编辑及借由快捷键触发写入，返回编辑恢复原选区和视口。
 
@@ -70,7 +71,7 @@ AutoDown 解析与 `src/render/MarkdownRender.vue`、原生阅读控件、Auto S
 
 ## 6. 测试设计
 
-**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](../057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
 沿用 041 已交付选择器。work 在 `tests/default-editor/053/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 053` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 053 --desktop-only` 串行核验 V-02、V-03 的实际视口和读写切换。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
@@ -98,11 +99,12 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-jade 将 `navc_anchor` 接到定位和可见回报，补歧义、缺失、过期处理。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-ui 接只读阅读及恢复流程，auto-lang 核验事件身份。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · PLAN-053 r2 · `review_scope: final` · `outcome: pass` · `status: reviewed` · `next: merge`（T-05）。独立终审受审基线：`auto-jade` `c8d5b45`、`auto-ui` `dd659075`、`auto-down` `f925c82`、`auto-lang` `32524f0e07`（零改动）。亲跑 `@autodown/engine` `outline.test.ts` 4/4（6 ms）、`auto-ui-runtime` `plan053_`+回归 5/5（0.62s，零重编）、`editor-check.mjs --plan 053` 4/4（123/123 断言，每案 `wallMs <= 3069 ms`）及自设 151/151 边界与实机探针全部通过；SD-01（`wiki-link-navigation.md` §7）/SD-02（`editor-host-capabilities.md` §1.11）核验成立，无阻断缺陷，原生桌面 `--desktop-only` 限制如实保留。详见 [PLAN-053-review.md](../reviews/PLAN-053-review.md)。
+- 2026-12-25 · `stage: merge` · PLAN-053 r2 · `outcome: delivered` · `status: archived` · `current_step: 5` · `total_steps: 5`。已按最新主线完成三仓 rebase（`auto-down master` `99b994b`、`auto-ui master` `b607706d`、`auto-jade main` `160576d`，含变基集成修复 `tree_label_of` 在 PLAN-051 延迟标题未就绪时不再重复拼接文件名）与合并前完整重建及复验（`@autodown/engine` `outline.test.ts` 4/4 + build、`auto-ui-runtime` `plan053_` 5/5、`prepare-backend.mjs` + `regen-vue.mjs`、`node scripts/editor-check.mjs --plan 053` 4/4 全绿，123/123 断言，wallMs 1230/1226/3128/1444 ms 均 ≤10 s）；规范增量 SD-01（`docs/specs/wiki-link-navigation.md` §7）与 SD-02（`docs/specs/editor-host-capabilities.md` §1.11）、`docs/ARCHITECTURE.md`、路线表与 `056` 引用已同步更新；计划归档至 `docs/plans/archived/053-outline-anchors-and-reading.md`，`.wt/jade-053` 与临时构建产物已清理。评审报告见 [PLAN-053-review.md](../../reviews/PLAN-053-review.md)。
+- 2026-12-25 · `stage: review` · PLAN-053 r2 · `review_scope: final` · `outcome: pass` · `status: reviewed` · `next: merge`（T-05）。独立终审受审基线：`auto-jade` `c8d5b45`、`auto-ui` `dd659075`、`auto-down` `f925c82`、`auto-lang` `32524f0e07`（零改动）。亲跑 `@autodown/engine` `outline.test.ts` 4/4（6 ms）、`auto-ui-runtime` `plan053_`+回归 5/5（0.62s，零重编）、`editor-check.mjs --plan 053` 4/4（123/123 断言，每案 `wallMs <= 3069 ms`）及自设 151/151 边界与实机探针全部通过；SD-01（`wiki-link-navigation.md` §7）/SD-02（`editor-host-capabilities.md` §1.11）核验成立，无阻断缺陷，原生桌面 `--desktop-only` 限制如实保留。详见 [PLAN-053-review.md](../../reviews/PLAN-053-review.md)。
 - 2026-12-25 · `stage: work` · PLAN-053 r2 · `steps: T-01..T-03` · `status: execution_done` · `next: review`。
   - **基点与候选提交（分支 `plan-053-dev`，工作树 `/home/zpm/autostack/.wt/jade-053/`）**：
     - `auto-down`: base `9f69c39` → candidate `f925c82`（新增 `src/editor/engine/outline.ts`、`__tests__/outline.test.ts`，导出至 `engine/index.ts` & `editor/index.ts` 并重建 `dist/`；`MarkdownRender.vue` 注入 `data-heading-line`/`data-anchor`/`data-source-start`/`data-outline-id`）。
