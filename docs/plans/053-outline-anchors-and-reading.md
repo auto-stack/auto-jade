@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-053
-status: execution_done
+status: reviewed
 feature_name: 增加文档大纲、锚点定位与阅读模式
 author: [codex]
 created_at: 2026-12-22T08:12:23Z
-updated_at: 2026-12-25T07:25:00Z
+updated_at: 2026-12-25T07:30:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-049]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -97,11 +97,12 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-jade 从解析结果生成 `outline_panel.at` 模型并核对双端顺序。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-jade 将 `navc_anchor` 接到定位和可见回报，补歧义、缺失、过期处理。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-ui 接只读阅读及恢复流程，auto-lang 核验事件身份。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: review` · PLAN-053 r2 · `review_scope: final` · `outcome: pass` · `status: reviewed` · `next: merge`（T-05）。独立终审受审基线：`auto-jade` `c8d5b45`、`auto-ui` `dd659075`、`auto-down` `f925c82`、`auto-lang` `32524f0e07`（零改动）。亲跑 `@autodown/engine` `outline.test.ts` 4/4（6 ms）、`auto-ui-runtime` `plan053_`+回归 5/5（0.62s，零重编）、`editor-check.mjs --plan 053` 4/4（123/123 断言，每案 `wallMs <= 3069 ms`）及自设 151/151 边界与实机探针全部通过；SD-01（`wiki-link-navigation.md` §7）/SD-02（`editor-host-capabilities.md` §1.11）核验成立，无阻断缺陷，原生桌面 `--desktop-only` 限制如实保留。详见 [PLAN-053-review.md](../reviews/PLAN-053-review.md)。
 - 2026-12-25 · `stage: work` · PLAN-053 r2 · `steps: T-01..T-03` · `status: execution_done` · `next: review`。
   - **基点与候选提交（分支 `plan-053-dev`，工作树 `/home/zpm/autostack/.wt/jade-053/`）**：
     - `auto-down`: base `9f69c39` → candidate `f925c82`（新增 `src/editor/engine/outline.ts`、`__tests__/outline.test.ts`，导出至 `engine/index.ts` & `editor/index.ts` 并重建 `dist/`；`MarkdownRender.vue` 注入 `data-heading-line`/`data-anchor`/`data-source-start`/`data-outline-id`）。
