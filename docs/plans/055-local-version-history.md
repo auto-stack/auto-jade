@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-055
-status: drafting
+status: execution_done
 feature_name: 提供本地版本历史、差异比较与恢复副本
 author: [codex]
 created_at: 2026-12-22T08:13:23Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T06:30:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-047, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -94,14 +94,27 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `plan-055-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-055/<repo>`（Wave 2 与 PLAN-049、PLAN-052 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `history.at` 建独立存储、提交状态与来源映射，验证重启选取。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui、auto-down 在历史面板接只读差异及恢复副本，验证冲突保护。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在清理任务中加入配额、占用和异常保护，注入损坏及中断后复核。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `history.at` 建独立存储、提交状态与来源映射，验证重启选取。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui、auto-down 在历史面板接只读差异及恢复副本，验证冲突保护。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在清理任务中加入配额、占用和异常保护，注入损坏及中断后复核。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-055 r2 · `outcome: pass` · `next: review`（T-01..T-03 全部完成，`status: execution_done`，`current_step: 3`）。
+  - **工作树与候选提交**：分支 `plan-055-dev`（基点 `7a85b46`），工作树 `/home/zpm/autostack/.wt/jade-055/auto-jade`（只读仓 `auto-down`/`auto-ui`/`auto-lang`/`auto-web`/`auto-parser` 零源码改动）；候选提交 `a2a93d1`（实现 `src/back/history.at`、`src/back/{versioned_save,lifecycle,api}.at`、`src/front/history_panel.at`、`src/front/{app,editor_store,status_bar}.at`、`tests/default-editor/055/`、规范增量 `docs/specs/draft-recovery.md` §6 与 `docs/specs/editor-safety.md` §8）。
+  - **构建与验证环境**：Linux aarch64；Node `v24.24.0`；`auto-ui-tool` (`/home/zpm/autostack/plan-artifacts/bin/auto-ui-tool`)；生成 Rust 后端 `auto-jade-8c139880-back`（`CARGO_BUILD_JOBS=6 CARGO_TARGET_DIR=/home/zpm/autostack/.wt/jade-055/target cargo build -p auto-jade-8c139880-back` 绿）；Vue 生成链 `AUTO_EXE=/home/zpm/autostack/plan-artifacts/plan-055/auto-gen-vue.sh node scripts/regen-vue.mjs`（`vue-tsc && vite build` 绿，engine dist 鲜度通过）；隔离端口后端 `9557`、前端 `5581`。
+  - **定向验证命令**：`AUTO_JADE_055_PORT=9557 AUTO_JADE_055_FRONT_PORT=5581 node scripts/editor-check.mjs --plan 055`（3/3 用例全绿，合计 **128/128** 断言，单项 `wallMs` 均远低于 10000 ms）：
+    - `055-v01-history-backend`（V-01 → AC-01）：**54/54** 断言通过，`wallMs: 509 ms`（A→B→C 两阶段提交、重复 C 零冗余、冲突/写失败零虚构、历史写失败「本次无历史保护」取消与显式继续、禁用开关、改名继承与另存独立身份、跨重启逐字节校验 A/B）。
+    - `055-v02-diff-restore-vue`（V-02 → AC-02）：**30/30** 断言通过，`wallMs: 2248 ms`（无头 Chromium + Vue：HISTORY 面板、加 pin 与只读双栏差异含章节标题上下文与焦点隔离、恢复 B 到新副本标签保持原脏页与磁盘不变、副本另存与重开、外部改盘后写回触发 PLAN-044 冲突保护、损坏条目「损坏诊断」徽标与错误横幅）。
+    - `055-v03-quota-corrupt-isolation`（V-03 → AC-03）：**44/44** 断言通过，`wallMs: 418 ms`（小单文档与全局字节配额淘汰、占用中记录免删、单条超配额诚实拒写、损坏条目诊断保留且拒读、暂存中断崩溃重启恢复与回收、清理失败诚实回报、异物文件保护、未结算草稿与源文档逐字节零改动）。
+  - **原始证据路径**：
+    - `/home/zpm/autostack/plan-artifacts/plan-055/055-v01-history-backend.json`
+    - `/home/zpm/autostack/plan-artifacts/plan-055/055-v02-diff-restore-vue.json`
+    - `/home/zpm/autostack/plan-artifacts/plan-055/055-v03-quota-corrupt-isolation.json`
+    - `/home/zpm/autostack/plan-artifacts/plan-055/v02-history-diff.png`
+  - **已知限制（如实登记）**：原生 AV 桌面窗未在无头环境自动拉起真机窗口交互（与 PLAN-050 同口径，前后端同源 `.at` 与共享生成 Rust 后端已实证）；macOS/Windows 路径与多会话并发写同一历史库未实测；超大文件（>220 变更行）差异退化为块级删除/新增展示以保证响应时延。
 - 2026-12-25 · `stage: new` · PLAN-055 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，改 `depends_on: [PLAN-047, PLAN-050]`（纳入 Wave 2 与 049/052 并行开发），补充界面设计图 `attachments/designs/055-version-history-and-diff.jpg`。
 - 2026-12-22 · `stage: new` · PLAN-055 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [054](054-relative-assets-and-images.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
