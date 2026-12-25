@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-047
-status: executing
+status: reviewed
 feature_name: 保护改名、移动、回收站和链接改写
 author: [codex]
 created_at: 2026-12-22T08:09:20Z
 updated_at: 2026-12-25T05:05:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-045, PLAN-046]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -101,7 +101,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-jade 核对 045 和 046 都已合入，按 046 的唯一目标与原文范围驱动 `rewrite_links`，对账预检和实际改动。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 在 `lc_plan_b/lc_commit_b` 之间复核版本、冲突与选择，加入变更前后的文件对照。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-lang、auto-jade 统一 `move_file`、`lc_move` 和恢复的内容校验，验证中断、清理和重试。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）确认 045、046 和本案的实际合入版本，归档 047 并交接 048。P0 出口复用各案证据，不增加批次回归。核对受审版本，沉淀 §5 规范、更新路线与归档链接，记录关闭回执。
 
 ## 9. 复审记录
@@ -114,6 +114,8 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   - **仓间职责核对**：auto-down 无需改动（链接改写只动地址字节，不经引擎重排）；auto-ui 无需改动（影响面弹层用在册 alert-dialog 族，store 消息形态不变）；auto-lang 无需改动（`Hash.file_sha256`、`fs.rename`、`fs.dir_names`、`Env.get` 在生成后端均可达）。上游观察（不属本案范围）：生成的 Rust 后端里 `.at` 记录不能赋给带类型的局部（发射为 `serde_json::json!`），记录泛型列表不能由调用结果推断类型——都以 `maker` 函数与 `no_edits()` 绕开；`str.find` 返回字节偏移而 `str_slice` 对半个字符向内钳制，逐字符读取需按字宽取。
   - **测试命令与结果**（Linux aarch64；Node 24.24.0；auto-ui-tool 0.1.0，自建 sha256 前缀 `46ef61b1`；后端 `auto-jade-0fb0a84a-back` sha256 前缀 `e1c554c9`）。`node scripts/editor-check.mjs --plan 047` 4/4：`047-v01-backend` 60/60（175 ms）、`047-v02-backend` 82/82（1055 ms）、`047-v03-backend` 68/68（1742 ms）、`047-v04-vue` 38/38（本体 7560 ms，准备 382 ms）。四个新增用例本体均 ≤10.000 s。证据 `/home/zpm/autostack/plan-artifacts/plan-047/evidence/`（`editor-check-047.log`、`results` 四份 JSON、`gen-last.log`、`build-backend-last.log`、`regen-vue.log`）。准备物（auto-ui-tool、后端二进制、Vue 工程）均早于用例由显式构建阶段产生，用例内不编译。032 的 vm 臂矩阵、probe 与 e2e 未随本案重跑（已知未验）。
   - **规范**：SD-01 落 `docs/specs/document-lifecycle.md` §6，SD-02 落 `docs/specs/wiki-link-navigation.md` §6；legacy `specs.json` 未写。架构已支持范围与路线表本行留 T-05（merge）据实更新。
+
+- 2026-12-25 · `stage: review` · PLAN-047 r2 · `outcome: pass`（T-04 完成）· `next: merge`（T-05 归档沉淀）。独立终审（另会话代理，只读复核），基线 `18827d2`（父 `443ebc2`，树始终干净）；依赖五仓零改动与回执一致。实现与测试逐行审读；亲跑 `node scripts/editor-check.mjs --plan 047` → 4/4：v01 60/60（164 ms）、v02 82/82（1019 ms）、v03 68/68（1717 ms）、v04 38/38（7678 ms，prep 218 ms），与 work 回执互证一致，本体均 ≤10 s。自设探针 5 组 39 断言全过（同行行内代码/转义混排、.md 缩进代码两分支、CJK 改名字节区间、`a/b→x` 跨目录 `../` 双向重算、新增文档致 stale 快照零写、deldir 中途 SIGKILL 重启恢复）——首轮 6 处失败均系探针自身预期错误，修正后全绿。SD-01/SD-02 两节逐句对实现核验成立；§9 三项偏差声明属实；legacy `specs.json` 未写。无阻断发现；非阻断观察 O-1..O-5（recover 三窄分支/缩进代码无已提交用例、wsys.at 注释错位、edit-conflict 纵深分支未直测、v04 近上限——详见评审文档）。已知未验沿回执保留：真实跨卷环境、原生 AV 轨、032 vm 矩阵/probe/e2e。计划置 `status: reviewed`、`current_step: 4`、T-04 勾选。评审文档 `../../reviews/PLAN-047-review.md`。
 
 - 2026-12-24 · `stage: new` · PLAN-047 r2 · `outcome: pass` · `next: work`。开工需同时取得 045 和 046 的交付回执。两项均待交付，当前不可启动批量写入改造。本次只修订调度、分工与交接，测试范围和验收标准不变。
 - 初版记录（前置以 r2 为准）　2026-12-22 · `stage: new` · PLAN-047 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [046](archived/046-dual-format-workspace.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
