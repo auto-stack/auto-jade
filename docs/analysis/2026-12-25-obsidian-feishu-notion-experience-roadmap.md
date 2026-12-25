@@ -39,8 +39,8 @@
 | 计划 | 优先级 / 前置 | 牵头仓 | 核心目标与交付判据 | 当前状态 |
 | --- | --- | --- | --- | --- |
 | <a id="plan-058"></a>[PLAN-058 · 现代写作壳重塑与界面优雅度抛光](../plans/archived/058-writing-shell-and-ui-polish.md) | P1 · 基线 057 | auto-jade、auto-ui | 收拢顶栏与极简 Ribbon，以 **1px 可拖拽分割线** 取代 `- 240px +` 按钮，补齐文件树/标签页**右键上下文菜单**与拖拽移动，状态栏去工程词改为**字数/字符数/阅读时长/行:列**，新增**舒适行宽居中（720px）与排版设置**、统一 Lucide 图标与柔和过渡动效。 | 已归档交付 5/5（2026-12-25，[评审](../reviews/PLAN-058-review.md) pass） |
-| <a id="plan-059"></a>[PLAN-059 · 飞书 / Notion 风格块级无损富文本编辑器](../plans/059-block-lossless-rich-editor.md) | P1 · 058 | auto-down、auto-jade、auto-ui | 基于 UTF-8 字节区间 `SrcPatch`（零整文重序列化），为无损富文本模式接入**块悬停手柄（`+` 插块 / `⋮⋮` 拖拽重排与块菜单）**、**`/` 斜杠命令面板**、**选区浮动格式条（Bubble Menu & 快捷键）**，并分批开放**任务清单勾选、有序/无序列表、引用与 Callout、代码块（含语言切换）与表格单元格**的无损块级局部编辑与转换，保持跨模式单一撤销历史。 | 进行中（引擎与原生层已完成，进入宿主接线） |
-| <a id="plan-060"></a>[PLAN-060 · Obsidian 知识库效率工作流（补全、命令面板、分屏与属性卡）](../plans/060-pkm-efficiency-workflow.md) | P2 · 058、059 | auto-jade、auto-down、auto-ui | 交付编辑器 `[[` 双链（含 `#标题`/`^块`）与 `#标签` 实时自动补全、`Ctrl+Shift+P` 统一命令面板、**左右分屏与标签拖拽/固定**、双链悬停预览、正文顶部结构化 **Properties 卡片**与 `path:`/`tag:`/正则检索增强。 | 已定稿待 059 后启动 |
+| <a id="plan-059"></a>[PLAN-059 · 飞书 / Notion 风格块级无损富文本编辑器](../plans/archived/059-block-lossless-rich-editor.md) | P1 · 058 | auto-down、auto-jade、auto-ui | 基于 UTF-8 字节区间 `SrcPatch`（零整文重序列化），为无损富文本模式接入**块悬停手柄（`+` 插块 / `⋮⋮` 拖拽重排与块菜单）**、**`/` 斜杠命令面板**、**选区浮动格式条（Bubble Menu & 快捷键）**，并分批开放**任务清单勾选、有序/无序列表、引用与 Callout、代码块（含语言切换）与表格单元格**的无损块级局部编辑与转换，保持跨模式单一撤销历史。 | 已归档交付 5/5（2026-12-25，[评审](../reviews/PLAN-059-review.md) pass） |
+| <a id="plan-060"></a>[PLAN-060 · Obsidian 知识库效率工作流（补全、命令面板、分屏与属性卡）](../plans/060-pkm-efficiency-workflow.md) | P2 · 058、059 | auto-jade、auto-down、auto-ui | 交付编辑器 `[[` 双链（含 `#标题`/`^块`）与 `#标签` 实时自动补全、`Ctrl+Shift+P` 统一命令面板、**左右分屏与标签拖拽/固定**、双链悬停预览、正文顶部结构化 **Properties 卡片**与 `path:`/`tag:`/正则检索增强。 | 进行中（启动 T-01..T-03） |
 | <a id="plan-061"></a>**PLAN-061 · 出版级导出、前端模块化拆分与原生真机收口** | P2 · 060 | auto-jade、auto-down、auto-ui | 交付 PDF / 独立 HTML / 打印排版导出；拆分 `app.at`（8.3k 行）与 `editor_store.at`（6.1k 行）巨石文件；补齐原生 AV 桌面实机 `--desktop-only` 与 Linux 剪贴板图片通道。 | 候选规划（后续批次） |
 
 ### 关键架构约束（二期不可退让红线）

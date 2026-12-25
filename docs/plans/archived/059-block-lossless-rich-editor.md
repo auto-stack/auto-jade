@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-059
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 飞书 / Notion 风格块级无损富文本编辑器
 author: [codex]
 created_at: 2026-12-25T17:58:00Z
-updated_at: 2026-12-25T19:05:00Z
+updated_at: 2026-12-25T19:08:00Z
 plan_revision: 1
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-052, PLAN-058]
 affects: [auto-down, auto-jade, auto-ui]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-down、auto-jade 牵头，auto-ui 协同。** 沿袭 AutoJade 最早确立的**飞书文档 / Notion 类 Block 编辑范式**（而非 Typora 行内 Live Preview），在严格遵守 PLAN-042/052 **UTF-8 字节区间无损补丁（`SrcPatch`，绝不整文 `serialize()`）**的前提下，把块级富文本从「仅支持普通标题与段落」全面升级为真正的现代块级编辑器：块左侧悬停手柄（`+` 插入 / `⋮⋮` 拖拽重排与块操作菜单）、`/` 斜杠命令面板、选区浮动格式条（Bubble Menu & 快捷键），以及**任务清单勾选、列表、引用与 Callout、代码块（含语言切换）、表格单元格**的无损块级局部编辑与转换。
 
-前置为 [052](archived/052-lossless-rich-edits.md) 与 [058](archived/058-writing-shell-and-ui-polish.md)。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-059)移交至 PLAN-060。
+前置为 [052](052-lossless-rich-edits.md) 与 [058](058-writing-shell-and-ui-polish.md)。交付后按[二期体验路线](../../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-059)移交至 PLAN-060。
 
 ## 1. 目标
 
@@ -52,7 +53,7 @@ touched_goals:
 
 ### 界面设计图
 
-![PLAN-059 飞书/Notion 风格块级无损富文本编辑器设计图](attachments/designs/059-block-lossless-rich-editor.jpg)
+![PLAN-059 飞书/Notion 风格块级无损富文本编辑器设计图](../attachments/designs/059-block-lossless-rich-editor.jpg)
 
 ### 核心块级无损操作规格
 
@@ -103,13 +104,14 @@ touched_goals:
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down `EngineEditor.vue` 与 auto-jade 接入块悬停 `+`/`⋮⋮` 手柄、块菜单与拖拽重排、`/` 斜杠命令面板、选区 Bubble Menu 与多类交互块渲染，打通跨模式单步撤销与 044 保存门。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui `lossless.rs` 同步原生块级补丁校验与 `plan059_` 单测；auto-jade 补齐 `tests/default-editor/059/`、截图证据与 SD-01/SD-02。
 - [x] T-04（review · 依赖 T-03 · AC-04）独立终审，复跑 `--plan 059`、引擎测试与逐字节对抗探针，出具 `docs/reviews/PLAN-059-review.md`。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-059`。
+- [x] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-059`。
 
 ## 9. 复审记录
 
 - 2026-12-25 · `stage: new` · PLAN-059 r1 · `outcome: pass` · `next: work`。依据飞书/Notion 块级无损富文本路线编制，待 PLAN-058 合入后启动 T-01。
 - 2026-12-25 · `stage: work` · PLAN-059 r1 · `outcome: execution_done` · `next: review`。完成 T-01..T-03：`auto-down` 块级无损引擎与 Feishu/Notion UI 卡片/手柄/斜杠/Bubble Menu（Vitest 16/16 + `pnpm build` 四项门禁全绿）、`auto-ui` `lossless.rs` 原生校验（`plan059_` 6/6 + `lossless` 16/16）、`auto-jade` 宿主接入「块级富文本」舒适画布与单步撤销（`--plan 059` 3/3 案 83/83 断言，`wallMs <= 4293ms`；`--plan 052` 回归 4/4 案 223/223 断言），留存 5 张明暗主题与浮层视觉截图于 `/home/zpm/autostack/plan-artifacts/plan-059/`，补齐 SD-01（`editor-host-capabilities.md` §1.14）与 SD-02（`editor-safety.md` §11）。
-- 2026-12-25 · `stage: review` · PLAN-059 r1 · `review_scope: final` · `outcome: pass` · `next: merge`。独立终审绑定基线 `auto-down@ec81459`、`auto-ui@2fe93e53`（仅 `lossless.rs`）、`auto-jade@3ca9830`：复跑 `--plan 059` 3/3（83/83，`wallMs <= 4240 ms`）、`--plan 052` 4/4（223/223）、Vitest 16/16、`auto-ui-runtime` `plan059_`/`lossless` 16/16，独立通过 11 项引擎逐字节对抗探针与 6 项 Chromium 实机边界探针，核验 5 张视觉截图及 SD-01/SD-02 规范增量（零阻断发现，保留 3 项低风险观察 O-1..O-3）。详见 [PLAN-059 独立终审](../reviews/PLAN-059-review.md)。
+- 2026-12-25 · `stage: review` · PLAN-059 r1 · `review_scope: final` · `outcome: pass` · `next: merge`。独立终审绑定基线 `auto-down@ec81459`、`auto-ui@2fe93e53`（仅 `lossless.rs`）、`auto-jade@3ca9830`：复跑 `--plan 059` 3/3（83/83，`wallMs <= 4240 ms`）、`--plan 052` 4/4（223/223）、Vitest 16/16、`auto-ui-runtime` `plan059_`/`lossless` 16/16，独立通过 11 项引擎逐字节对抗探针与 6 项 Chromium 实机边界探针，核验 5 张视觉截图及 SD-01/SD-02 规范增量（零阻断发现，保留 3 项低风险观察 O-1..O-3）。详见 [PLAN-059 独立终审](../../reviews/PLAN-059-review.md)。
+- 2026-12-25 · `stage: merge` · PLAN-059 r1 · `outcome: delivered` · `status: archived` · `current_step: 5` · `total_steps: 5`。已 fast-forward 合入三仓默认分支：`auto-down master` `ec81459`、`auto-ui master` `2fe93e53`、`auto-jade main` `3ff998b`（`--plan 059` 3/3 83/83 断言、`--plan 052` 4/4 223/223 断言、Vitest 16/16、`auto-ui-runtime` 16/16 全绿）；规范增量 SD-01（`docs/specs/editor-host-capabilities.md` §1.14）、SD-02（`docs/specs/editor-safety.md` §11）、`docs/ARCHITECTURE.md`、二期体验路线与 `060` 引用已同步更新；计划归档至 `docs/plans/archived/059-block-lossless-rich-editor.md`，`.wt/jade-059` 与临时产物已清理。评审报告见 [PLAN-059-review.md](../../reviews/PLAN-059-review.md)。
 
 ## 10. 待澄清事项
 
