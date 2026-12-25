@@ -79,9 +79,9 @@ fn editor_stage_cls_of(focus bool, readable bool) str {
         width_cls = "jade-canvas-readable"
     }
     if focus {
-        return "jade-editor-stage jade-focus-stage " + width_cls + " relative flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-4xl mx-auto px-6 py-4"
+        return "jade-editor-stage jade-focus-stage " + width_cls + " relative flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-4xl mx-auto px-6 py-4 overflow-hidden"
     }
-    return "jade-editor-stage " + width_cls + " relative flex-1 flex flex-col min-h-0 min-w-0 w-full"
+    return "jade-editor-stage " + width_cls + " relative flex-1 flex flex-col min-h-0 min-w-0 w-full overflow-hidden"
 }
 
 fn sidebar_tab_cls(active bool) str {
@@ -123,6 +123,150 @@ fn tree_row_cls(selected bool, is_dir bool) str {
         return "jade-tree-row " + kind_cls + " items-center rounded-md bg-muted/80 text-foreground transition-colors duration-150"
     }
     return "jade-tree-row " + kind_cls + " items-center rounded-md hover:bg-muted/50 transition-colors duration-150"
+}
+
+// ---- PLAN-060: 命令面板、自动补全、分屏、属性卡与搜索算子纯函数 ----
+
+fn cmd_catalog() List {
+    return [
+        { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
+        { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
+        { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },
+        { id: "mode.rich", title: "切换到块级富文本", shortcut: "", keywords: "rich block 块级 富文本" },
+        { id: "mode.read", title: "切换到阅读模式", shortcut: "Ctrl+Shift+E", keywords: "read reading 阅读" },
+        { id: "mode.preview", title: "切换到只读预览", shortcut: "Ctrl+E", keywords: "preview 预览" },
+        { id: "file.new", title: "新建文档", shortcut: "Ctrl+N", keywords: "new file 新建" },
+        { id: "file.daily", title: "新建今日笔记", shortcut: "Ctrl+Alt+N", keywords: "daily note 今日 笔记 日记" },
+        { id: "view.quick-open", title: "快速打开文件", shortcut: "Ctrl+P", keywords: "quick open file 快开" },
+        { id: "view.typo", title: "排版设置", shortcut: "", keywords: "typography font line width 排版 字体 行宽" },
+        { id: "view.theme", title: "切换亮/暗主题", shortcut: "", keywords: "theme dark light 主题 浅色 深色" },
+        { id: "view.outline", title: "打开/关闭大纲", shortcut: "Ctrl+Shift+L", keywords: "outline toc 大纲 目录" },
+        { id: "view.backlinks", title: "打开/关闭反链", shortcut: "Ctrl+L", keywords: "backlinks links 反链 双链" },
+        { id: "view.history", title: "打开版本历史", shortcut: "Ctrl+Shift+H", keywords: "history snapshot 历史 版本" },
+        { id: "view.properties", title: "展开/折叠属性卡片", shortcut: "", keywords: "properties frontmatter yaml 属性 标签 别名" },
+        { id: "file.insert-asset", title: "插入图片/附件", shortcut: "", keywords: "image asset attach 图片 附件" },
+        { id: "file.save-as", title: "另存为…", shortcut: "Ctrl+Shift+S", keywords: "save as 另存为" },
+        { id: "file.save", title: "保存当前文档", shortcut: "Ctrl+S", keywords: "save 保存" },
+        { id: "view.find-text", title: "工作区全文检索", shortcut: "Ctrl+Shift+F", keywords: "search find grep 检索 搜索 正则" },
+        { id: "view.reset-layout", title: "重置布局", shortcut: "", keywords: "reset layout 重置 布局" }
+    ]
+}
+
+fn cmd_fuzzy_score(hay str, q str) int {
+    if q == "" { return 100 }
+    var h str = hay.lower()
+    var ql str = q.lower()
+    if h == ql { return 1000 }
+    if h.starts_with(ql) { return 800 }
+    if h.contains(ql) { return 500 }
+    // 子序列模糊匹配（支持缩写/跨字匹配）
+    var hi int = 0
+    var qi int = 0
+    var hlen int = h.len()
+    var qlen int = ql.len()
+    while hi < hlen && qi < qlen {
+        if h.slice(hi, hi + 1) == ql.slice(qi, qi + 1) {
+            qi = qi + 1
+        }
+        hi = hi + 1
+    }
+    if qi == qlen {
+        return 200
+    }
+    return 0
+}
+
+fn cmd_filter(q str) List {
+    var all List = cmd_catalog()
+    var qt str = q.trim()
+    if qt == "" {
+        return all
+    }
+    var hi_rows List = []
+    var mid_rows List = []
+    var low_rows List = []
+    var i int = 0
+    while i < all.len() {
+        var c = all[i]
+        var s1 int = cmd_fuzzy_score(c.title, qt)
+        var s2 int = cmd_fuzzy_score(c.keywords + " " + c.shortcut + " " + c.id, qt)
+        var best int = s1
+        if s2 > best { best = s2 }
+        if best >= 800 {
+            hi_rows.push(c)
+        } else {
+            if best >= 500 {
+                mid_rows.push(c)
+            } else {
+                if best > 0 {
+                    low_rows.push(c)
+                }
+            }
+        }
+        i = i + 1
+    }
+    var out List = []
+    var j int = 0
+    while j < hi_rows.len() { out.push(hi_rows[j]); j = j + 1 }
+    j = 0
+    while j < mid_rows.len() { out.push(mid_rows[j]); j = j + 1 }
+    j = 0
+    while j < low_rows.len() { out.push(low_rows[j]); j = j + 1 }
+    return out
+}
+
+fn cmd_row_cls(active bool) str {
+    if active {
+        return "jade-cmd-item jade-cmd-item-active w-full h-9 px-3 rounded-lg bg-primary/15 text-foreground flex items-center justify-between gap-3 transition-colors duration-100"
+    }
+    return "jade-cmd-item w-full h-9 px-3 rounded-lg text-foreground/85 hover:bg-muted/60 flex items-center justify-between gap-3 transition-colors duration-100"
+}
+
+fn ac_row_cls(active bool) str {
+    if active {
+        return "jade-ac-item jade-ac-item-active w-full px-2.5 py-1.5 rounded-md bg-primary/18 text-foreground flex items-center gap-2 text-left transition-colors duration-75"
+    }
+    return "jade-ac-item w-full px-2.5 py-1.5 rounded-md text-foreground/85 hover:bg-muted/60 flex items-center gap-2 text-left transition-colors duration-75"
+}
+
+fn split_toggle_btn_cls(active bool) str {
+    if active {
+        return "jade-btn-split-toggle h-7 px-2 gap-1.5 rounded-md bg-primary/15 text-primary hover:bg-primary/20 transition-colors duration-150 shrink-0"
+    }
+    return "jade-btn-split-toggle h-7 px-2 gap-1.5 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
+}
+
+fn split_mode_cls(active bool) str {
+    if active {
+        return "h-6 px-2 text-[11px] font-medium rounded bg-primary/15 text-primary shrink-0"
+    }
+    return "h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground rounded shrink-0"
+}
+
+fn split_sync_cls(active bool) str {
+    if active {
+        return "jade-split-sync-btn h-6 px-2 gap-1 text-[11px] font-medium rounded bg-primary/15 text-primary border border-primary/30 shrink-0"
+    }
+    return "jade-split-sync-btn h-6 px-2 gap-1 text-[11px] text-muted-foreground hover:text-foreground rounded border border-border/60 shrink-0"
+}
+
+fn search_regex_cls(active bool) str {
+    if active {
+        return "jade-search-regex-btn h-7 px-2 text-[11px] font-mono font-semibold rounded border border-primary/60 bg-primary/15 text-primary shrink-0"
+    }
+    return "jade-search-regex-btn h-7 px-2 text-[11px] font-mono text-muted-foreground hover:text-foreground rounded border border-border/70 shrink-0"
+}
+
+fn tab_is_pinned(tabs List, idx int) bool {
+    if idx < 0 || idx >= tabs.len() {
+        return false
+    }
+    var t = tabs[idx]
+    return t.pinned
+}
+
+fn split_render_key_of(path str, mode str, seq int) str {
+    return "split:" + path + ":" + mode + ":" + seq.str()
 }
 
 fn ws_display_name(name str) str {
@@ -2021,8 +2165,17 @@ widget App {
         CtxOpen(str, str, int, int, int), CtxClose,
         CtxFileOpen, CtxFileRename, CtxFileMove, CtxFileMoveTo(str, str), CtxCopyPath, CtxFileDelete,
         CtxDirNewFile, CtxDirNewSubdir, CtxDirRename, CtxDirMove, CtxDirDelete,
-        CtxTabClose, CtxTabCloseOthers, CtxTabCloseRight, CtxTabRevealInTree,
+        CtxTabClose, CtxTabCloseOthers, CtxTabCloseRight, CtxTabRevealInTree, CtxTabTogglePin,
         ActTypoToggle, ActTypoClose, ActTypoReadable(bool), ActTypoFontSize(int), ActTypoLineHeight(int), ActTypoFontFamily(str),
+        // PLAN-060：命令面板、编辑态 [[/# 自动补全、左右分屏、悬停预览、结构化属性卡与正则检索。
+        CmdPaletteOpen, CmdPaletteClose, CmdPaletteEdit(str), CmdPaletteMove(int), CmdPaletteRun(str), CmdPaletteConfirm,
+        AcUpdate(bool, str, str, int, int, int, int, str), AcMove(int), AcClose, AcCommit(int),
+        ActSplitToggle, SplitClose, SplitPickerToggle, SplitLoad(str), SplitSetMode(str), SplitSyncToggle,
+        HoverPreviewShow(str, str, str, int, int), HoverPreviewHide,
+        PropsToggle, PropsSync(bool, str, str, str, str, str), PropsTitleEdit(str), PropsTitleCommit,
+        PropsTagInputEdit(str), PropsTagAdd, PropsTagRemove(str),
+        PropsAliasInputEdit(str), PropsAliasAdd, PropsAliasRemove(str),
+        FindToggleRegex, FindApplyRegexResult(int, str, str),
     }
 
     model {
@@ -2267,6 +2420,44 @@ widget App {
         var ctx_y int = 0
         var ctx_copied_path str = ""
         var rename_target str = ""
+        // —— PLAN-060 命令面板、编辑态补全、左右分屏、悬停预览、结构化属性卡与正则检索状态 ——
+        var cmd_open bool = false
+        var cmd_q str = ""
+        var cmd_idx int = 0
+        var cmd_rows List = []
+        var ac_open bool = false
+        var ac_mode str = ""
+        var ac_query str = ""
+        var ac_idx int = 0
+        var ac_rows List = []
+        var ac_from int = 0
+        var ac_to int = 0
+        var ac_x int = 0
+        var ac_y int = 0
+        var split_open bool = false
+        var split_path str = ""
+        var split_title str = ""
+        var split_body str = ""
+        var split_mode str = "read"
+        var split_sync_scroll bool = true
+        var split_picker_open bool = false
+        var split_seq int = 0
+        var hover_open bool = false
+        var hover_title str = ""
+        var hover_path str = ""
+        var hover_excerpt str = ""
+        var hover_x int = 0
+        var hover_y int = 0
+        var props_expanded bool = false
+        var props_has_fm bool = false
+        var props_doc_key str = ""
+        var props_title str = ""
+        var props_tags List = []
+        var props_aliases List = []
+        var props_custom List = []
+        var props_tag_input str = ""
+        var props_alias_input str = ""
+        var find_regex bool = false
     }
 
     computed {
@@ -2360,6 +2551,17 @@ widget App {
         typo_ff_sans_cls => typo_opt_cls("jade-typo-ff-sans", .store.typo_font_family == "sans")
         typo_ff_serif_cls => typo_opt_cls("jade-typo-ff-serif", .store.typo_font_family == "serif")
         typo_ff_mono_cls => typo_opt_cls("jade-typo-ff-mono", .store.typo_font_family == "mono")
+        // PLAN-060 派生类与状态
+        ctx_tab_pinned => tab_is_pinned(.store.tabs, .ctx_tab_idx)
+        split_render_key => split_render_key_of(.split_path, .split_mode, .split_seq)
+        split_btn_cls => split_toggle_btn_cls(.split_open)
+        split_read_cls => split_mode_cls(.split_mode == "read")
+        split_source_cls => split_mode_cls(.split_mode == "source")
+        split_sync_btn_cls => split_sync_cls(.split_sync_scroll)
+        search_regex_btn_cls => search_regex_cls(.find_regex)
+        props_can_edit => .store.tab_count > 0 && !.store.read_mode && !.store.preview && .store.active_ro == ""
+        props_tags_count => .props_tags.len()
+        cmd_rows_count => .cmd_rows.len()
     }
 
     // —— actions 声明块（Plan 451 三源绑定：shortcut / toolbar 占位合成 /
@@ -2552,6 +2754,10 @@ widget App {
                     menubar-menu (value: "view") {
                         menubar-trigger "视图"
                         menubar-content {
+                            menubar-item (title: "命令面板", icon: "terminal", shortcut: "Ctrl+Shift+P") { onclick: .CmdPaletteOpen }
+                            menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
+                            menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
+                            menubar-separator
                             menubar-checkbox-item (title: "工作区导航栏", icon: "panel-left", checked: .store.left_open, shortcut: "Ctrl+B") { onclick: .ActLeftToggle }
                             menubar-checkbox-item (title: "当前文档工具栏", icon: "panel-right", checked: .store.right_open, shortcut: "Ctrl+Shift+B") { onclick: .ActRightToggle }
                             menubar-checkbox-item (title: "专注模式", icon: "maximize-2", checked: .store.focus_mode, shortcut: "Ctrl+Shift+J") { onclick: .ActFocusToggle }
@@ -2594,6 +2800,11 @@ widget App {
                         text "文档工具" { style: "text-[11px] text-foreground/90" }
                         onclick: .ActRightToggle
                         style: "jade-btn-right-toggle h-7 px-2 gap-1.5 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
+                    }
+                    button (variant: "ghost", class: .split_btn_cls) {
+                        icon (name: "columns-2", style: "h-3.5 w-3.5") {}
+                        text "分屏" { style: "text-[11px]" }
+                        onclick: .ActSplitToggle
                     }
                     button (variant: "ghost") {
                         icon (name: "type", style: "h-3.5 w-3.5 text-muted-foreground") {}
@@ -2641,6 +2852,11 @@ widget App {
                             onclick: .ActRibbonTab("trash")
                         }
                         div (style: "w-5 h-px bg-border/70 my-1.5") {}
+                        button (variant: "ghost") {
+                            icon (name: "terminal", style: "h-4 w-4") {}
+                            onclick: .CmdPaletteOpen
+                            style: "jade-ribbon-cmd h-9 w-10 px-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
+                        }
                         button (variant: "ghost") {
                             icon (name: "file-search", style: "h-4 w-4") {}
                             onclick: .ActFindFiles
@@ -2799,25 +3015,28 @@ widget App {
                                 }
                             }
                             if .store.find_mode == "text" {
-                                row (style: "items-center gap-1 px-1 py-1 shrink-0") {
+                                row (style: "jade-search-bar items-center gap-1 px-1 py-1 shrink-0") {
                                     input {
                                         value: .find_q
                                         oninput: .FindEdit
                                         onenter: .FindRun
-                                        placeholder: "输入查询词…"
-                                        style: "flex-1 min-w-0 h-7 px-2 text-[12px] border border-border rounded bg-background text-foreground"
+                                        placeholder: "查询词 / path: / tag:…"
+                                        style: "jade-search-input flex-1 min-w-0 h-7 px-2 text-[12px] border border-border rounded bg-background text-foreground"
+                                    }
+                                    button (text: ".*", variant: "ghost", class: .search_regex_btn_cls) {
+                                        onclick: .FindToggleRegex
                                     }
                                     button (text: "检索", variant: "ghost") {
                                         onclick: .FindRun
-                                        style: "h-7 px-2 text-[12px] shrink-0"
+                                        style: "jade-search-run-btn h-7 px-2 text-[12px] shrink-0"
                                     }
                                 }
                                 if .find_err != "" {
-                                    row (style: "w-full items-center justify-between px-1") {
-                                        text .find_err { style: "text-[11px] text-destructive" }
+                                    row (style: "jade-search-error w-full items-center justify-between gap-2 px-2 py-1 rounded bg-destructive/10 border border-destructive/40") {
+                                        text .find_err { style: "text-[11px] text-destructive flex-1" }
                                         button (text: "重试", variant: "text") {
                                             onclick: .FindRun
-                                            style: "text-[11px] h-5 px-2 text-muted-foreground shrink-0"
+                                            style: "text-[11px] h-5 px-1.5 text-muted-foreground shrink-0"
                                         }
                                     }
                                 }
@@ -2947,6 +3166,9 @@ widget App {
                         for i, t in .store.tabs {
                             if i == .store.tab {
                                 row (style: "jade-tab-item jade-tab-active items-center bg-background border-t-2 border-primary border-r border-border/50 shrink-0 transition-colors duration-150") {
+                                    if t.pinned {
+                                        icon (name: "pin", style: "jade-tab-pin h-3 w-3 text-primary ml-2.5 -mr-1.5 shrink-0") {}
+                                    }
                                     button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
                                         style: "h-9 px-3 text-[12px] text-foreground font-medium"
@@ -2966,6 +3188,9 @@ widget App {
                             }
                             if i != .store.tab {
                                 row (style: "jade-tab-item items-center border-r border-border/40 hover:bg-muted/40 shrink-0 transition-colors duration-150") {
+                                    if t.pinned {
+                                        icon (name: "pin", style: "jade-tab-pin h-3 w-3 text-primary ml-2.5 -mr-1.5 shrink-0") {}
+                                    }
                                     button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
                                         style: "h-9 px-3 text-[12px] text-muted-foreground hover:text-foreground"
@@ -3159,7 +3384,151 @@ widget App {
                                 }
                             }
                         }
+                        row (style: "jade-editor-split-row flex-1 min-h-0 min-w-0 w-full flex flex-row overflow-hidden") {
                         col (class: .editor_stage_cls) {
+                            // —— PLAN-060 文档顶部结构化 Properties 卡片（无 frontmatter 默认折叠，绝不改写正文任何字节）——
+                            if !.store.focus_mode && !.store.history_diff_open {
+                                col (style: "jade-props-dock w-full shrink-0 px-6 pt-2 pb-1") {
+                                    col (style: "jade-props-inner w-full mx-auto") {
+                                        if !.props_expanded {
+                                            row (style: "items-center gap-2") {
+                                                button (variant: "ghost") {
+                                                    icon (name: "sliders-horizontal", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                                    text "属性" { style: "text-[11px] font-medium text-muted-foreground" }
+                                                    if .props_has_fm {
+                                                        text "· ${.props_tags_count} 标签" { style: "text-[11px] text-primary/85" }
+                                                    }
+                                                    icon (name: "chevron-right", style: "h-3 w-3 text-muted-foreground/70") {}
+                                                    onclick: .PropsToggle
+                                                    style: "jade-props-toggle h-6 px-2 gap-1.5 rounded-md border border-border/60 bg-muted/20 hover:bg-muted/50 transition-colors duration-150"
+                                                }
+                                            }
+                                        }
+                                        if .props_expanded {
+                                            col (style: "jade-properties-card w-full rounded-xl border border-border bg-card/85 text-foreground shadow-sm px-3 py-2 flex flex-col gap-1.5 max-h-[210px] overflow-y-auto") {
+                                                row (style: "items-center justify-between gap-2 pb-1.5 border-b border-border/60") {
+                                                    button (variant: "ghost") {
+                                                        icon (name: "chevron-down", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                                        icon (name: "sliders-horizontal", style: "h-3.5 w-3.5 text-primary") {}
+                                                        text "属性" { style: "text-[12px] font-semibold text-foreground" }
+                                                        onclick: .PropsToggle
+                                                        style: "jade-props-toggle h-6 px-1.5 gap-1.5 rounded hover:bg-muted/60"
+                                                    }
+                                                    row (style: "items-center gap-1.5") {
+                                                        if .props_can_edit && .store.active_dirty {
+                                                            button (text: "保存属性", variant: "outline") {
+                                                                onclick: .ActSave
+                                                                style: "jade-props-save-btn h-6 px-2.5 text-[11px] rounded border border-primary/50 text-primary hover:bg-primary/10"
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                // title 行
+                                                row (style: "jade-prop-row items-center gap-2 min-h-7") {
+                                                    row (style: "w-24 shrink-0 items-center gap-1.5 text-muted-foreground") {
+                                                        icon (name: "type", style: "h-3.5 w-3.5 shrink-0") {}
+                                                        text "title" { style: "text-[12px] font-mono" }
+                                                    }
+                                                    if .props_can_edit {
+                                                        input {
+                                                            value: .props_title
+                                                            oninput: .PropsTitleEdit
+                                                            onenter: .PropsTitleCommit
+                                                            placeholder: "文档标题…"
+                                                            style: "jade-prop-title-input flex-1 h-7 px-2 text-[12px] rounded-md border border-border/70 bg-background/80 text-foreground"
+                                                        }
+                                                    }
+                                                    if !.props_can_edit {
+                                                        text .props_title { style: "text-[12px] text-foreground/90" }
+                                                    }
+                                                }
+                                                // tags 胶囊行
+                                                row (style: "jade-prop-row items-center gap-2 min-h-7 flex-wrap") {
+                                                    row (style: "w-24 shrink-0 items-center gap-1.5 text-muted-foreground") {
+                                                        icon (name: "tag", style: "h-3.5 w-3.5 shrink-0") {}
+                                                        text "tags" { style: "text-[12px] font-mono" }
+                                                    }
+                                                    row (style: "flex-1 items-center gap-1.5 flex-wrap") {
+                                                        for tg in .props_tags {
+                                                            row (style: "jade-prop-tag-pill items-center gap-1 px-2 py-0.5 rounded-full bg-primary/15 border border-primary/30 text-primary text-[11px]") {
+                                                                text "#${tg}" { style: "text-[11px] font-medium" }
+                                                                if .props_can_edit {
+                                                                    button (variant: "text") {
+                                                                        icon (name: "x", style: "h-2.5 w-2.5") {}
+                                                                        onclick: .PropsTagRemove(tg)
+                                                                        style: "jade-prop-tag-remove h-3.5 w-3.5 px-0 rounded-full hover:bg-primary/20 flex items-center justify-center"
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        if .props_can_edit {
+                                                            row (style: "items-center gap-1") {
+                                                                input {
+                                                                    value: .props_tag_input
+                                                                    oninput: .PropsTagInputEdit
+                                                                    onenter: .PropsTagAdd
+                                                                    placeholder: "+ 添加标签"
+                                                                    style: "jade-prop-tag-input w-28 h-6 px-2 text-[11px] rounded-md border border-dashed border-border bg-background/70 text-foreground"
+                                                                }
+                                                                button (text: "+", variant: "ghost") {
+                                                                    onclick: .PropsTagAdd
+                                                                    style: "jade-prop-tag-add h-6 w-6 px-0 text-[12px] rounded border border-border/70 hover:bg-muted/70"
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                // aliases 胶囊行
+                                                row (style: "jade-prop-row items-center gap-2 min-h-7 flex-wrap") {
+                                                    row (style: "w-24 shrink-0 items-center gap-1.5 text-muted-foreground") {
+                                                        icon (name: "arrow-left-right", style: "h-3.5 w-3.5 shrink-0") {}
+                                                        text "aliases" { style: "text-[12px] font-mono" }
+                                                    }
+                                                    row (style: "flex-1 items-center gap-1.5 flex-wrap") {
+                                                        for al in .props_aliases {
+                                                            row (style: "jade-prop-alias-pill items-center gap-1 px-2 py-0.5 rounded-md bg-muted/70 border border-border/70 text-foreground text-[11px]") {
+                                                                text al { style: "text-[11px]" }
+                                                                if .props_can_edit {
+                                                                    button (variant: "text") {
+                                                                        icon (name: "x", style: "h-2.5 w-2.5 text-muted-foreground") {}
+                                                                        onclick: .PropsAliasRemove(al)
+                                                                        style: "jade-prop-alias-remove h-3.5 w-3.5 px-0 rounded hover:bg-muted flex items-center justify-center"
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        if .props_can_edit {
+                                                            row (style: "items-center gap-1") {
+                                                                input {
+                                                                    value: .props_alias_input
+                                                                    oninput: .PropsAliasInputEdit
+                                                                    onenter: .PropsAliasAdd
+                                                                    placeholder: "+ 添加别名"
+                                                                    style: "jade-prop-alias-input w-28 h-6 px-2 text-[11px] rounded-md border border-dashed border-border bg-background/70 text-foreground"
+                                                                }
+                                                                button (text: "+", variant: "ghost") {
+                                                                    onclick: .PropsAliasAdd
+                                                                    style: "jade-prop-alias-add h-6 w-6 px-0 text-[12px] rounded border border-border/70 hover:bg-muted/70"
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                // 只读自定义属性行（如 updated / status 等原样呈现，保护不丢）
+                                                for cr in .props_custom {
+                                                    row (style: "jade-prop-custom-row items-center gap-2 min-h-6") {
+                                                        row (style: "w-24 shrink-0 items-center gap-1.5 text-muted-foreground") {
+                                                            icon (name: "list", style: "h-3 w-3 shrink-0") {}
+                                                            text cr.key { style: "text-[12px] font-mono truncate" }
+                                                        }
+                                                        text cr.value { style: "text-[12px] text-muted-foreground truncate" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if .store.doc_find_open {
                                 col (style: "doc-find-bar absolute top-2 right-4 z-30 w-[410px] rounded-lg border border-border bg-card shadow-lg p-2 flex flex-col gap-1.5") {
                                     row (style: "items-center gap-1.5 w-full") {
@@ -3387,6 +3756,76 @@ widget App {
                                 }
                             }
                         }
+                        // —— PLAN-060 左右分屏右侧只读对照窗格（零写盘，独立选页、阅读/源码切换、同步滚动开关）——
+                        if .split_open && !.store.focus_mode {
+                            div (style: "jade-split-divider w-px bg-border shrink-0") {}
+                            col (style: "jade-split-pane flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-background relative") {
+                                row (style: "jade-split-header h-9 px-3 border-b border-border bg-muted/20 items-center justify-between gap-2 shrink-0") {
+                                    row (style: "items-center gap-1.5 min-w-0") {
+                                        button (variant: "ghost") {
+                                            icon (name: "file-text", style: "h-3.5 w-3.5 text-primary shrink-0") {}
+                                            text .split_title { style: "jade-split-doc-title text-[12px] font-medium text-foreground truncate max-w-[200px]" }
+                                            icon (name: "chevron-down", style: "h-3 w-3 text-muted-foreground shrink-0") {}
+                                            onclick: .SplitPickerToggle
+                                            style: "jade-split-picker-btn h-7 px-2 gap-1.5 rounded-md hover:bg-muted/70 min-w-0"
+                                        }
+                                        text "只读对照" { style: "text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0" }
+                                    }
+                                    row (style: "items-center gap-1 shrink-0") {
+                                        button (text: "阅读", variant: "ghost", class: .split_read_cls) {
+                                            onclick: .SplitSetMode("read")
+                                        }
+                                        button (text: "源码", variant: "ghost", class: .split_source_cls) {
+                                            onclick: .SplitSetMode("source")
+                                        }
+                                        button (variant: "ghost", class: .split_sync_btn_cls) {
+                                            icon (name: "link-2", style: "h-3 w-3") {}
+                                            text "同步滚动" { style: "text-[11px]" }
+                                            onclick: .SplitSyncToggle
+                                        }
+                                        button (variant: "ghost") {
+                                            icon (name: "x", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                            onclick: .SplitClose
+                                            style: "jade-split-close h-6 w-6 px-0 rounded hover:bg-muted/70 shrink-0"
+                                        }
+                                    }
+                                }
+                                if .split_picker_open {
+                                    col (style: "jade-split-picker absolute top-10 left-3 z-30 w-[260px] max-h-[260px] overflow-y-auto rounded-lg border border-border bg-card shadow-xl p-1.5 flex flex-col gap-0.5") {
+                                        text "选择对照文档（只读）" { style: "text-[10px] font-semibold text-muted-foreground px-2 py-1" }
+                                        for p in .names {
+                                            button (variant: "ghost") {
+                                                icon (name: "file-text", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                                                text p.path { style: "text-[12px] text-foreground truncate flex-1 text-left" }
+                                                onclick: .SplitLoad(p.path)
+                                                style: "jade-split-pick-item w-full h-7 px-2 gap-2 rounded hover:bg-muted/70 justify-start"
+                                            }
+                                        }
+                                    }
+                                }
+                                col (style: "jade-split-scroller flex-1 min-h-0 overflow-y-auto px-6 py-5 select-text") {
+                                    if .split_path == "" {
+                                        text "点击上方文档名选择对照文档" { style: "text-[12px] text-muted-foreground" }
+                                    }
+                                    if .split_path != "" {
+                                        if .split_mode == "read" {
+                                            col (style: "jade-read-inner w-full mx-auto") {
+                                                autodown (key: .split_render_key, content: .split_body, final: true, format: preview_fmt_of(.split_path), doc_links: true, style: "w-full") {
+                                                    on "open-doc-link": .OpenDocLink,
+                                                    on "open-wiki-link": .OpenWikiLink
+                                                }
+                                            }
+                                        }
+                                        if .split_mode == "source" {
+                                            text .split_body {
+                                                style: "jade-split-raw-source whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-foreground/90 select-text"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        }
                     }
                     if .store.tab_count == 0 {
                         col (style: "flex-1 w-full items-center justify-center gap-2") {
@@ -3550,7 +3989,7 @@ widget App {
                             for r in .bl_rows {
                                 button (text: dtitle_of(.titles, r.source_path, r.source_path), variant: "ghost") {
                                     onclick: .OpenLink(r.source_path)
-                                    style: "w-full justify-start px-3 h-6 text-left text-[12px]"
+                                    style: "jade-bl-link w-full justify-start px-3 h-6 text-left text-[12px]"
                                 }
                             }
                             row (style: "h-6 items-center shrink-0 px-3") {
@@ -3563,7 +4002,7 @@ widget App {
                                 if r.exists {
                                     button (text: r.target, variant: "ghost") {
                                         onclick: .OpenLink(r.target_path)
-                                        style: "w-full justify-start px-3 h-6 text-left text-[12px]"
+                                        style: "jade-ol-link w-full justify-start px-3 h-6 text-left text-[12px]"
                                     }
                                 }
                                 if !r.exists {
@@ -3826,6 +4265,23 @@ widget App {
                         }
                     }
                     if .ctx_kind == "tab" {
+                        if .ctx_tab_pinned {
+                            button (variant: "ghost") {
+                                icon (name: "pin-off", style: "h-3.5 w-3.5 text-primary shrink-0") {}
+                                text "取消固定" { style: "text-[12px] text-foreground flex-1 text-left" }
+                                onclick: .CtxTabTogglePin
+                                style: "jade-ctx-item jade-ctx-pin-toggle w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                            }
+                        }
+                        if !.ctx_tab_pinned {
+                            button (variant: "ghost") {
+                                icon (name: "pin", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                                text "固定标签" { style: "text-[12px] text-foreground flex-1 text-left" }
+                                onclick: .CtxTabTogglePin
+                                style: "jade-ctx-item jade-ctx-pin-toggle w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                            }
+                        }
+                        div (style: "h-px bg-border my-1") {}
                         button (variant: "ghost") {
                             icon (name: "x", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
                             text "关闭" { style: "text-[12px] text-foreground flex-1 text-left" }
@@ -3858,6 +4314,87 @@ widget App {
                             style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
                         }
                     }
+                }
+            }
+
+            // —— PLAN-060 统一命令面板（Ctrl+Shift+P；模糊搜索高频动作、快捷键提示与焦点归还）——
+            if .cmd_open {
+                mouse-area (onclick: .CmdPaletteClose, style: "jade-cmd-backdrop fixed inset-0 z-50 bg-black/35") {}
+                col (style: "jade-cmd-palette fixed top-[11vh] left-1/2 -translate-x-1/2 z-50 w-[520px] max-w-[calc(100vw-32px)] rounded-xl border border-border bg-card text-foreground shadow-2xl overflow-hidden flex flex-col") {
+                    row (style: "items-center gap-2 px-3.5 py-2.5 border-b border-border bg-muted/15") {
+                        text ">" { style: "text-[14px] font-mono font-bold text-primary shrink-0" }
+                        input {
+                            value: .cmd_q
+                            oninput: .CmdPaletteEdit
+                            onenter: .CmdPaletteConfirm
+                            placeholder: "输入命令或搜索…"
+                            style: "jade-cmd-palette-input flex-1 h-7 bg-transparent text-[13px] text-foreground outline-none border-0"
+                        }
+                        text "Esc" { style: "text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0" }
+                    }
+                    col (style: "jade-cmd-list max-h-[340px] overflow-y-auto p-1.5 gap-0.5") {
+                        if .cmd_rows.len() == 0 {
+                            text "（未找到匹配命令）" { style: "text-[12px] text-muted-foreground px-3 py-4 text-center" }
+                        }
+                        for ci, cr in .cmd_rows {
+                            button (variant: "ghost", class: cmd_row_cls(ci == .cmd_idx)) {
+                                text cr.title { style: "text-[13px] text-left truncate flex-1" }
+                                if cr.shortcut != "" {
+                                    text cr.shortcut { style: "jade-cmd-shortcut text-[11px] font-mono px-1.5 py-0.5 rounded bg-muted/80 border border-border/60 text-muted-foreground shrink-0" }
+                                }
+                                onclick: .CmdPaletteRun(cr.id)
+                            }
+                        }
+                    }
+                    row (style: "items-center justify-between px-3.5 py-1.5 border-t border-border/70 bg-muted/15 text-[11px] text-muted-foreground") {
+                        text "↑↓ 选择 · Enter 执行 · Esc 关闭" { style: "text-[11px] text-muted-foreground" }
+                        text "${.cmd_rows_count} 条命令" { style: "text-[11px] text-muted-foreground tabular-nums" }
+                    }
+                }
+            }
+
+            // —— PLAN-060 编辑态 [[ 双链 / #标题 / #标签 实时自动补全弹层（光标锚定、单步撤销）——
+            if .ac_open {
+                col (style: "jade-autocomplete fixed z-50 w-[320px] max-w-[calc(100vw-24px)] rounded-xl border border-border bg-card text-foreground shadow-2xl overflow-hidden flex flex-col select-none") {
+                    col (style: "max-h-[240px] overflow-y-auto p-1.5 gap-0.5") {
+                        for ai, ar in .ac_rows {
+                            button (variant: "ghost", class: ac_row_cls(ai == .ac_idx)) {
+                                if ar.kind == "anchor" {
+                                    icon (name: "hash", style: "h-3.5 w-3.5 text-primary shrink-0") {}
+                                }
+                                if ar.kind == "tag" {
+                                    icon (name: "tag", style: "h-3.5 w-3.5 text-primary shrink-0") {}
+                                }
+                                if ar.kind == "page" {
+                                    icon (name: "file-text", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                                }
+                                col (style: "flex-1 min-w-0 items-start gap-0") {
+                                    text ar.label { style: "text-[12px] font-medium text-foreground truncate w-full text-left" }
+                                    if ar.sub != "" {
+                                        text ar.sub { style: "text-[10px] text-muted-foreground truncate w-full text-left" }
+                                    }
+                                }
+                                onclick: .AcCommit(ai)
+                            }
+                        }
+                    }
+                    row (style: "items-center justify-between px-2.5 py-1 border-t border-border/70 bg-muted/20") {
+                        text "↑↓ 选择 · Enter/Tab 确认 · Esc 取消" { style: "text-[10px] text-muted-foreground" }
+                    }
+                }
+            }
+
+            // —— PLAN-060 双链 / 反链只读悬停迷你预览卡片（250ms 防抖、零写盘）——
+            if .hover_open {
+                col (style: "jade-hover-preview fixed z-50 w-[320px] max-w-[calc(100vw-24px)] rounded-xl border border-border bg-card text-foreground shadow-2xl p-3 flex flex-col gap-1.5") {
+                    row (style: "items-center gap-1.5") {
+                        icon (name: "file-text", style: "h-3.5 w-3.5 text-primary shrink-0") {}
+                        text .hover_title { style: "jade-hover-title text-[13px] font-semibold text-foreground truncate flex-1" }
+                    }
+                    text .hover_path { style: "jade-hover-path text-[10px] font-mono text-muted-foreground truncate" }
+                    div (style: "h-px bg-border/70 my-0.5") {}
+                    text .hover_excerpt { style: "jade-hover-excerpt text-[12px] leading-relaxed text-foreground/85 whitespace-pre-line line-clamp-6" }
+                    text "点击跳转 · 只读预览" { style: "text-[10px] text-muted-foreground/80 pt-1" }
                 }
             }
 
@@ -6184,39 +6721,38 @@ widget App {
             .find_seq = .find_seq + 1
             var myseq int = .find_seq
             var q str = .find_q
-            var rows List = []
-            var ok bool = true
-            try {
-                rows = json.to_value(search_wiki(q, 20).wait)
-            } catch (e) {
-                ok = false
-            }
-            if !ok {
-                console_log("find: search failed")
-            }
-            if .find_seq == myseq {
-                if ok {
-                    .find_err = ""
-                    .find_stale = false
-                    // 行投影（PLAN-033 T-04 实勘——json.to_value 行字段在
-                    // VM 视图 widget content 位置空渲染[VM 臂 path 次行
-                    // 实录；call-arg 位置正常]：mentions_of 同款 VM map
-                    // 投影先例，行对象 {path,title,snippet} 逐字段 str 化）。
-                    var rows2 List = []
-                    var ri int = 0
-                    while ri < rows.len() {
-                        // ⚠ D-20②：列表元素先拷局部变量再取字段。
-                        var r = rows[ri]
-                        var rp str = r.path
-                        var rt str = r.title
-                        var rs str = r.snippet
-                        rows2.push({ path: rp, title: rt, snippet: rs })
-                        ri = ri + 1
+            if .find_regex {
+                console_log("find-regex-run: " + myseq.str() + ":" + q)
+            } else {
+                var rows List = []
+                var ok bool = true
+                try {
+                    rows = json.to_value(search_wiki(q, 20).wait)
+                } catch (e) {
+                    ok = false
+                }
+                if !ok {
+                    console_log("find: search failed")
+                }
+                if .find_seq == myseq {
+                    if ok {
+                        .find_err = ""
+                        .find_stale = false
+                        var rows2 List = []
+                        var ri int = 0
+                        while ri < rows.len() {
+                            var r = rows[ri]
+                            var rp str = r.path
+                            var rt str = r.title
+                            var rs str = r.snippet
+                            rows2.push({ path: rp, title: rt, snippet: rs })
+                            ri = ri + 1
+                        }
+                        .find_rows = rows2
+                        .find_ran = true
+                    } else {
+                        .find_err = "搜索失败——请重试"
                     }
-                    .find_rows = rows2
-                    .find_ran = true
-                } else {
-                    .find_err = "搜索失败——请重试"
                 }
             }
         }
@@ -8677,6 +9213,9 @@ widget App {
             if tab == "tags" {
                 .TagsRefresh()
             } else if tab == "search" {
+                if .store.find_mode == "" || .store.find_mode == "files" || .store.find_mode == "trash" {
+                    store.FindOpen("text")
+                }
                 .NamesRefresh()
             } else if tab == "trash" {
                 var rows List = []
@@ -8953,6 +9492,394 @@ widget App {
 
         .ActTypoFontFamily(ff str) -> {
             store.TypoSetFontFamily(ff)
+        }
+
+        // ---- PLAN-060: 统一命令面板、编辑态补全、左右分屏、固定标签、悬停预览、结构化属性卡与正则检索 ----
+
+        .CtxTabTogglePin -> {
+            var idx int = .ctx_tab_idx
+            .ctx_open = false
+            if idx >= 0 && idx < .store.tab_count {
+                store.TabTogglePin(idx)
+            }
+            store.FocusReturn()
+        }
+
+        .CmdPaletteOpen -> {
+            .ctx_open = false
+            .ac_open = false
+            .hover_open = false
+            .cmd_q = ""
+            .cmd_idx = 0
+            .cmd_rows = cmd_filter("")
+            .cmd_open = true
+            console_log("cmd-palette: open")
+        }
+
+        .CmdPaletteClose -> {
+            if .cmd_open {
+                .cmd_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .CmdPaletteEdit(v str) -> {
+            .cmd_q = v
+            .cmd_rows = cmd_filter(v)
+            .cmd_idx = 0
+        }
+
+        .CmdPaletteMove(delta int) -> {
+            var n int = .cmd_rows.len()
+            if n > 0 {
+                var next int = .cmd_idx + delta
+                if next < 0 { next = n - 1 }
+                if next >= n { next = 0 }
+                .cmd_idx = next
+            }
+        }
+
+        .CmdPaletteConfirm -> {
+            if .cmd_rows.len() > 0 && .cmd_idx >= 0 && .cmd_idx < .cmd_rows.len() {
+                var r = .cmd_rows[.cmd_idx]
+                .CmdPaletteRun(r.id)
+            }
+        }
+
+        .CmdPaletteRun(id str) -> {
+            .cmd_open = false
+            is id {
+                "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
+                "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
+                "mode.source" -> { .ActModeSource(); store.FocusReturn() }
+                "mode.rich" -> { .ActModeRich() }
+                "mode.read" -> { .ActModeRead() }
+                "mode.preview" -> { .ActModePreview() }
+                "file.new" -> { .ActNew() }
+                "file.daily" -> { .ActDaily() }
+                "view.quick-open" -> { .ActFindFiles() }
+                "view.typo" -> { .ActTypoToggle() }
+                "view.theme" -> { .ActToggleTheme(); store.FocusReturn() }
+                "view.outline" -> { .ActOutline(); store.FocusReturn() }
+                "view.backlinks" -> { .ActBacklinks(); store.FocusReturn() }
+                "view.history" -> { .ActHistory(); store.FocusReturn() }
+                "view.properties" -> { .PropsToggle(); store.FocusReturn() }
+                "file.insert-asset" -> { .ActAssetPick() }
+                "file.save-as" -> { .ActSaveAs() }
+                "file.save" -> { .ActSave(); store.FocusReturn() }
+                "view.find-text" -> { .ActFindText() }
+                "view.reset-layout" -> { .ActLayoutReset(); store.FocusReturn() }
+                else -> { store.FocusReturn() }
+            }
+        }
+
+        .AcUpdate(open bool, mode str, query str, from_raw int, to_raw int, x int, y int, rows_json str) -> {
+            if !open {
+                .ac_open = false
+                .ac_rows = []
+                .ac_idx = 0
+            } else {
+                var parsed List = []
+                try {
+                    parsed = json.to_value(rows_json)
+                } catch (e) {
+                    parsed = []
+                }
+                if parsed.len() == 0 {
+                    .ac_open = false
+                    .ac_rows = []
+                    .ac_idx = 0
+                } else {
+                    .ac_mode = mode
+                    .ac_query = query
+                    .ac_from = from_raw
+                    .ac_to = to_raw
+                    .ac_x = x
+                    .ac_y = y
+                    .ac_rows = parsed
+                    if .ac_idx >= parsed.len() || .ac_idx < 0 {
+                        .ac_idx = 0
+                    }
+                    .ac_open = true
+                }
+            }
+        }
+
+        .AcMove(delta int) -> {
+            var n int = .ac_rows.len()
+            if n > 0 {
+                var next int = .ac_idx + delta
+                if next < 0 { next = n - 1 }
+                if next >= n { next = 0 }
+                .ac_idx = next
+            }
+        }
+
+        .AcClose -> {
+            .ac_open = false
+            .ac_rows = []
+            .ac_idx = 0
+            store.FocusReturn()
+        }
+
+        .AcCommit(idx int) -> {
+            if .ac_open && idx >= 0 && idx < .ac_rows.len() {
+                var item = .ac_rows[idx]
+                var ins str = item.insert
+                var f int = .ac_from
+                var t int = .ac_to
+                .ac_open = false
+                .ac_rows = []
+                .ac_idx = 0
+                console_log("ac-commit: " + f.str() + ":" + t.str() + ":" + ins)
+            }
+        }
+
+        .ActSplitToggle -> {
+            if .split_open {
+                .split_open = false
+                .split_picker_open = false
+            } else {
+                .split_open = true
+                .split_picker_open = false
+                if .split_path == "" {
+                    var pick str = ""
+                    var ti int = 0
+                    while ti < .store.tabs.len() {
+                        if pick == "" {
+                            var tab_item = .store.tabs[ti]
+                            if tab_item.path != "" && tab_item.path != .store.active_path {
+                                pick = tab_item.path
+                            }
+                        }
+                        ti = ti + 1
+                    }
+                    if pick == "" {
+                        var ni int = 0
+                        while ni < .names.len() {
+                            if pick == "" {
+                                var n_item = .names[ni]
+                                if n_item.path != "" && n_item.path != .store.active_path {
+                                    pick = n_item.path
+                                }
+                            }
+                            ni = ni + 1
+                        }
+                    }
+                    if pick == "" {
+                        pick = .store.active_path
+                    }
+                    if pick != "" {
+                        .SplitLoad(pick)
+                    }
+                }
+            }
+        }
+
+        .SplitClose -> {
+            .split_open = false
+            .split_picker_open = false
+            store.FocusReturn()
+        }
+
+        .SplitPickerToggle -> {
+            .split_picker_open = !.split_picker_open
+            if .split_picker_open && .names.len() == 0 {
+                .NamesRefresh()
+            }
+        }
+
+        .SplitLoad(path str) -> {
+            .split_picker_open = false
+            if path == "" {
+                .split_path = ""
+                .split_title = "选择对照文档"
+                .split_body = ""
+            } else {
+                .split_seq = .split_seq + 1
+                var myseq int = .split_seq
+                .split_path = path
+                .split_title = dtitle_of(.titles, path, file_basename(path))
+                var found_mem bool = false
+                var mem_body str = ""
+                var ti int = 0
+                while ti < .store.tabs.len() {
+                    var tb = .store.tabs[ti]
+                    if tb.path == path {
+                        found_mem = true
+                        mem_body = tb.body
+                    }
+                    ti = ti + 1
+                }
+                if found_mem {
+                    .split_body = mem_body
+                } else {
+                    var src str = ""
+                    try {
+                        src = read_source(path).wait
+                    } catch (e) {
+                        src = ""
+                    }
+                    if .split_seq == myseq {
+                        .split_body = src
+                    }
+                }
+            }
+        }
+
+        .SplitSetMode(mode str) -> {
+            .split_mode = mode
+        }
+
+        .SplitSyncToggle -> {
+            .split_sync_scroll = !.split_sync_scroll
+        }
+
+        .HoverPreviewShow(title str, path str, excerpt str, x int, y int) -> {
+            .hover_title = title
+            .hover_path = path
+            .hover_excerpt = excerpt
+            .hover_x = x
+            .hover_y = y
+            .hover_open = true
+        }
+
+        .HoverPreviewHide -> {
+            .hover_open = false
+        }
+
+        .PropsToggle -> {
+            .props_expanded = !.props_expanded
+        }
+
+        .PropsSync(has_fm bool, doc_key str, title str, tags_json_str str, aliases_json_str str, custom_json_str str) -> {
+            var switched bool = doc_key != .props_doc_key
+            .props_doc_key = doc_key
+            .props_has_fm = has_fm
+            .props_title = title
+            var tl List = []
+            var al List = []
+            var cl List = []
+            try { tl = json.to_value(tags_json_str) } catch (e) { tl = [] }
+            try { al = json.to_value(aliases_json_str) } catch (e) { al = [] }
+            try { cl = json.to_value(custom_json_str) } catch (e) { cl = [] }
+            .props_tags = tl
+            .props_aliases = al
+            .props_custom = cl
+            if switched {
+                .props_expanded = has_fm
+                .props_tag_input = ""
+                .props_alias_input = ""
+            }
+        }
+
+        .PropsTitleEdit(v str) -> {
+            .props_title = v
+            console_log("props-apply: title")
+        }
+
+        .PropsTitleCommit -> {
+            console_log("props-apply: title-commit")
+        }
+
+        .PropsTagInputEdit(v str) -> {
+            .props_tag_input = v
+        }
+
+        .PropsTagAdd -> {
+            var raw str = .props_tag_input.trim()
+            if raw.starts_with("#") {
+                raw = raw.slice(1, raw.len()).trim()
+            }
+            if raw != "" {
+                var dup bool = false
+                var i int = 0
+                while i < .props_tags.len() {
+                    var tg str = .props_tags[i]
+                    if tg == raw { dup = true }
+                    i = i + 1
+                }
+                if !dup {
+                    .props_tags.push(raw)
+                }
+                .props_tag_input = ""
+                .props_has_fm = true
+                console_log("props-apply: tag-add")
+            }
+        }
+
+        .PropsTagRemove(target str) -> {
+            var next List = []
+            var i int = 0
+            while i < .props_tags.len() {
+                var tg str = .props_tags[i]
+                if tg != target {
+                    next.push(tg)
+                }
+                i = i + 1
+            }
+            .props_tags = next
+            console_log("props-apply: tag-remove")
+        }
+
+        .PropsAliasInputEdit(v str) -> {
+            .props_alias_input = v
+        }
+
+        .PropsAliasAdd -> {
+            var raw str = .props_alias_input.trim()
+            if raw != "" {
+                var dup bool = false
+                var i int = 0
+                while i < .props_aliases.len() {
+                    var al str = .props_aliases[i]
+                    if al == raw { dup = true }
+                    i = i + 1
+                }
+                if !dup {
+                    .props_aliases.push(raw)
+                }
+                .props_alias_input = ""
+                .props_has_fm = true
+                console_log("props-apply: alias-add")
+            }
+        }
+
+        .PropsAliasRemove(target str) -> {
+            var next List = []
+            var i int = 0
+            while i < .props_aliases.len() {
+                var al str = .props_aliases[i]
+                if al != target {
+                    next.push(al)
+                }
+                i = i + 1
+            }
+            .props_aliases = next
+            console_log("props-apply: alias-remove")
+        }
+
+        .FindToggleRegex -> {
+            .find_regex = !.find_regex
+            .find_err = ""
+            if .find_q.trim() != "" {
+                .FindRun()
+            }
+        }
+
+        .FindApplyRegexResult(seq int, err str, rows_json str) -> {
+            if .find_seq == seq {
+                if err != "" {
+                    .find_err = err
+                } else {
+                    .find_err = ""
+                    .find_stale = false
+                    var parsed List = []
+                    try { parsed = json.to_value(rows_json) } catch (e) { parsed = [] }
+                    .find_rows = parsed
+                    .find_ran = true
+                }
+            }
         }
     }
 }

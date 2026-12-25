@@ -658,7 +658,64 @@ pub fn search_json(query str, limit int) str {
     if n > 50 {
         n = 50
     }
-    var ql str = q.lower()
+    // PLAN-060: parse optional `path:<prefix>` and `tag:<name>` operators; remaining terms form text query.
+    var raw_parts = q.split(" ")
+    var path_filters List<str> = []
+    var tag_filters List<str> = []
+    var text_parts List<str> = []
+    var pi int = 0
+    while pi < raw_parts.len() {
+        var tok str = raw_parts[pi].trim()
+        if tok != "" {
+            var tokl str = tok.lower()
+            if tokl.starts_with("path:") {
+                var pv str = tok.slice(5, tok.len()).trim().replace("\\", "/")
+                if pv.starts_with("./") {
+                    pv = pv.slice(2, pv.len())
+                }
+                if pv.starts_with("/") {
+                    pv = pv.slice(1, pv.len())
+                }
+                if pv != "" {
+                    path_filters.push(pv.lower())
+                }
+            } else {
+                if tokl.starts_with("tag:") {
+                    var tv str = tok.slice(4, tok.len()).trim()
+                    if tv.starts_with("#") {
+                        tv = tv.slice(1, tv.len())
+                    }
+                    if tv != "" {
+                        tag_filters.push(tv.lower())
+                    }
+                } else {
+                    text_parts.push(tok)
+                }
+            }
+        }
+        pi = pi + 1
+    }
+    var text_q str = ""
+    var ti int = 0
+    while ti < text_parts.len() {
+        var tp str = text_parts[ti]
+        if text_q != "" {
+            text_q = text_q + " "
+        }
+        text_q = text_q + tp
+        ti = ti + 1
+    }
+    var has_ops bool = false
+    if path_filters.len() > 0 {
+        has_ops = true
+    }
+    if tag_filters.len() > 0 {
+        has_ops = true
+    }
+    var ql str = text_q.lower()
+    if !has_ops {
+        ql = q.lower()
+    }
     var pages List<AdPage> = collect_documents("", 8)
     var sb str = ""
     var hits int = 0
@@ -668,83 +725,128 @@ pub fn search_json(query str, limit int) str {
             // ⚠ D-20②：列表元素先拷局部变量再取字段/调方法。
             var p = pages[i]
             var stem_l str = p.stem.lower()
-            // PLAN-023 单读两剖：全文一次读入，body 域与 fm 域同源（原
-            // read_body + frontmatter_of(File.read_text) 每页两趟磁盘读）。
-            var text str = File.read_text(resolve(p.rel))
-            var body str = body_of(text)
-            var body_l str = body.lower()
-            // PLAN-012：title 命中面 = stem ∪ aliases（frontmatter 解析接
-            // 010 在册件 page_aliases——links_json:331-338 同款模式）；
-            // alias-title-only 命中 → snippet = ""（下方 snippet 只从 body
-            // 取，天然满足——SD-401 口径续）。命中行 title 恒 = stem。
-            // **PLAN-033 扩（SD-01 查找域——统一名称规则）**：命中域 =
-            // stem ∪ dtitle（fm title 解析值，空缺省 stem）∪ aliases ∪
-            // 相对路径（"带 .ad 文件名"/"目录路径"由 path contains 承载
-            // ——不设第二套文件名归一；basename 已含于 path）。非名称
-            // frontmatter 字段（tags/summary/status…）不入域；**链接
-            // 解析域零涉**（resolve_target 不接入 title/dtitle——AC-07
-            // 身份不变量）。
-            var fm str = frontmatter_of(text)
-            var als List<str> = page_aliases(fm)
-            var dt str = page_fm_value(fm, "title")
             var rel_l str = p.rel.lower()
-            var title_hit bool = false
-            if stem_l.contains(ql) {
-                title_hit = true
-            }
-            if !title_hit {
-                if rel_l.contains(ql) {
-                    title_hit = true
-                }
-            }
-            if !title_hit {
-                if dt != "" {
-                    if dt.lower().contains(ql) {
-                        title_hit = true
+            var pass_ops bool = true
+            var pfi int = 0
+            while pfi < path_filters.len() {
+                if pass_ops {
+                    var pf str = path_filters[pfi]
+                    if !rel_l.starts_with(pf) {
+                        pass_ops = false
                     }
                 }
+                pfi = pfi + 1
             }
-            if !title_hit {
-                var ai int = 0
-                while ai < als.len() {
-                    if !title_hit {
-                        var al str = als[ai]
-                        if al.lower().contains(ql) {
+            if pass_ops {
+                // PLAN-023 单读两剖：全文一次读入，body 域与 fm 域同源。
+                var text str = File.read_text(resolve(p.rel))
+                var body str = body_of(text)
+                var body_l str = body.lower()
+                var fm str = frontmatter_of(text)
+                if tag_filters.len() > 0 {
+                    var fm_tags List<str> = page_tags(fm)
+                    var in_tags List<str> = page_inline_tags(body)
+                    var tfi int = 0
+                    while tfi < tag_filters.len() {
+                        if pass_ops {
+                            var want_t str = tag_filters[tfi]
+                            var found_t bool = false
+                            var fi int = 0
+                            while fi < fm_tags.len() {
+                                var ft str = fm_tags[fi]
+                                if ft.lower() == want_t {
+                                    found_t = true
+                                }
+                                fi = fi + 1
+                            }
+                            var ii int = 0
+                            while ii < in_tags.len() {
+                                var it str = in_tags[ii]
+                                if it.lower() == want_t {
+                                    found_t = true
+                                }
+                                ii = ii + 1
+                            }
+                            if !found_t {
+                                pass_ops = false
+                            }
+                        }
+                        tfi = tfi + 1
+                    }
+                }
+                if pass_ops {
+                    var als List<str> = page_aliases(fm)
+                    var dt str = page_fm_value(fm, "title")
+                    var is_hit bool = false
+                    if ql == "" {
+                        is_hit = has_ops
+                    } else {
+                        var title_hit bool = false
+                        if stem_l.contains(ql) {
                             title_hit = true
                         }
-                    }
-                    ai = ai + 1
-                }
-            }
-            var is_hit bool = title_hit
-            if !is_hit {
-                if body_l.contains(ql) {
-                    is_hit = true
-                }
-            }
-            if is_hit {
-                // snippet = 首条命中行 trim 整行（跨多行命中只取首行；
-                // 名称-only 命中 = ""）。
-                var snip str = ""
-                var lines = body.split("\n")
-                var k int = 0
-                while k < lines.len() {
-                    if snip == "" {
-                        var line str = lines[k]
-                        line = line.replace("\r", "")
-                        var line_l str = line.lower()
-                        if line_l.contains(ql) {
-                            snip = line.trim()
+                        if !title_hit {
+                            if rel_l.contains(ql) {
+                                title_hit = true
+                            }
+                        }
+                        if !title_hit {
+                            if dt != "" {
+                                if dt.lower().contains(ql) {
+                                    title_hit = true
+                                }
+                            }
+                        }
+                        if !title_hit {
+                            var ai int = 0
+                            while ai < als.len() {
+                                if !title_hit {
+                                    var al str = als[ai]
+                                    if al.lower().contains(ql) {
+                                        title_hit = true
+                                    }
+                                }
+                                ai = ai + 1
+                            }
+                        }
+                        is_hit = title_hit
+                        if !is_hit {
+                            if body_l.contains(ql) {
+                                is_hit = true
+                            }
                         }
                     }
-                    k = k + 1
+                    if is_hit {
+                        // snippet = 首条命中行 trim 整行（纯算子检索取首条非空正文行；名称-only 命中 = ""）。
+                        var snip str = ""
+                        var lines = body.split("\n")
+                        var k int = 0
+                        while k < lines.len() {
+                            if snip == "" {
+                                var line str = lines[k]
+                                line = line.replace("\r", "")
+                                if ql == "" {
+                                    var lt str = line.trim()
+                                    if lt != "" {
+                                        snip = lt
+                                    }
+                                } else {
+                                    var line_l str = line.lower()
+                                    if line_l.contains(ql) {
+                                        snip = line.trim()
+                                    }
+                                }
+                            }
+                            k = k + 1
+                        }
+                        if sb.len() > 0 {
+                            sb = sb + ","
+                        }
+                        sb = sb + "{\"path\":\"" + json_esc(p.rel) + "\",\"title\":\"" + json_esc(p.stem)
+                        sb = sb + "\",\"snippet\":\"" + json_esc(snip) + "\"}"
+                        hits = hits + 1
+                    }
                 }
-                if sb.len() > 0 {
-                    sb = sb + ","
-                }
-                sb = sb + "{\"path\":\"" + json_esc(p.rel) + "\",\"title\":\"" + json_esc(p.stem)
-                sb = sb + "\",\"snippet\":\"" + json_esc(snip) + "\"}"
-                hits = hits + 1
             }
         }
         i = i + 1
@@ -2744,6 +2846,44 @@ fn page_fm_list(fm str, key str) List<str> {
                             if val == "" {
                                 collecting = true
                             } else {
+                                // PLAN-060: support inline YAML flow array `key: [a, b]`
+                                if val.starts_with("[") {
+                                    if val.ends_with("]") {
+                                        var inner str = val.slice(1, val.len() - 1)
+                                        var fparts = inner.split(",")
+                                        var fi int = 0
+                                        while fi < fparts.len() {
+                                            var fitem str = fparts[fi].trim()
+                                            if fitem.len() >= 2 {
+                                                if fitem.slice(0, 1) == "\"" {
+                                                    if fitem.ends_with("\"") {
+                                                        fitem = fitem.slice(1, fitem.len() - 1)
+                                                    }
+                                                }
+                                                if fitem.slice(0, 1) == "'" {
+                                                    if fitem.ends_with("'") {
+                                                        fitem = fitem.slice(1, fitem.len() - 1)
+                                                    }
+                                                }
+                                            }
+                                            if fitem != "" {
+                                                var fseen bool = false
+                                                var fdi int = 0
+                                                while fdi < out.len() {
+                                                    var fdv str = out[fdi]
+                                                    if fdv == fitem {
+                                                        fseen = true
+                                                    }
+                                                    fdi = fdi + 1
+                                                }
+                                                if !fseen {
+                                                    out.push(fitem)
+                                                }
+                                            }
+                                            fi = fi + 1
+                                        }
+                                    }
+                                }
                                 done = true
                             }
                         }

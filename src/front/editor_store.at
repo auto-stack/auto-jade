@@ -967,7 +967,7 @@ store EditorStore {
         TypoToggle, TypoClose,
         TypoSetReadableWidth(bool), TypoSetFontSize(int), TypoSetLineHeight(int), TypoSetFontFamily(str),
         TypoPrefsSave,
-        CloseOtherTabs(int), CloseRightTabs(int),
+        CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
     }
 
     on {
@@ -1133,6 +1133,7 @@ store EditorStore {
                             view_scroll_top: 0,
                             view_first_line: 0,
                             view_rev: 0,
+                            pinned: false,
                         })
                         found = .tabs.len() - 1
                         console_log("open: " + path)
@@ -2251,6 +2252,7 @@ store EditorStore {
                     view_scroll_top: 0,
                     view_first_line: 0,
                     view_rev: 0,
+                    pinned: false,
                 })
                 .tab_count = .tabs.len()
                 store.TabActivate(.tab_count - 1)
@@ -2974,6 +2976,7 @@ store EditorStore {
                 view_scroll_top: 0,
                 view_first_line: 0,
                 view_rev: 0,
+                pinned: false,
             })
             .tab_count = .tabs.len()
             store.TabActivate(.tab_count - 1)
@@ -3553,6 +3556,7 @@ store EditorStore {
                 view_scroll_top: 0,
                 view_first_line: 0,
                 view_rev: 0,
+                pinned: false,
             })
             .tab_count = .tabs.len()
             store.TabActivate(.tab_count - 1)
@@ -4597,6 +4601,7 @@ store EditorStore {
                         view_scroll_top: 0,
                         view_first_line: 0,
                         view_rev: 0,
+                        pinned: false,
                     })
                     found = .tabs.len() - 1
                     console_log("nav-open: " + path)
@@ -5349,6 +5354,7 @@ store EditorStore {
                             tab_uid: .tab_seq,
                             lc_review: false,
                             import_name: file_basename(src_path),
+                            pinned: false,
                         })
                         .tab_count = .tabs.len()
                         .history_diff_open = false
@@ -5884,7 +5890,7 @@ store EditorStore {
             .tags_open = (next == "tags")
             if next == "search" {
                 .find_open = true
-                if .find_mode == "trash" || .find_mode == "" {
+                if .find_mode == "trash" || .find_mode == "" || .find_mode == "files" {
                     .find_mode = "text"
                 }
             } else if next == "trash" {
@@ -6093,13 +6099,21 @@ store EditorStore {
             }
         }
 
+        .TabTogglePin(idx) -> {
+            if idx >= 0 && idx < .tabs.len() {
+                var cur bool = .tabs[idx].pinned
+                .tabs[idx].pinned = !cur
+                console_log("tab-pin: " + .tabs[idx].key + " -> " + (!cur).str())
+            }
+        }
+
         .CloseOtherTabs(keep_idx) -> {
             if keep_idx >= 0 && keep_idx < .tabs.len() {
                 var keep_key str = .tabs[keep_idx].key
                 var i int = .tabs.len() - 1
                 var stopped bool = false
                 while i >= 0 && !stopped {
-                    if .tabs[i].key != keep_key {
+                    if .tabs[i].key != keep_key && !.tabs[i].pinned {
                         if .tabs[i].dirty {
                             store.CloseTab(i)
                             stopped = true
@@ -6126,11 +6140,13 @@ store EditorStore {
                 var i int = .tabs.len() - 1
                 var stopped bool = false
                 while i > from_idx && !stopped {
-                    if .tabs[i].dirty {
-                        store.CloseTab(i)
-                        stopped = true
-                    } else {
-                        store.RemoveAt(i)
+                    if !.tabs[i].pinned {
+                        if .tabs[i].dirty {
+                            store.CloseTab(i)
+                            stopped = true
+                        } else {
+                            store.RemoveAt(i)
+                        }
                     }
                     i = i - 1
                 }

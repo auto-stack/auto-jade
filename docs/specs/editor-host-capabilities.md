@@ -223,6 +223,22 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在无头环境验证了 `@autodown/engine` Vitest（16/16）、`auto-ui-runtime` `plan059_` 原生内核单测（6/6）及无头 Chromium 端到端链路（3 案 83/83 断言 + 5 张视觉截图）与 PLAN-052 回归（4 案 223/223 断言）；原生 AV 桌面窗口实机交互与实时多人协同（CRDT）不在本计划范围。
 
+### 1.15 Obsidian 知识库效率工作流：命令面板、编辑态 `[[`/`#` 自动补全、左右分屏、固定标签与 Properties 属性卡（PLAN-060 · SD-01）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/front/{app,editor_store}.at` + `src/back/wsys.at` + `scripts/regen-vue.mjs`、`auto-ui` `crates/auto-ui-tools/src/vue.rs`（`codeEditorCaretContext` / `codeEditorCompleteRange` / `codeEditorScrollElement`）。
+> 证据：`tests/default-editor/060/`（`node scripts/editor-check.mjs --plan 060`，3 案 71/71 断言，全案 `wallMs <= 2.4s`）、`auto-ui-tools` `plan060_editor_bridge_emits_caret_context_and_complete_range`（1/1）、PLAN-058 回归（4 案 112/112 断言）及视觉截图 `/home/zpm/autostack/plan-artifacts/plan-060/`。
+
+| 能力 | Vue 轨（`app.at` / `editor_store.at` / `wsys.at` / `vm-natives.ts` / `editorBridge.ts`） | 原生内核 / 后端 | 约束 |
+| --- | --- | --- | --- |
+| `Ctrl+Shift+P` 统一命令面板 | `.jade-cmd-palette` 由 `Ctrl+Shift+P`、左侧 Ribbon 命令图标（`.jade-ribbon-cmd`）或视图菜单「命令面板」唤起，与 `Ctrl+P` 快速打开严格隔离；聚合 20 项高频工作区与编辑动作（专注模式、左右分屏、源码/块级富文本/阅读/预览切换、新建文档、今日笔记、排版、明暗主题、大纲、反链、历史、属性卡、插图、另存为、重置布局等），支持中英文/快捷键模糊匹配、`↑`/`↓`/`Enter` 执行、`Escape` 关闭并归还 `.cm-content` 焦点 | 同源 `app.at` 命令目录与聚焦归还链路 | 不与 `Ctrl+P` 冲突；取消/执行后焦点准确归还编辑器 |
+| 编辑态 `[[` 双链（含 `#标题`/`^块`）与 `#标签` 实时自动补全 | `.jade-autocomplete` 经 `editorBridge.ts::codeEditorCaretContext` 光标锚定弹出；消费已缓存 `page_names`（按精确/前缀/子串/别名排序，零额外阻塞遍历）与 `tags_index`（行首或空白后 `#`）；`[[Target#` / `[[#` 复用 `@autodown/engine` `extractDocumentOutline` 提取标题与 `^block` 块锚点（优先读取已打开内存标签，其次只读 `/api/read_source`）；`Enter`/`Tab` 经 `codeEditorCompleteRange` 以单笔 `isolateHistory.of('full')` 原子事务替换并闭合 `]]`，单次 `Ctrl+Z` 完整撤销；`Escape` 取消且保留已键入文本 | `auto-ui-tools` `editorBridge.ts` 单测（`plan060_editor_bridge_emits_caret_context_and_complete_range`） | 零额外阻塞 I/O、零静默写盘、单步撤销可逆 |
+| 左右分屏（Split Pane）与固定标签 | `Ctrl+\` / 顶栏「分屏」/ 视图菜单 / 命令面板开启 `.jade-split-pane`（1px `.jade-split-divider`），支持独立选页、阅读/源码视图切换与双向比例同步滚动（`.jade-split-sync-btn`），严格只读零写盘。标签右键菜单新增「固定标签 / 取消固定」，固定标签显示 Lucide `pin` 标记并免疫 `关闭其他标签` 与 `关闭右侧标签` | `editor_store.at` `TabTogglePin` + `CloseOtherTabs` / `CloseRightTabs` 固定守卫 | 打开/操作分屏与固定标签绝不改写任一用户文档或覆盖主缓冲 |
+| 文档顶部结构化 Properties 属性卡 | `.jade-properties-card` 停靠于文档画布顶部（对齐 720px 舒适阅读行宽）；无 YAML frontmatter 的普通 `.md` 默认折叠不侵扰视野，有 frontmatter 自动展开；提供 `title` 编辑、`tags` 胶囊增删、`aliases` 胶囊增删与自定义只读键（如 `updated`/`status`）展示。编辑经 `buildLosslessFrontmatterReplacement` 仅替换 `[0, fmEnd)` frontmatter 区间并经 PLAN-044 `write_source_versioned` 保存，**正文（含 CRLF、末尾空行、双链、代码块）逐字节 100% 恒等** | `wsys.at` `page_fm_list` 扩展支持行内流式数组 `key: [a, b]`；保存统一走 PLAN-044 版本化写盘门 | 严禁改写正文任何字节；阅读模式严格只读 |
+| 工作区检索算子（`path:` / `tag:` / 正则） | 搜索栏支持 `path:<前缀>` 目录过滤、`tag:<标签>`（联合 frontmatter 与行内 `#tag`）及 `.*` 正则开关（`.jade-search-regex-btn`）；非法正则（如 `[unclosed`）在 `.jade-search-error` 安全展示错误横幅且零崩溃 | `src/back/wsys.at::search_json` 原生支持 `path:` 与 `tag:` 算子组合过滤 | 兼容旧纯子串检索，零回归；非法正则零未捕获异常 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在无头环境完成 `auto-ui-tools` 单元测试（1/1）、无头 Chromium 全链（3 案 71/71 断言 + 6 张 Dark/Light 视觉截图）与 PLAN-058 回归（4 案 112/112 断言）；原生 AV 桌面窗口实机交互与图谱/Canvas/多 Vault 切换留待后续批次。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

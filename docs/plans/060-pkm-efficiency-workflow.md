@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-060
-status: drafting
+status: execution_done
 feature_name: Obsidian 知识库效率工作流（双链补全、命令面板、分屏与属性卡）
 author: [codex]
 created_at: 2026-12-25T18:22:00Z
-updated_at: 2026-12-25T18:22:00Z
+updated_at: 2026-12-25T19:32:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-058, PLAN-059]
 affects: [auto-jade, auto-down, auto-ui]
@@ -95,15 +95,24 @@ AutoUI 语义令牌、CodeMirror 6 光标前缀监听与单笔插入事务、既
 
 拟用分支 `plan-060-dev`，隔离工作树 `/home/zpm/autostack/.wt/jade-060/<repo>`，测试端口 `9607`/`6081`。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）实现 `Ctrl+Shift+P` 统一命令面板与编辑态 `[[`（含 `#锚点`）/`#标签` 实时自动补全。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）实现左右分屏对照、固定标签与只读双链悬停预览卡片。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）实现文档顶部结构化 Properties 卡片与工作区 `path:`/`tag:`/正则检索增强，补齐 `tests/default-editor/060/` 与 SD-01/SD-02。
+- [x] T-01（work · 核对前置 · V-01/AC-01）实现 `Ctrl+Shift+P` 统一命令面板与编辑态 `[[`（含 `#锚点`）/`#标签` 实时自动补全。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）实现左右分屏对照、固定标签与只读双链悬停预览卡片。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）实现文档顶部结构化 Properties 卡片与工作区 `path:`/`tag:`/正则检索增强，补齐 `tests/default-editor/060/` 与 SD-01/SD-02。
 - [ ] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-060-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-060`。
 
 ## 9. 复审记录
 
 - 2026-12-25 · `stage: new` · PLAN-060 r1 · `outcome: pass` · `next: work`。依据二期体验路线编制并附界面设计图，待 PLAN-059 合入后启动 T-01。
+- 2026-12-25 · `stage: work` · PLAN-060 r1 · `outcome: execution_done` · `next: review`。
+  - 工作树与分支：`/home/zpm/autostack/.wt/jade-060/auto-jade`（`plan-060-dev`，基线 `612ab16`）；`/home/zpm/autostack/.wt/jade-060/auto-ui`（`plan-060-dev`，基线 `2fe93e53`，提交 `4295f38a`）；`/home/zpm/autostack/.wt/jade-060/auto-down`（只读 `ec81459`，已构建 `@autodown/engine` dist 印章 `b13d824641dbae67`）。
+  - 完成任务与验收映射：T-01 / AC-01（`Ctrl+Shift+P` 命令面板 20 项高频动作、`[[` 页面/别名、`[[Target#` 标题/`^block` 锚点、`#` 标签自动补全与单步 `Ctrl+Z` 撤销）、T-02 / AC-02（`Ctrl+\` 左右分屏含阅读/源码切换与双向同步滚动、右键固定标签免疫批量关闭、250ms 防抖只读悬停预览含脏标签实时摘要且零写盘）、T-03 / AC-03（顶部结构化 Properties 卡片无 frontmatter 默认折叠、增删标签/别名并经 PLAN-044 保存后 CRLF 正文逐字节 100% 恒等、`path:`/`tag:`/正则检索与非法正则安全横幅；SD-01 `editor-host-capabilities.md` §1.15、SD-02 `wiki-link-navigation.md` §8）。
+  - 实测证据：
+    - `cargo test -p auto-ui-tools plan060_editor_bridge_emits_caret_context_and_complete_range`：1/1 PASS。
+    - `AUTO_JADE_060_PORT=9607 AUTO_JADE_060_FRONT_PORT=6081 node scripts/editor-check.mjs --plan 060`：3/3 PASS（71/71 断言，全案 `wallMs <= 10000 ms`）——`060-v01-palette-and-autocomplete-vue` 27/27（1912 ms）、`060-v02-split-pin-hover-vue` 23/23（2304 ms）、`060-v03-properties-and-search-ops-vue` 21/21（1826 ms）。
+    - 回归验证 `node scripts/editor-check.mjs --plan 058`：4/4 PASS（112/112 断言，零回归）。
+    - 视觉截图（均经人工/模型目视复核零重叠零裁切）：`/home/zpm/autostack/plan-artifacts/plan-060/` 下 `v01-dark-cmd-palette.png`、`v01-dark-autocomplete-props.png`、`v02-dark-split-pane.png`、`v02-light-split-pane.png`、`v02-dark-hover-preview.png`、`v03-dark-properties-search-ops.png`。
+  - 待后续门禁：T-04 独立终审（AC-04）与 T-05 合并归档（AC-05）。
 
 ## 10. 待澄清事项
 

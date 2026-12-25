@@ -104,3 +104,15 @@ PLAN-053 承接 §3「锚点边界」（`navc_anchor`）与 §5 预览相对链�
 
 证据：`tests/default-editor/053`（`053-v01-native-engine-outline` 45/45 断言、`053-v02-vue-anchors` 29/29 断言）及 `auto-down` `outline.test.ts`（4/4）。
 
+## 8. `[[目标#锚点` 编辑态自动补全与只读双链悬停预览（PLAN-060 · SD-02）
+
+PLAN-060 在既有四级解析（§1/§5）与真实锚点提取（§7）之上，补齐编辑态内链/锚点自动补全与阅读/反链悬停只读预览两个零写盘高频交互面：
+
+| 面 | 规则 |
+| --- | --- |
+| `[[` 页面与别名补全 | 源码编辑器输入 `[[` 时基于已缓存 `page_names`（零额外阻塞遍历）按「精确 → 前缀 → 子串 → 别名 → 路径」排序给出候选；唯一 stem 插入 `[[stem]]`，重名多解插入显式相对路径 `[[relPath]]`；以单笔 `isolateHistory.of('full')` 事务替换并闭合 `]]`，单次 `Ctrl+Z` 完整撤销 |
+| `[[目标#锚点` 补全 | 输入 `[[Target#` 或同页 `[[#` 时，优先读取已打开内存标签（保留未保存脏标题/块锚点），未打开时经只读 `POST /api/read_source` 读取，并复用 `@autodown/engine` `extractDocumentOutline` 提取全部 ATX 标题（支持显式 `{#id}`/`^id` 与可读标题）及 `^block` 块锚点；带请求序号防迟到覆盖 |
+| 只读双链悬停预览 | 在阅读模式、只读预览、分屏阅读或反链/出链面板中悬停双链（`.autodown-wikilink-label` / `.jade-bl-link` / `.jade-ol-link`），经 **250ms 防抖**与过时悬停序号取消（快速扫过不闪错页）解析目标路径；优先读取内存脏标签正文，其次只读 `/api/read_source`，在视口边界避让位置弹出 `.jade-hover-preview` 展示目标标题、相对路径与前 6 行正文摘要；鼠标移出或按 `Escape` 即关，全程**零磁盘写盘** |
+
+证据：`tests/default-editor/060/`（`060-v01-palette-and-autocomplete-vue` 27/27 断言、`060-v02-split-pin-hover-vue` 23/23 断言）。
+

@@ -1,0 +1,44 @@
+{
+  "plan": "060",
+  "cases": [
+    {
+      "id": "060-v01-palette-and-autocomplete-vue",
+      "plan": "060",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: Ctrl+Shift+P Command Palette fuzzy filter, execution & Escape focus return (Ctrl+P conflict-free); inline [[ page, [[Target# heading/^block anchor, and # tag live autocomplete with single-step Ctrl+Z undo",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/060/v01-palette-and-autocomplete-vue.test.mjs"],
+      "expected_assertions": 22,
+      "result_file": "tests/default-editor/060/.results/060-v01-palette-and-autocomplete-vue.json"
+    },
+    {
+      "id": "060-v02-split-pin-hover-vue",
+      "plan": "060",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Ctrl+\\ Split Pane with independent doc, Read/Source toggle, proportional Sync Scroll & zero writes; Pinned Tabs immune to Close Others/Right; 250ms debounced Hover Page Preview with live dirty excerpt & zero writes",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/060/v02-split-pin-hover-vue.test.mjs"],
+      "expected_assertions": 22,
+      "result_file": "tests/default-editor/060/.results/060-v02-split-pin-hover-vue.json"
+    },
+    {
+      "id": "060-v03-properties-and-search-ops-vue",
+      "plan": "060",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: Structured Properties Card (collapsed without FM, expanded with FM, add/remove tags & aliases, byte-for-byte CRLF body preservation after save & reopen); Workspace Search path:/tag:/Regex & graceful invalid-regex error",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/060/v03-properties-and-search-ops-vue.test.mjs"],
+      "expected_assertions": 20,
+      "result_file": "tests/default-editor/060/.results/060-v03-properties-and-search-ops-vue.json"
+    }
+  ]
+}
