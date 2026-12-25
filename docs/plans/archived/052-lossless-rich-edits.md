@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-052
-status: reviewed
+status: archived
 feature_name: 按原文范围开放受限富文本编辑
 author: [codex]
 created_at: 2026-12-22T08:12:23Z
-updated_at: 2026-12-25T06:50:00Z
+updated_at: 2026-12-25T06:52:00Z
 plan_revision: 2
-current_step: 4
+completion_kind: delivered
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-048]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-down、auto-ui 牵头。** 两端已开放的富文本操作只修改指定范围，无法证明保真时安全返回源码。
 
-前置为 [048](archived/048-ime-history-and-commands.md) 的交付回执（复用 042 `source_map.at`、044 保存与 048 IME/撤销，Wave 2 可与 049、055 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-052)移交。
+前置为 [048](048-ime-history-and-commands.md) 的交付回执（复用 042 `source_map.at`、044 保存与 048 IME/撤销，Wave 2 可与 049、055 并行开发）。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-052)移交。
 
 ## 1. 目标
 
@@ -55,7 +56,7 @@ AutoDown `applyOp`、Rust 原生编辑内核、Vue EngineEditor、AutoJade 源�
 
 ### 界面设计图
 
-![PLAN-052 受限保真富文本模式与受保护语法安全回退设计图](attachments/designs/052-lossless-rich-edit-and-fallback.jpg)
+![PLAN-052 受限保真富文本模式与受保护语法安全回退设计图](../attachments/designs/052-lossless-rich-edit-and-fallback.jpg)
 
 最小支持集为普通标题和普通段落内连续纯文本的插入、删除和替换，含中文提交。源文混合标记时只开放能唯一定位的文本区间。输入会改变语法边界、跨块、未知节点和过期版本一律不直接写。给出回源码的原位置与待输入内容，用户确认后只应用一次。显式排版和结构变换另议。引擎自带保存按钮继续隐藏或代理宿主唯一保存入口。
 
@@ -98,11 +99,15 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 在 `editor_store.at` 贯通历史、输入法与保存链路，auto-lang 核载荷。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 按模式和操作实现拒绝与回退，在受保护语法上验证状态不变。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · PLAN-052 r2 · `review_scope: final` · `outcome: pass` · `next: merge`（T-05）。受审基线：`auto-jade@38511c8`、`auto-down@839031d`、`auto-ui@73589365`（`auto-lang@1f185ec173` 只读零改动）。独立复跑 `auto-ui-runtime` `plan052_` 3/3（0.74 s）、Vitest `lossless-rich-patch.test.ts` 5/5（411 ms）、`editor-check.mjs --plan 052` 4/4（223/223 断言，每案本体 131–2105 ms ≤10 s）及自设 66/66 边界探针全绿；AC-01..AC-03 与 SD-01/SD-02 全部通过，无阻断缺陷、无 legacy `specs.json` 写入，2 条非阻断观察与原生桌面未覆盖限制如实保留。正式评审见 [PLAN-052-review.md](../reviews/PLAN-052-review.md)。
+- 2026-12-25 · `stage: merge` · PLAN-052 r2 · checkpoints `prepared` / `landed` / `canonical_verified` / `archived` / `cleaned` · `outcome: pass` · 关闭回执。
+  - **受审与合入**：独立终审 [PLAN-052-review](../../reviews/PLAN-052-review.md) 通过（`reviewed_commit: 38511c8`，评审提交 `1d1649c`）；`auto-down master` 直接快进 `3e3cfd2 → 839031d`、`auto-ui master` 直接快进 `2e7ba2de → 73589365`；`auto-jade` 变基到含 PLAN-055 的 `1c425d9`（仅 3 处尾部追加并存合并，保留 PLAN-055 §8 与本案 §9）后复跑 `node scripts/editor-check.mjs --plan 052` 4/4 全绿（223/223 断言，wallMs 729/127/2102/1460 ms），随后 `--ff-only` 合入 `auto-jade main`（`da0e250`）。
+  - **规范与归档**：SD-01 落 `docs/specs/editor-host-capabilities.md` §1.9，SD-02 落 `docs/specs/editor-safety.md` §9；本计划 `git mv` 至 `docs/plans/archived/052-lossless-rich-edits.md`，`docs/ARCHITECTURE.md` 与路线表同步更新；legacy `specs.json` 未写。
+  - **清理**：工作树 `/home/zpm/autostack/.wt/jade-052`、已合入分支 `plan-052-dev`（三仓）与暂存范围 `/home/zpm/autostack/plan-artifacts/plan-052` 核验清理。原生 AV 桌面壳交互未覆盖限制如实保留。
+- 2026-12-25 · `stage: review` · PLAN-052 r2 · `review_scope: final` · `outcome: pass` · `next: merge`（T-05）。受审基线：`auto-jade@38511c8`、`auto-down@839031d`、`auto-ui@73589365`（`auto-lang@1f185ec173` 只读零改动）。独立复跑 `auto-ui-runtime` `plan052_` 3/3（0.74 s）、Vitest `lossless-rich-patch.test.ts` 5/5（411 ms）、`editor-check.mjs --plan 052` 4/4（223/223 断言，每案本体 131–2105 ms ≤10 s）及自设 66/66 边界探针全绿；AC-01..AC-03 与 SD-01/SD-02 全部通过，无阻断缺陷、无 legacy `specs.json` 写入，2 条非阻断观察与原生桌面未覆盖限制如实保留。正式评审见 [PLAN-052-review.md](../../reviews/PLAN-052-review.md)。
 - 2026-12-25 · `stage: work` · PLAN-052 r2 · `outcome: execution_done` · `next: review`。
   - 工作树与基点：`/home/zpm/autostack/.wt/jade-052/{auto-jade,auto-down,auto-ui}`，分支 `plan-052-dev`（基点 `auto-jade@d5b96a8`、`auto-ui@2e7ba2de`、`auto-down@3e3cfd2`；候选提交 `auto-down@839031d`、`auto-ui@73589365`、本提交 `auto-jade`）。未修改 `auto-lang`（现行多参事件与版本化补丁原语满足需求）。
   - 交付变更：
