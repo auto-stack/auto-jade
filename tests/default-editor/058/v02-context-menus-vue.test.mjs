@@ -141,6 +141,27 @@ try {
   await page.waitForTimeout(60)
   r.eq(await page.evaluate(() => window.__autoJadeStore.rename_open.value), false, 'Rename dialog cancelled cleanly')
 
+  // 4b. F-01 regression: while 第一章 is active, right-click NON-ACTIVE file 第二章 -> 重命名!
+  //     Verify dialog displays "现名：第二章" (NOT active tab 第一章) and impact preview for 第二章!
+  const fileRow2 = page.locator('.jade-tree-file').filter({ hasText: '第二章' }).first()
+  await fileRow2.click({ button: 'right' })
+  await page.locator('.jade-ctx-menu').getByText('重命名').click()
+  await page.waitForTimeout(80)
+  const nonActiveRen = await page.evaluate(() => {
+    const dlg = Array.from(document.querySelectorAll('[role="dialog"]')).find((el) => (el.textContent ?? '').includes('重命名页面'))
+    return {
+      open: window.__autoJadeStore.rename_open.value,
+      activePath: window.__autoJadeStore.active_path.value,
+      dialogText: dlg?.textContent ?? '',
+    }
+  })
+  r.eq(nonActiveRen.open, true, 'F-01 non-active file Rename opens dialog')
+  r.eq(nonActiveRen.activePath, DOC1, 'F-01 active tab remains DOC1 (第一章)')
+  r.check(nonActiveRen.dialogText.includes('现名：第二章') && !nonActiveRen.dialogText.includes('现名：第一章'), 'F-01 non-active Rename dialog shows target title 现名：第二章 (not active tab)', nonActiveRen.dialogText)
+  r.check(nonActiveRen.dialogText.includes('0 处入链') || !nonActiveRen.dialogText.includes('1 处入链'), 'F-01 non-active Rename preview reflects target 第二章 inbound links (not 第一章)', nonActiveRen.dialogText)
+  await page.getByRole('button', { name: '取消' }).first().click()
+  await page.waitForTimeout(60)
+
   // 5. Right-click file row -> 移入回收站 -> routes through PLAN-047 Delete confirmation dialog!
   await fileRow.click({ button: 'right' })
   await page.locator('.jade-ctx-menu').getByText('移入回收站').click()

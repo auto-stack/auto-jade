@@ -65,7 +65,9 @@ fn status_strip_frontmatter(body str) str {
     return out
 }
 
-/// 统计正文的中文字数 + 英文单词数、非空白字符数及预计阅读时长（300 字/分钟）。
+/// 统计正文的中文字数 + 英文单词数、非空白 Unicode 字符数及预计阅读时长（300 字/分钟）。
+/// 正确识别 UTF-16 代理对（高代理 0xD800..0xDBFF + 低代理 0xDC00..0xDFFF）：
+/// Emoji/符号按单个非空白字符计且不膨胀字数；CJK 扩展区汉字按 1 字 1 字符计。
 fn status_writer_metrics(body str) str {
     var text str = status_strip_frontmatter(body)
     var ascii_alnum str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -78,8 +80,34 @@ fn status_writer_metrics(body str) str {
     var n int = text.len()
     while i < n {
         var ch str = text.substr(i, 1)
+        var code int = ch.charCodeAt(0)
         if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
             in_word = false
+            i = i + 1
+        } else if code >= 55296 && code <= 56319 {
+            // UTF-16 高代理（0xD800..0xDBFF）：合并低代理（0xDC00..0xDFFF）为单一码点
+            var step int = 1
+            if i + 1 < n {
+                var low int = text.substr(i + 1, 1).charCodeAt(0)
+                if low >= 56320 && low <= 57343 {
+                    step = 2
+                }
+            }
+            chars = chars + 1
+            in_word = false
+            // CJK 扩展区 B–G（U+20000..U+2FFFF，高代理 0xD840..0xD87F）计为 1 字；
+            // Emoji / 象形符号（如 0xD83C..0xD83E）仅计 1 字符，不膨胀字数。
+            if code >= 55360 && code <= 55423 {
+                words = words + 1
+            }
+            i = i + step
+        } else if code >= 56320 && code <= 57343 {
+            // 孤立低代理容错跳过，避免重复计数
+            in_word = false
+            i = i + 1
+        } else if code == 65039 || code == 8205 {
+            // 变体选择符 (U+FE0F) 与零宽连接符 (U+200D) 不计入字数/字符数
+            i = i + 1
         } else {
             chars = chars + 1
             if ascii_alnum.contains(ch) {
@@ -93,8 +121,8 @@ fn status_writer_metrics(body str) str {
                 in_word = false
                 words = words + 1
             }
+            i = i + 1
         }
-        i = i + 1
     }
     if words == 0 {
         return "0 字 · " + status_fmt_thousands(chars) + " 字符"

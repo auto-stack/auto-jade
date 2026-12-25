@@ -154,10 +154,15 @@ try {
   // Snapshot workspace after boot index scan to verify width adjust + Reset Layout perform ZERO workspace writes
   const wsSnapAfterBoot = snapshotDir(ws)
 
-  // Change widths via UI + button, then invoke Reset Layout from View menu
-  await page.locator('.jade-left-w-inc').click()
+  // Change widths via 1px draggable sash (PLAN-058 replaced mechanical +/- bar while keeping LayoutWidthStep compat),
+  // then invoke Reset Layout from View menu
+  const sashBox = await page.locator('.jade-sash-left').boundingBox()
+  await page.mouse.move(sashBox.x + sashBox.width / 2, sashBox.y + 120)
+  await page.mouse.down()
+  await page.mouse.move(sashBox.x + sashBox.width / 2 + 24, sashBox.y + 120, { steps: 4 })
+  await page.mouse.up()
   await page.waitForTimeout(80)
-  r.eq(await page.evaluate(() => window.__autoJadeStore.left_width.value), 264, 'vue width adjust: +24 -> 264px')
+  r.eq(await page.evaluate(() => window.__autoJadeStore.left_width.value), 264, 'vue width adjust: sash +24 -> 264px')
 
   await page.getByText('视图', { exact: true }).first().click()
   await page.getByText('重置布局').first().click()

@@ -132,6 +132,20 @@ fn ws_display_name(name str) str {
     return "工作区"
 }
 
+fn rename_effective_path(target str, active_path str) str {
+    if target != "" {
+        return target
+    }
+    return active_path
+}
+
+fn rename_current_title(target str, active_title str) str {
+    if target != "" {
+        return path_stem(target)
+    }
+    return active_title
+}
+
 fn expand_ancestors_of(expanded List, target_path str) List {
     var out List = []
     var i int = 0
@@ -2262,9 +2276,10 @@ widget App {
         create_preview => title_to_path(.store.create_target)
         // 分格式新建预览（PLAN-046）：显式格式的落盘名（权威在 back）。
         new_preview => new_path_preview(.new_q, .new_fmt)
-        // 重命名影响面预览（PLAN-006）：link_pages × 现 stem 精确计数
-        //（rename_impact_text 纯函数——仅弹层显示，权威在 back）。
-        rename_preview => rename_impact_text(.link_pages, path_stem(.store.active_path))
+        // 重命名影响面预览（PLAN-006 / PLAN-058 F-01）：优先按右键指定的 .rename_target
+        // 计算现名与入链影响面，缺省回退活动标签路径（仅弹层显示，权威在 back）。
+        rename_display_title => rename_current_title(.rename_target, .store.active_title)
+        rename_preview => rename_impact_text(.link_pages, path_stem(rename_effective_path(.rename_target, .store.active_path)))
         // 删除影响面预览两行（PLAN-007）：悬空化计数 + tab 关闭面——
         // 目标 = ft_sel（App 模型，ActDelete 守卫非空保证）；仅弹层
         // 显示（权威在 back 单事务删除 + 悬空化 SD-701）。
@@ -4394,7 +4409,7 @@ widget App {
                 dialog-content {
                     dialog-header {
                         dialog-title "重命名页面"
-                        dialog-description "现名：${.store.active_title}"
+                        dialog-description "现名：${.rename_display_title}"
                     }
                     input {
                         value: .rename_q
@@ -7066,6 +7081,7 @@ widget App {
         }
     }
                 if .store.lc_status == "ok" {
+                    .rename_target = ""
                     store.RenameClose()
                     .recent_paths = lc_recents_rekey(.recent_paths, .store.lc_moves)
                     .RecentsPersist()
@@ -8888,7 +8904,9 @@ widget App {
             if idx >= 0 && idx < .store.tab_count {
                 store.CloseOtherTabs(idx)
             }
-            store.FocusReturn()
+            if !.store.confirm_open {
+                store.FocusReturn()
+            }
         }
 
         .CtxTabCloseRight -> {
@@ -8897,7 +8915,9 @@ widget App {
             if idx >= 0 && idx < .store.tab_count {
                 store.CloseRightTabs(idx)
             }
-            store.FocusReturn()
+            if !.store.confirm_open {
+                store.FocusReturn()
+            }
         }
 
         .CtxTabRevealInTree -> {

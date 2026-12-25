@@ -153,6 +153,19 @@ try {
   const afterTypeMetrics = await page.locator('.jade-status-metrics').innerText()
   r.check(afterTypeMetrics !== initState.metrics, 'typing mixed CJK+English updates status bar word/char metrics live', `${initState.metrics} -> ${afterTypeMetrics}`)
 
+  // 3b. F-02 regression: empty document, YAML frontmatter stripping & UTF-16 surrogate pair Emoji exact counts!
+  await page.evaluate(() => { window.__autoJadeStore.SrcEdit('') })
+  await page.waitForTimeout(50)
+  r.eq((await page.locator('.jade-status-metrics').innerText()).trim(), '0 字 · 0 字符', 'F-02 empty document: 0 字 · 0 字符')
+
+  await page.evaluate(() => { window.__autoJadeStore.SrcEdit('---\ntitle: YAML\ntags: [a, b]\n---\n你好 world') })
+  await page.waitForTimeout(50)
+  r.eq((await page.locator('.jade-status-metrics').innerText()).trim(), '3 字 · 7 字符 · 约 1 分钟阅读', 'F-02 YAML frontmatter stripped: 3 字 · 7 字符')
+
+  await page.evaluate(() => { window.__autoJadeStore.SrcEdit('你好 😀 world 🎉') })
+  await page.waitForTimeout(50)
+  r.eq((await page.locator('.jade-status-metrics').innerText()).trim(), '3 字 · 9 字符 · 约 1 分钟阅读', 'F-02 Emoji surrogate pairs: 你好 😀 world 🎉 -> 3 字 · 9 字符 (no double-count)')
+
   await ctx.close()
   await session.stop()
 

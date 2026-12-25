@@ -1,10 +1,10 @@
 ---
 plan_id: PLAN-058
-status: executing
+status: execution_done
 feature_name: 现代写作壳重塑与界面优雅度抛光
 author: [codex]
 created_at: 2026-12-25T17:58:00Z
-updated_at: 2026-12-25T18:38:00Z
+updated_at: 2026-12-25T18:45:00Z
 plan_revision: 1
 current_step: 3
 total_steps: 5
@@ -111,8 +111,8 @@ AutoUI 语义主题令牌（零改 `vendor/themes`）、Lucide 统一图标、Co
 拟用分支 `plan-058-dev`，隔离工作树 `/home/zpm/autostack/.wt/jade-058/<repo>`，测试端口 `9587`/`5881`。
 
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 重塑极简左侧 Ribbon、融合顶栏与 1px 拖拽分割线（移除 `- 240px +` 与树头调试词），统一 Lucide 图标与柔和过渡动效。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 实现文件树与标签页右键上下文菜单（接入 047 安全门与焦点归还）。（审回重开：修复 F-01 非活动文件右键重命名现名与入链预览错误）
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui + auto-jade 实现实时 `行:列` 光标桥、作家态状态栏（字数/字符数/阅读时长）、720px 舒适阅读行宽与排版设置弹层及独立持久化/回退，补齐 `tests/default-editor/058/` 与 SD-01/SD-02。（审回重开：修复 F-02 Emoji 代理对双倍计数与 F-03 `056-v03` 已删选择器兼容）
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 实现文件树与标签页右键上下文菜单（接入 047 安全门与焦点归还；已修复 F-01 非活动文件右键重命名现名/入链预览与 O-1 脏页焦点守卫）。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui + auto-jade 实现实时 `行:列` 光标桥、作家态状态栏（字数/字符数/阅读时长）、720px 舒适阅读行宽与排版设置弹层及独立持久化/回退，补齐 `tests/default-editor/058/` 与 SD-01/SD-02（已修复 F-02 UTF-16 代理对统计与 F-03 `056-v03` Sash 调宽兼容）。
 - [ ] T-04（review · 依赖 T-03 · AC-04）独立终审，复跑 `--plan 058`、截图核验与边界探针，出具 `docs/reviews/PLAN-058-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-058`。
 
@@ -133,6 +133,17 @@ AutoUI 语义主题令牌（零改 `vendor/themes`）、Lucide 统一图标、Co
   - 受审基线：`auto-jade@0a09ad39`（分支 `plan-058-dev`，基线 `a9e0cb8`）、`auto-ui@31cb8f9b`（分支 `plan-058-dev`，基线 `14f3b636`，仅改动 `workspace_layout.rs` 与 `vue.rs`）。
   - 复跑结果：`--plan 058` 4/4 PASS（105/105 断言，均 ≤ 10s）、`auto-ui-runtime` `plan058_`/`plan056_` 7/7 PASS（0.74s）、4 张截图视觉核验通过、AC-01 与 SD-01/SD-02 达标。
   - 阻断发现（重开 T-02/T-03，详见 [PLAN-058-review.md](../reviews/PLAN-058-review.md)）：`F-01`（AC-02：非活动文件右键「重命名」弹窗错显活动页现名与入链影响预览，且 `RenameGo` 成功未清 `rename_target`）、`F-02`（AC-03：`status_bar.at` 按 UTF-16 切片导致 Emoji 代理对双倍计数）、`F-03`（§0/AC-05：`tests/default-editor/056/v03-prefs-fallback-reset.test.mjs:158` 仍点击已删 `.jade-left-w-inc`）。
+- 2026-12-25 · `stage: work`（repair cycle 1）· PLAN-058 r1 · `outcome: execution_done` · `next: review`。
+  - 工作树与基线：`/home/zpm/autostack/.wt/jade-058/auto-jade`（分支 `plan-058-dev`，基于审回 `4a15f53`，`auto-ui@31cb8f9b` 零变更、`vendor/themes` 零变更）。
+  - 修复清单：
+    - `F-01`（`src/front/app.at`）：新增 `rename_effective_path` / `rename_current_title` 与 `rename_display_title`；重命名弹窗现名与 `.rename_preview` 优先消费 `.rename_target`，`.RenameGo` 成功后清零 `.rename_target = ""`；`v02` 新增非活动文件右键重命名回归断言。
+    - `F-02`（`src/front/status_bar.at`）：`status_writer_metrics` 识别 UTF-16 高低代理对（`0xD800..0xDBFF` + `0xDC00..0xDFFF`），Emoji/象形符按单个非空白字符计且不膨胀字数（CJK 扩展区 `0xD840..0xD87F` 仍计 1 字 1 字符），跳过 `U+FE0F`/`U+200D`；`v03` 新增空文档、YAML frontmatter 与 `'你好 😀 world 🎉' → '3 字 · 9 字符 · 约 1 分钟阅读'` 回归断言。
+    - `F-03`（`tests/default-editor/056/v03-prefs-fallback-reset.test.mjs`）：将已移除的 `.jade-left-w-inc` 点击迁移为真实 `.jade-sash-left` `+24px` 拖拽调宽（`240 → 264px`）。
+    - `O-1`（`src/front/app.at`）：`CtxTabCloseOthers` 与 `CtxTabCloseRight` 仅在 `!.store.confirm_open` 时调用 `store.FocusReturn()`。
+  - 修复后验证（全部 `wallMs <= 10000 ms`）：
+    - `AUTO_JADE_058_PORT=9587 AUTO_JADE_058_FRONT_PORT=5881 node scripts/editor-check.mjs --plan 058` → **4/4 PASS（112/112 断言）**：`v01` 34/34（`4133 ms`）、`v02` 32/32（`3249 ms`）、`v03` 42/42（`1544 ms`）、`v04` 4/4（`8 ms`）。
+    - `AUTO_JADE_056_PORT=9588 AUTO_JADE_056_FRONT_PORT=5882 node scripts/editor-check.mjs --plan 056` → **4/4 PASS（129/129 断言）**：`v01` 37/37（`4264 ms`）、`v02` 33/33（`1286 ms`）、`v03` 54/54（`2548 ms`）、`v04` 5/5（`672 ms`）。
+  - 待办门禁：T-04 聚焦复审、T-05 归档合入、原生 AV `--desktop-only`。
 
 ## 10. 待澄清事项
 
