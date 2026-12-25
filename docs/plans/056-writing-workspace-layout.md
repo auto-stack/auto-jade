@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-056
-status: execution_done
+status: reviewed
 feature_name: 整理写作工作区、窄窗和专注模式
 author: [codex]
 created_at: 2026-12-22T08:14:58Z
-updated_at: 2026-12-25T08:16:00Z
+updated_at: 2026-12-25T08:25:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-050, PLAN-053, PLAN-055]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -97,11 +97,14 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 组织 `app.at` 左右面板和专注模式，auto-ui 补焦点归还和状态可见性。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down、auto-lang 核对缩放和窄窗条件布局，加入可操作性断言。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 加入独立布局偏好与恢复默认，验证重启和损坏输入。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-056 r2 · `outcome: pass` · `next: merge`（AC-01..AC-04 独立终审通过，置 `status: reviewed`、`current_step: 4`；详报见 [PLAN-056-review.md](../reviews/PLAN-056-review.md)）。
+  - **受审基线**：`auto-jade` `plan-056-dev` 实现提交 `527e87d`（基点 `b29344c`）；`auto-ui` `plan-056-dev` 实现提交 `9f801b1e`（基点 `b607706d`）；`auto-down` `99b994b`、`auto-lang` `b10a78911f` 零改动；`vendor/themes` 与 legacy `specs.json` 零修改。
+  - **本审亲测**：`editor-check.mjs --plan 056` 4/4 PASS（129/129 断言，`v01` 4150 ms / `v02` 1323 ms / `v03` 2434 ms / `v04` 984 ms，均 < 5 s）；直跑 `auto-ui-runtime` `plan056_` 单测 4/4 PASS（0.65 s）；5 张视觉截图对照设计图核验通过；4 组独立对抗探针 138/138 PASS（快捷键单触发与焦点直达、窄窗抽屉三种关闭后直接键入、专注/窄窗叠加 `Ctrl+F`/`Ctrl+P` 的 `Escape` 优先级、052/053/043 模式可达、窄窗不污染偏好磁盘及 11 类损坏/边界 JSON 后端实测）；SD-01/SD-02 规范增量核对成立；无阻断缺陷（3 项低优先级观察与无头 `--desktop-only` 限制已如实记录于评审报告）。
 - 2026-12-25 · `stage: work` · PLAN-056 r2 · `outcome: pass` · `next: review`（T-01..T-03 / AC-01..AC-03 完成，置 `execution_done`、`current_step: 3`）。
   - **工作树与分支**：`/home/zpm/autostack/.wt/jade-056/`；`auto-jade` 分支 `plan-056-dev`（基点 `b29344c`，含本回执提交）；`auto-ui` 分支 `plan-056-dev`（基点 `b607706d` → 候选提交 `9f801b1e`）；`auto-down` 分支 `plan-056-dev`（基点 `99b994b`，零源码改动，已构建并核验 `@autodown/engine` dist 新鲜度 `assert-dist-fresh` ok）；`auto-lang` 只读核对无缺陷零改动。
   - **核心交付**：
