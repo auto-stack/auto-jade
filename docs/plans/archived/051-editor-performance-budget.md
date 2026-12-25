@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-051
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 控制启动、输入、草稿和索引延迟
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-25T07:32:00Z
+updated_at: 2026-12-25T15:39:00Z
 plan_revision: 2
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-048, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade 牵头。** 200 页基准下有可复跑的冷开、热开和按键到可见的 P95 数据。
 
-前置为 [048](archived/048-ime-history-and-commands.md) 与 [050](archived/050-standalone-open-and-save-as.md) 的交付回执（Wave 3 与 053、054 并行）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)移交。
+前置为 [048](048-ime-history-and-commands.md) 与 [050](050-standalone-open-and-save-as.md) 的交付回执（Wave 3 与 053、054 并行）。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-051)移交。
 
 ## 1. 目标
 
@@ -43,13 +44,13 @@ touched_goals:
 
 ## 3. 技术栈
 
-发行构建、单调时钟、帧呈现测量、隔离 200 页语料、故障重放。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+发行构建、单调时钟、帧呈现测量、隔离 200 页语料、故障重放。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../../ARCHITECTURE.md#default-editor-design)核对。
 
 ## 4. 需求分析与背景调查
 
 `tests/bench_release_150.mjs` 仍依赖旧 VM。旧版曾记录深层页面打开 23.88 秒。`editor_store.at` 整文回传、`drafts.at` 检查点及 `app.at` 保存后多次刷新均需重新归因。
 
-本案仅运行新增的性能场景，150 页旧矩阵留到 057。auto-down 088 的出版模板计时不替代编辑器指标。2026-12-25 实勘：`auto-ui` `code_editor` 已有 rope/delta/分页加载基础，`auto-down` `parseSourceMap` 目前每次全量遍历 `charsOf(src)` 尚无增量或取消机制。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)及[release-readiness](../specs/release-readiness.md)、[draft-recovery](../specs/draft-recovery.md)。已获用户授权按依赖顺序实施与交付。
+本案仅运行新增的性能场景，150 页旧矩阵留到 057。auto-down 088 的出版模板计时不替代编辑器指标。2026-12-25 实勘：`auto-ui` `code_editor` 已有 rope/delta/分页加载基础，`auto-down` `parseSourceMap` 目前每次全量遍历 `charsOf(src)` 尚无增量或取消机制。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-051)及[release-readiness](../../specs/release-readiness.md)、[draft-recovery](../../specs/draft-recovery.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
 
@@ -68,7 +69,7 @@ touched_goals:
 
 ## 6. 测试设计
 
-**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](../057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
 沿用 041 已交付选择器。work 在 `tests/default-editor/051/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 051` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 051 --desktop-only` 串行核验 V-01、V-02 的实际帧测量，使用专用测试会话。按目标平台与端别分别出表，禁止混算。无呈现时钟只能报告代理计时。所列验证均未执行。
 
@@ -96,11 +97,12 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down 根据帧和解析数据优化输入，更改前后同机比较并验证长文。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。（已完成 F-01/F-02/O-1 定向修复与复验）
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · PLAN-051 r2（final Round 2 · T-04）· `outcome: pass` · `next: merge (T-05)` · 详评见 [PLAN-051-review.md](../reviews/PLAN-051-review.md)：
+- 2026-12-25 · `stage: merge` · PLAN-051 r2 · `outcome: delivered` · `status: archived` · `current_step: 5` · `total_steps: 5`。已按最新主线完成双仓 rebase（`auto-down master` `053fb60`、`auto-jade main` `29f8b42`）与合并前完整重建及复验（`parse-cache.test.ts` 5/5、`@autodown/engine` build、`prepare-backend.mjs` + `regen-vue.mjs`、`node scripts/editor-check.mjs --plan 051` 3/3 全绿，117/117 断言，wallMs 4812/6744/1823 ms 均 ≤10 s）；规范增量 SD-01（`docs/specs/release-readiness.md` §8）与 SD-02（`docs/specs/draft-recovery.md` §7）、`docs/ARCHITECTURE.md` 与路线表已同步更新；计划归档至 `docs/plans/archived/051-editor-performance-budget.md`，`.wt/jade-051` 与临时构建产物已清理。评审报告见 [PLAN-051-review.md](../../reviews/PLAN-051-review.md)。
+- 2026-12-25 · `stage: review` · PLAN-051 r2（final Round 2 · T-04）· `outcome: pass` · `next: merge (T-05)` · 详评见 [PLAN-051-review.md](../../reviews/PLAN-051-review.md)：
   - **受审基线**：`auto-jade` `0e0bce4`（base `9c8417d`）、`auto-down` `5e754d0`（base `9f69c39`，Round 1 已零缺陷通过），分支 `plan-051-dev`，工作树 `/home/zpm/autostack/.wt/jade-051/`。
   - **复跑核验**：`AUTO_JADE_051_PORT=9517 AUTO_JADE_051_FRONT_PORT=5181 node scripts/editor-check.mjs --plan 051` **3/3 PASS（117/117 断言，单案 `4155/7724/1770 ms` 均 ≤10 s）**；刷新后原始样本 `ceil(0.95*N)` 重算与 `bench-baseline.json` 100% 精确一致（冷开 P95 `462.133/450.231 ms`、热开 P95 `32.600/48.400 ms`、100 KiB 输入 P95 `22.954 ms`、30/30 独立冷开 `walkCount===0`、`incTagsMs: 18.884 ms`）。
   - **缺陷闭环**：F-01（`wsys.at:3039` `i2 = i2 + 1`，探针 P3a 证 48 标签 0 空 `paths`、`性能基准` 200→199 页、增量≡全量）、F-02（`editor_store.at:2078` `SaveSeq` `else` 重置 `draft_state="error"`，探针 P4b 证故障后 30 笔编辑恢复落盘并确认 `conf=33`）、O-1（`lifecycle.at:1707` `lc_pair_old`，`dirty.txt` 零 `\t`）均已关闭。
@@ -118,7 +120,7 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
     - `051-v02-typing-and-1mib`：26/26 assertions（`7405 ms`）
     - `051-v03-coalesce-and-inc-index`：60/60 assertions（`1806 ms`）
 
-- 2026-12-25 · `stage: review` · PLAN-051 r2（final · T-04）· `outcome: needs_fix` · `next: work (T-03)` · 详评见 [PLAN-051-review.md](../reviews/PLAN-051-review.md)：
+- 2026-12-25 · `stage: review` · PLAN-051 r2（final · T-04）· `outcome: needs_fix` · `next: work (T-03)` · 详评见 [PLAN-051-review.md](../../reviews/PLAN-051-review.md)：
   - **受审基线**：`auto-jade` `e4c955f`（base `9c8417d`）、`auto-down` `5e754d0`（base `9f69c39`），分支 `plan-051-dev`，工作树 `/home/zpm/autostack/.wt/jade-051/`。
   - **复跑核验**：`auto-down` `parse-cache.test.ts` 5/5 PASS（+ 32+ 对抗边界探针 0 偏差，无需返工）；`editor-check.mjs --plan 051` 3/3 PASS（101/101 断言，单案 `4163/8919/1667 ms` 均 ≤10 s）；原始样本 `ceil(0.95*N)` 重算与 `bench-baseline.json` 精确一致，AC-01/AC-02（Vue 代理帧时钟轨）通过。
   - **阻断缺陷（AC-03 / V-03，重开 T-03）**：
