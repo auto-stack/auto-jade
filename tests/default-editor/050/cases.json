@@ -1,0 +1,57 @@
+{
+  "plan": "050",
+  "cases": [
+    {
+      "id": "050-v01-backend",
+      "plan": "050",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: standalone open of CJK/spaced .md and .ad without AUTO_JADE_WORKSPACE; deduplicated startup list; zero .auto-jade created in file dir or cwd; running-instance open queue push/drain; external draft recovery across restart",
+      "track": "generated Rust backend (prebuilt binary, HTTP)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/050/v01-standalone-backend.test.mjs"],
+      "expected_assertions": 24,
+      "result_file": "tests/default-editor/050/.results/050-v01-backend.json"
+    },
+    {
+      "id": "050-v02-save-as-store",
+      "plan": "050",
+      "repo": "auto-jade",
+      "case": "V-01/V-02/AC-01/AC-02: deduplicated reopen keeps dirty tab; Save As cancel, target-open, concurrent-exists and readonly preserve old identity, bytes, dirty and draft; Save As success (.md -> .ad) writes exact bytes without rewriting, preserves old file, switches identity, updates recents and settles old draft; Vue import/export distinguishes export copy from saved",
+      "track": "generated Vue EditorStore + compiled Rust backend HTTP",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/050/v02-save-as-store.test.mjs"],
+      "expected_assertions": 42,
+      "result_file": "tests/default-editor/050/.results/050-v02-save-as-store.json"
+    },
+    {
+      "id": "050-v02-vue",
+      "plan": "050",
+      "repo": "auto-jade",
+      "case": "V-01/V-02/AC-01/AC-02 (Vue Chromium): standalone single-file startup without forcing workspace sidebar open; zero .auto-jade in file dir; multi-file drop & cancelled drag; Save As dialog cancel & commit; real browser File API import and real Blob download export labeled as export copy (never saved)",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/050/v02-vue-standalone-import-export.test.mjs"],
+      "expected_assertions": 18,
+      "result_file": "tests/default-editor/050/.results/050-v02-vue.json"
+    },
+    {
+      "id": "050-v03-assoc-rollback",
+      "plan": "050",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: isolated XDG per-extension (.md / .ad) candidate install without hijacking defaults, independent opt-in, custom app switch, single-extension rollback, full uninstall restoring both pre-associated and unassociated baselines, zero changes to real user desktop config, and cross-repo pac.at/apps.manifest/auto-explorer alignment",
+      "track": "isolated XDG file-assoc CLI + cross-repo manifest verification",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/050/v03-assoc-rollback.test.mjs"],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/050/.results/050-v03-assoc-rollback.json"
+    }
+  ]
+}

@@ -26,6 +26,10 @@ widget StatusBar {
             col (style: "h-px w-full bg-border")
             row (style: "h-6 items-center bg-muted/30 shrink-0 w-full gap-3 px-2") {
                 text "AutoJade" { style: status_text }
+                // PLAN-050：独立文件模式显式标记（不强依赖知识库目录）。
+                if .store.standalone_mode {
+                    text "独立文件" { style: "text-[11px] text-emerald-400" }
+                }
                 // PLAN-046：当前文档的格式后缀（保留落盘拼写以外的格式
                 // 名——.ad/.md）与工作区相对路径；无文档时两者皆空。
                 if .store.tab_count > 0 {

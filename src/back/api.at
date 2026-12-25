@@ -23,7 +23,7 @@
 // 实现模块名 wsys（非 fs/ws）：与内建 fs 对象同名会在限定调用处遮蔽冲突
 // （auto-edit T-03 实勘同款）。
 
-use wsys: create_dir_impl, create_document_impl, create_page_impl, daily_note_impl, env_lookup, links_json, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, tree_json, write_body
+use wsys: create_dir_impl, create_document_impl, create_page_impl, daily_note_impl, env_lookup, is_standalone_env, links_json, open_queue_drain_impl, open_queue_push_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, startup_open_paths_impl, tags_json, trash_list_json, tree_json, write_body
 use drafts: d_alloc, d_alloc_ext, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl, lc_preview_b_impl, lc_recover_impl, lc_raw_delete, lc_raw_delete_dir, lc_raw_linkify, lc_raw_move, lc_raw_move_dir, lc_raw_purge, lc_raw_rename, lc_raw_rename_dir, lc_raw_restore
 use versioned_save: read_source_versioned_impl, write_source_versioned_impl
@@ -116,6 +116,35 @@ pub fn exists(path str) bool {
 #[api(method = "GET", path = "/api/env_str")]
 pub fn env_str(name str) str {
     return env_lookup(name)
+}
+
+/// 独立单文件模式判定（PLAN-050）：未指定知识库且存在显式文件/独立标志。
+/// GET /api/is_standalone
+#[api(method = "GET", path = "/api/is_standalone")]
+pub fn is_standalone() bool {
+    return is_standalone_env()
+}
+
+/// 启动期显式打开路径列表（PLAN-050；换行分隔）：汇总 AUTO_OPEN_PATHS、
+/// AUTO_OPEN_PATH 与预入队路径。
+/// GET /api/startup_open
+#[api(method = "GET", path = "/api/startup_open")]
+pub fn startup_open() str {
+    return startup_open_paths_impl()
+}
+
+/// 运行中实例打开队列写入（PLAN-050）：供二次启动或外部桌面分派投递路径。
+/// POST /api/open_queue_push
+#[api(method = "POST", path = "/api/open_queue_push")]
+pub fn open_queue_push(path str) bool {
+    return open_queue_push_impl(path)
+}
+
+/// 运行中实例打开队列消费（PLAN-050）：读出待打开路径并清空队列。
+/// POST /api/open_queue_drain
+#[api(method = "POST", path = "/api/open_queue_drain")]
+pub fn open_queue_drain() str {
+    return open_queue_drain_impl()
 }
 
 /// 工作区链接索引（JSON 字符串；fs.tree 同源遍历收 .ad 与 .md 文档

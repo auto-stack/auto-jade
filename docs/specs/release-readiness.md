@@ -167,3 +167,43 @@ auto-down 引擎包），不承诺独立安装包或单独静态 dist 可运行�
   editor-host-capabilities/editor-command-availability/wiki-link-navigation/
   name-search/quick-open）的门链不因发布收口下调；本规范与之冲突时以修
   订计划契约先行，不静默改判。
+
+## 7. 独立文件模式、分格式自选与桌面路由回退（PLAN-050 · SD-01）
+
+> 状态：**已实现，随 PLAN-050 交付（AC-01 / AC-03）**。权威实现：`pac.at`
+> （`opens: ".md,.ad"`）、`src/back/{api,wsys,drafts}.at`（`is_standalone` /
+> `startup_open` / `open_queue_push` / `open_queue_drain` 与用户数据目录分流）、
+> `src/front/{app,editor_store,status_bar}.at`、`scripts/start-editor.mjs`、
+> `scripts/file-assoc.mjs`；兄弟仓对齐：`auto-lang` `a2r-std/src/process.rs::args`、
+> `auto-ui` `app_registry.rs::normalize_opens` 与 `desktop_host.rs` `FileDropped`、
+> `auto-os/apps.manifest`（`jade-edit` → `../auto-jade`, `opens: [".md", ".ad"]`）、
+> `auto-explorer/src/front/components/fs_util.at::app_for_ext_with`。
+> 验证：`tests/default-editor/050/`。
+
+1. **独立单文件优先入口**：传入显式文件路径（CLI / `--open` / `AUTO_OPEN_PATHS` /
+   `AUTO_OPEN_PATH` / 运行中打开队列 / 拖放）且未指定 `AUTO_JADE_WORKSPACE` 时，
+   应用直接进入独立文件模式（`standalone_mode=true`，状态栏与活动标签标示「独立
+   文件」，不强制展开左侧 `EXPLORER` 工作区栏），不自动扫描或创建知识库目录。
+2. **零目录污染**：独立文件模式下，最近文件列表（`recents.txt`）、运行中打开队列
+   （`open-queue.txt`）与草稿检查点（`drafts/x1/`、`drafts/v1/`）全部写入用户数据
+   目录（`AUTO_JADE_DATA_DIR` → `XDG_DATA_HOME/auto-jade` → `HOME/.local/share/auto-jade`
+   → `LOCALAPPDATA`/`APPDATA`），绝不在被打开文件所在目录或进程 cwd 下建 `.auto-jade/`。
+3. **重复请求与拖放保护**：冷/暖重复打开或拖入同一文件经 PLAN-045 `tab_ident` 去重，
+   仅激活已有标签，绝不重置已编辑的脏缓冲；取消拖放（`FilesHoveredLeft` / `dragleave`）
+   零副作用；多文件拖放逐项去重打开。
+4. **候选安装与分格式自选（不劫持默认）**：
+   - 隔离安装（`node scripts/file-assoc.mjs --home <iso> install`）仅注册候选打开方式
+     （`auto-jade.desktop` 与 `text/x-autodown` MIME 定义），绝不改写 `[Default Applications]`。
+   - `.md`（`text/markdown`）与 `.ad`（`text/x-autodown`）各自独立自选（`opt-in --ext`）、
+     切换至其他程序、单后缀回退（`rollback --ext`）或整体卸载（`uninstall`）；任一后缀
+     的变更与回退不得触碰另一后缀；原有未关联态（`none`）卸载后恢复为未关联态。
+   - `auto-explorer` 默认保持 `041-auto-edit` 对 `.md` 的既有映射，仅在显式配置
+     `AUTO_EXPLORER_EXT_APPS` 逐后缀覆盖时改派。
+5. **实测边界与未覆盖项**：
+   - 无头环境已实测：`node scripts/editor-check.mjs --plan 050`（4/4 通过，覆盖后端
+     独立启动/队列/库外草稿重启恢复、生成 `EditorStore` 另存安全矩阵、无头 Chromium
+     独立模式/拖放/另存/真实导入与下载副本、隔离 XDG 逐后缀关联与卸载回滚）及对应
+     Rust 单测（`a2r-std::process::args`、`app_registry::normalize_opens`、`desktop_host`
+     `FileHovered`/`FileDropped`/`FilesHoveredLeft`）。
+   - 未实测（保留限制，不冒签）：真实 Linux/Windows 桌面文件管理器双击冷暖拉起与
+     系统 `rfd` 原生模态框交互须在带桌面会话的真机隔离账户上另行复验并回填。

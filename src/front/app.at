@@ -35,7 +35,7 @@ use bps.navigation.filetree.tree_icon: TreeIcon
 // themes` 声明使包可解析，本 use 把包内 pub 主题收进收集链；无此行 themes
 // 树不注册，design.theme/follow 宿主候选都会在 C-11 未注册拒绝）。
 use themes.themes: Auto
-use back.api: lc_impact_b, lc_recover, tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_source, read_source_versioned, lc_plan_b, lc_commit_b, resolve_wiki_link, create_document
+use back.api: lc_impact_b, lc_recover, tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_source, read_source_versioned, lc_plan_b, lc_commit_b, resolve_wiki_link, create_document, env_str, is_standalone, startup_open, open_queue_drain
 
 style warn_label = "text-[12px] text-amber-400 mr-1"
 
@@ -1588,7 +1588,10 @@ widget App {
         ReloadCancel, ReloadDiscard,
         Edit(str), TabActivate(int), CloseTab(int),
         ConfirmClose, ConfirmCancel,
-        ActNew, ActOpen, ActSave, ActQuit,
+        ActNew, ActOpen, ActSave, ActSaveAs, ActQuit,
+        SaveAsEdit(str), SaveAsGo, SaveAsCancel,
+        ActWebImport, WebImportLoad(str, str), ActExportCopy,
+        FileHovered(str), FileDropped(str), FilesHoveredLeft, DrainOpenQueue,
         ActUndo, ActRedo, ActCut, ActCopy, ActPaste, ActSelectAll,
         ActConsole, ActSwitchTab, ActAbout,
         EditorCommandsHelpOpen, EditorCommandsHelpClose,
@@ -1819,6 +1822,11 @@ widget App {
         var amb_gen int = 0
         var amb_key str = ""
         var amb_body str = ""
+        // —— 独立单文件、拖放与另存为（PLAN-050）：Save As 目标路径输入、
+        // 拖放悬停提示路径、Vue 浏览器本地文件导入触发序号。----
+        var save_as_q str = ""
+        var dnd_hover_path str = ""
+        var web_import_seq int = 0
     }
 
     computed {
@@ -1878,6 +1886,11 @@ widget App {
         // 在册]，用户可改 §10.4）。
         action (id: "file.daily",  handler: .ActDaily,  title: "今日笔记", icon: "calendar", shortcut: "Ctrl+Alt+N")
         action (id: "file.save",   handler: .ActSave,   title: "保存",  icon: "save",        shortcut: "Ctrl+S",
+                enabled_if: ".store.tab_count > 0")
+        action (id: "file.save-as", handler: .ActSaveAs, title: "另存为…", icon: "save",     shortcut: "Ctrl+Shift+S",
+                enabled_if: ".store.tab_count > 0")
+        action (id: "file.web-import", handler: .ActWebImport, title: "导入本地文件…", icon: "upload")
+        action (id: "file.export-copy", handler: .ActExportCopy, title: "导出副本", icon: "download",
                 enabled_if: ".store.tab_count > 0")
         action (id: "file.rename", handler: .RenameOpen, title: "重命名…", shortcut: "F2",
                 enabled_if: ".store.active_path != \"\" && !.store.active_dirty")
@@ -1998,6 +2011,9 @@ widget App {
                             // back 单点，幂等重入 = 打开同档）
                             menubar-item (title: "今日笔记", icon: "calendar", shortcut: "Ctrl+Alt+N") { onclick: .ActDaily }
                             menubar-item (title: "保存", icon: "save", shortcut: "Ctrl+S", enabled: .store.tab_count > 0) { onclick: .ActSave }
+                            menubar-item (title: "另存为…", icon: "save", shortcut: "Ctrl+Shift+S", enabled: .store.tab_count > 0) { onclick: .ActSaveAs }
+                            menubar-item (title: "导入本地文件…", icon: "upload") { onclick: .ActWebImport }
+                            menubar-item (title: "导出副本", icon: "download", enabled: .store.tab_count > 0) { onclick: .ActExportCopy }
                             // 重命名/删除项不挂 enabled——vm 轨 menubar-item
                             // 状态相关 enabled boot 冻结（T-02 实勘：boot
                             // 渲染定 handler 有无，状态变化不重评；复合式
@@ -2057,6 +2073,7 @@ widget App {
 
             // —— 主区：explorer 树（行留根）+ 编辑区（tab 条 + 编辑器）——
             row (style: "flex-1 items-stretch overflow-hidden w-full") {
+                if !.store.standalone_mode {
                 col (style: "w-56 shrink-0 border-r border-border bg-card hidden md:flex flex-col gap-2 p-2 overflow-y-auto") {
                     // EXPLORER 头部行：标题 + 「＋」新建钮（PLAN-007——tab
                     // 条 plus 钮同构：button + icon "plus"；入口 =
@@ -2118,6 +2135,7 @@ widget App {
                         }
                     }
                 }
+                }
 
                 col (style: "flex-1 overflow-hidden") {
                     // —— tab 条（激活/非激活双分支留根：形状定位锚）——
@@ -2133,6 +2151,9 @@ widget App {
                                     button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
                                         style: "h-8 px-3 text-[12px] text-foreground font-medium"
+                                    }
+                                    if .store.standalone_mode {
+                                        text "独立文件" { style: "text-[10px] text-emerald-400 px-1" }
                                     }
                                     if t.dirty {
                                         text "*" { style: warn_label }
@@ -2175,6 +2196,11 @@ widget App {
                     // 旧富文本编辑器（autodown_editor + oninput 整文回写）自本
                     // 计划起不再挂载——它改写行内语法与首尾空白（评估实录 §一），
                     // 富文本回写归 052。
+                    if .dnd_hover_path != "" {
+                        row (style: "h-7 px-3 items-center bg-accent/40 shrink-0") {
+                            text "松开以打开文件：${.dnd_hover_path}" { style: "text-[12px] text-foreground" }
+                        }
+                    }
                     if .store.tab_count > 0 {
                         if .store.active_ro != "" {
                             row (style: "h-7 px-3 items-center shrink-0") {
@@ -2220,9 +2246,12 @@ widget App {
                         }
                     }
                     if .store.tab_count == 0 {
-                        col (style: "flex-1 w-full items-center justify-center") {
+                        col (style: "flex-1 w-full items-center justify-center gap-2") {
                             text "没有打开的文档 — 从左侧文件树打开" {
                                 style: "text-[13px] text-muted-foreground"
+                            }
+                            text "拖放 .md / .ad 文件到此处打开" {
+                                style: "text-[12px] text-muted-foreground"
                             }
                         }
                     }
@@ -3158,6 +3187,32 @@ widget App {
                 }
             }
 
+            // —— 另存为弹层（PLAN-050 T-02）：在无原生系统对话框路径下提供
+            // 目标路径输入、错误回显、取消零写与浏览器导出副本分流。----
+            dialog (open: .store.save_as_open) {
+                dialog-content {
+                    dialog-header {
+                        dialog-title "另存为"
+                        dialog-description "输入新的目标路径；仅在落盘成功后切换文档身份，原文件保持不变。"
+                    }
+                    input {
+                        value: .save_as_q
+                        oninput: .SaveAsEdit
+                        onenter: .SaveAsGo
+                        placeholder: "输入目标文件路径（.md / .ad）…"
+                        style: "w-full h-8 px-2 text-[13px] border rounded bg-background"
+                    }
+                    if .store.save_as_error != "" {
+                        text .store.save_as_error { style: "text-[12px] text-destructive px-1" }
+                    }
+                    dialog-footer {
+                        button (text: "取消", variant: "outline") { onclick: .SaveAsCancel }
+                        button (text: "导出副本", variant: "ghost") { onclick: .ActExportCopy }
+                        button (text: "确定另存", variant: "default") { onclick: .SaveAsGo }
+                    }
+                }
+            }
+
             StatusBar()
         }
     }
@@ -3167,18 +3222,25 @@ widget App {
         // merged 形态 = 进程内直调；split/vue = HTTP——缺席容错落
         // backend-offline（不炸 boot——六检查前置卫生）。
         .Init -> {
-            // Init 名保留给根 widget 生命周期（store 侧 handler 不得占用）。
-            // 树取段/链接首刷提取共享（TreeRefresh/LinksRefreshOf——PLAN-005
-            // T-03 重构，语句等价迁移；merged 缺席容错落 backend-offline
-            // 不炸 boot——六检查前置卫生，原形态保留在共享口内）。
-            .TreeRefresh()
-            .LinksRefreshOf("")
-            .TagsRefresh()
-            .MentionsRefreshOf("")
-            // —— recents 载入（PLAN-021；SD-2101——会话域 → 工作区域升
-            // 级的载入半）：get 契约（GET 无参——零 D-19 面）try/catch 容
-            // 错 ""（backend-offline 不炸 boot）→ recents_split 最小换装
-            // 入 App 态。空（首跑缺档/清空态）→ 现状空态零漂移。
+            // PLAN-050：启动优先消费显式文件与独立单文件模式判定。
+            // 未指定知识库工作区且收到显式文件（CLI/AUTO_OPEN_PATH/运行中队列）
+            // 时，直接进入独立单文件模式：不扫描、不创建知识库目录，草稿与最近
+            // 清单全部落用户数据目录（零 `.auto-jade/` 污染原文件目录）。
+            var sa bool = false
+            try {
+                sa = is_standalone().wait
+            } catch (e_sa) {
+                sa = false
+            }
+            if sa {
+                store.SetStandalone(true)
+            }
+            var startup_raw str = ""
+            try {
+                startup_raw = startup_open().wait
+            } catch (e_so) {
+                startup_raw = ""
+            }
             var rp_raw str = ""
             var rp_ok bool = true
             try {
@@ -3190,13 +3252,34 @@ widget App {
                 console_log("recents: load failed")
             }
             .recent_paths = recents_split(rp_raw)
-            // —— 草稿启动发现（PLAN-031 T-04）：draft_list 只读枚举（
-            // try/catch backend-offline 不炸 boot）→ 行集 + 来源实读状态；
-            // 有待恢复项自动开面板（关闭不丢记录——RecoverOpen 可重开）。
+            if startup_raw != "" {
+                var spaths = startup_raw.split("\n")
+                var si int = 0
+                while si < spaths.len() {
+                    var sp str = spaths[si]
+                    if sp != "" {
+                        store.Open(sp)
+                        .recent_paths = push_recent(.recent_paths, sp)
+                    }
+                    si = si + 1
+                }
+                .RecentsPersist()
+            }
+            if !sa {
+                .TreeRefresh()
+                .LinksRefreshOf("")
+                .TagsRefresh()
+                .MentionsRefreshOf("")
+            } else {
+                .status = "standalone"
+            }
+            // —— 草稿启动发现（PLAN-031 T-04 / PLAN-045 / PLAN-050）：只读枚举
+            // 库内与用户数据目录库外草稿，不建任何目录。
             .RecoverReload()
-            // —— 未完成迁移恢复（PLAN-047 T-03）：上次会话中断留下的迁移
-            // 按操作日志续完（后端缺席容错——不炸 boot）。
-            .LcRecoverRun()
+            // —— 未完成迁移恢复（PLAN-047 T-03）：仅工作区模式执行。
+            if !sa {
+                .LcRecoverRun()
+            }
         }
 
         // —— recents 持久化共享口（PLAN-021；SD-2101 保存半——变更即存，
@@ -3572,11 +3655,113 @@ widget App {
             // 行，下次触点校正——先在语义保持）。
             // **PLAN-033**：名称失效同判（保存可能改 title/aliases 写面
             // ——失败保存的重取无害幂等，TreeRefresh 同判；面板关只失效）。
-            .TreeRefresh()
-            .LinksRefreshOf(.store.active_path)
-            .TagsRefresh()
-            .MentionsRefreshOf(.store.active_path)
-            .NamesInvalidate()
+            if !.store.standalone_mode {
+                .TreeRefresh()
+                .LinksRefreshOf(.store.active_path)
+                .TagsRefresh()
+                .MentionsRefreshOf(.store.active_path)
+                .NamesInvalidate()
+            }
+        }
+        // —— 另存为入口（PLAN-050 T-02；菜单与 Ctrl+Shift+S 共口）——
+        // 优先消费 AUTO_SAVE_AS_PATH → 原生 dialog_save；无原生对话框（Vue
+        // 浏览器）时打开另存为弹层，由用户填写目标路径或取消（零写）。
+        .ActSaveAs -> {
+            if .store.tab_count > 0 {
+                var p str = ""
+                try {
+                    p = env_str("AUTO_SAVE_AS_PATH").wait
+                } catch (e_sa) {
+                    p = ""
+                }
+                if p == "" {
+                    var sug str = "untitled.ad"
+                    if .store.active_path != "" {
+                        sug = file_basename(.store.active_path)
+                    }
+                    p = dialog_save(sug)
+                }
+                if p != "" {
+                    store.SaveAsTo(p)
+                } else {
+                    .save_as_q = .store.active_path
+                    store.SaveAsDialogOpen()
+                }
+            }
+        }
+        .SaveAsEdit(v) -> {
+            .save_as_q = v
+        }
+        .SaveAsCancel -> {
+            store.SaveAsDialogClose()
+        }
+        .SaveAsGo -> {
+            store.SaveAsTo(.save_as_q)
+        }
+        // —— Vue 浏览器真实文件导入与导出副本（PLAN-050 T-02）——
+        .ActWebImport -> {
+            .web_import_seq = .web_import_seq + 1
+        }
+        .WebImportLoad(filename, content) -> {
+            store.WebImportLoad(filename, content)
+        }
+        .ActExportCopy -> {
+            store.ExportCopy()
+        }
+        // —— 原生/桌面拖放与运行中打开队列（PLAN-050 T-01）——
+        .FileHovered(path) -> {
+            .dnd_hover_path = path
+        }
+        .FilesHoveredLeft -> {
+            .dnd_hover_path = ""
+        }
+        .FileDropped(raw_paths) -> {
+            .dnd_hover_path = ""
+            var cleaned str = raw_paths.replace("\r", "")
+            var ps = cleaned.split("\n")
+            var i int = 0
+            var opened bool = false
+            while i < ps.len() {
+                var p str = ps[i].trim()
+                if p != "" {
+                    if doc_ext_of(p) != "" {
+                        store.Open(p)
+                        .recent_paths = push_recent(.recent_paths, p)
+                        opened = true
+                    } else {
+                        console_log("drop-ignored: unsupported " + p)
+                    }
+                }
+                i = i + 1
+            }
+            if opened {
+                .RecentsPersist()
+            }
+        }
+        .DrainOpenQueue -> {
+            var qraw str = ""
+            try {
+                qraw = open_queue_drain().wait
+            } catch (eq) {
+                qraw = ""
+            }
+            if qraw != "" {
+                var qs = qraw.split("\n")
+                var qi int = 0
+                var opened bool = false
+                while qi < qs.len() {
+                    var qp str = qs[qi].trim()
+                    if qp != "" {
+                        store.Open(qp)
+                        .recent_paths = push_recent(.recent_paths, qp)
+                        opened = true
+                    }
+                    qi = qi + 1
+                }
+                if opened {
+                    .RecentsPersist()
+                }
+            }
         }
         .ActQuit -> { store.ActQuit() }
         .QuitKeepClose -> { store.QuitKeepClose() }
@@ -4944,11 +5129,113 @@ widget App {
         .ConflictRecheck -> { store.ConflictRecheck() }
         .ConflictSaveCopy -> {
             store.ConflictSaveCopy()
-            .TreeRefresh()
-            .LinksRefreshOf(.store.active_path)
-            .TagsRefresh()
-            .MentionsRefreshOf(.store.active_path)
-            .NamesInvalidate()
+            if !.store.standalone_mode {
+                .TreeRefresh()
+                .LinksRefreshOf(.store.active_path)
+                .TagsRefresh()
+                .MentionsRefreshOf(.store.active_path)
+                .NamesInvalidate()
+            }
+        }
+        // —— 另存为入口（PLAN-050 T-02；菜单与 Ctrl+Shift+S 共口）——
+        // 优先消费 AUTO_SAVE_AS_PATH → 原生 dialog_save；无原生对话框（Vue
+        // 浏览器）时打开另存为弹层，由用户填写目标路径或取消（零写）。
+        .ActSaveAs -> {
+            if .store.tab_count > 0 {
+                var p str = ""
+                try {
+                    p = env_str("AUTO_SAVE_AS_PATH").wait
+                } catch (e_sa) {
+                    p = ""
+                }
+                if p == "" {
+                    var sug str = "untitled.ad"
+                    if .store.active_path != "" {
+                        sug = file_basename(.store.active_path)
+                    }
+                    p = dialog_save(sug)
+                }
+                if p != "" {
+                    store.SaveAsTo(p)
+                } else {
+                    .save_as_q = .store.active_path
+                    store.SaveAsDialogOpen()
+                }
+            }
+        }
+        .SaveAsEdit(v) -> {
+            .save_as_q = v
+        }
+        .SaveAsCancel -> {
+            store.SaveAsDialogClose()
+        }
+        .SaveAsGo -> {
+            store.SaveAsTo(.save_as_q)
+        }
+        // —— Vue 浏览器真实文件导入与导出副本（PLAN-050 T-02）——
+        .ActWebImport -> {
+            .web_import_seq = .web_import_seq + 1
+        }
+        .WebImportLoad(filename, content) -> {
+            store.WebImportLoad(filename, content)
+        }
+        .ActExportCopy -> {
+            store.ExportCopy()
+        }
+        // —— 原生/桌面拖放与运行中打开队列（PLAN-050 T-01）——
+        .FileHovered(path) -> {
+            .dnd_hover_path = path
+        }
+        .FilesHoveredLeft -> {
+            .dnd_hover_path = ""
+        }
+        .FileDropped(raw_paths) -> {
+            .dnd_hover_path = ""
+            var cleaned str = raw_paths.replace("\r", "")
+            var ps = cleaned.split("\n")
+            var i int = 0
+            var opened bool = false
+            while i < ps.len() {
+                var p str = ps[i].trim()
+                if p != "" {
+                    if doc_ext_of(p) != "" {
+                        store.Open(p)
+                        .recent_paths = push_recent(.recent_paths, p)
+                        opened = true
+                    } else {
+                        console_log("drop-ignored: unsupported " + p)
+                    }
+                }
+                i = i + 1
+            }
+            if opened {
+                .RecentsPersist()
+            }
+        }
+        .DrainOpenQueue -> {
+            var qraw str = ""
+            try {
+                qraw = open_queue_drain().wait
+            } catch (eq) {
+                qraw = ""
+            }
+            if qraw != "" {
+                var qs = qraw.split("\n")
+                var qi int = 0
+                var opened bool = false
+                while qi < qs.len() {
+                    var qp str = qs[qi].trim()
+                    if qp != "" {
+                        store.Open(qp)
+                        .recent_paths = push_recent(.recent_paths, qp)
+                        opened = true
+                    }
+                    qi = qi + 1
+                }
+                if opened {
+                    .RecentsPersist()
+                }
+            }
         }
 
         // —— 重命名流（PLAN-006 T-02/T-03）——

@@ -107,6 +107,37 @@ $env:AUTO_JADE_WORKSPACE = 'C:\auto-jade-trial\my-wiki'   # 你的工作区副�
 | 036/037 | 三十四/三十五 | wiki 链接导航（Vue + 原生 merged 真实点击全门，上游 732/737/739 链） |
 | 038 | 三十六 | 快速打开独立弹层（三入口共口 + 真实开页过期门 + files 用户面退役） |
 | 039 | 三十七 | 发布收口批——空文输入起点（双轨）+ 引擎假保存入口下线 + 发行资料/缺口测试/性能入口持久化 |
+| 050 | Wave 1 | 独立单文件模式、拖放、运行中打开队列、另存为（Ctrl+Shift+S）、Vue 真实导入导出副本与隔离逐后缀关联回滚 |
+
+## 6. 独立单文件、外部登记版本与逐后缀回滚说明（PLAN-050 T-03）
+
+### 6.1 外部依赖对齐基线（`plan-050-dev`）
+
+| 仓库 | 提交 | 职责 |
+| --- | --- | --- |
+| `auto-lang` | `a67ac0c233` | `crates/a2r-std/src/process.rs::args()` 实现与单测 |
+| `auto-ui` | `cead509c` | `app_registry.rs::normalize_opens` 兼容 `.md,.ad` 与 `[".md", ".ad"]`；`desktop_host.rs` / `desktop_rq.rs` 接通 Iced `FileHovered` / `FileDropped` / `FilesHoveredLeft` |
+| `auto-os` | `7585020` | `apps.manifest` 中 `jade-edit`（`../auto-jade`）声明 `opens: [".md", ".ad"]`，不改其他默认处理器 |
+| `auto-explorer` | `2d2d609` | `fs_util.at::app_for_ext_with` 增加按扩展名可选覆盖（`AUTO_EXPLORER_EXT_APPS`），缺省保持 `041-auto-edit` 不变 |
+
+### 6.2 隔离账户逐后缀关联与回滚操作
+
+使用 `scripts/file-assoc.mjs`（默认要求显式 `--home <隔离目录>`，绝不触碰真实用户 `~/.config/mimeapps.list`）：
+
+```bash
+ISO=/tmp/auto-jade-iso-home
+# 1. 仅注册候选打开方式（不改写默认程序）
+node scripts/file-assoc.mjs --home "$ISO" install
+# 2. 按后缀独立自选（可只选 .md、只选 .ad 或两者）
+node scripts/file-assoc.mjs --home "$ISO" opt-in --ext .md
+node scripts/file-assoc.mjs --home "$ISO" opt-in --ext .ad
+# 3. 单独回退任一后缀（不影响另一后缀）
+node scripts/file-assoc.mjs --home "$ISO" rollback --ext .md
+# 4. 整体卸载并还原所有原处理器 / 未关联态
+node scripts/file-assoc.mjs --home "$ISO" uninstall
+```
+
+AutoExplorer 内桌面分派回退：清空环境变量 `AUTO_EXPLORER_EXT_APPS`（或为单后缀设 `md=none` / `ad=none`）即可立即恢复默认分派。
 
 > 历史 029 回执锚：`docs/plans/archived/029-*.md` §8（RELG-2901 六面）；
 > 判据 r1 交裁注记（试用确认口径/无安装包语义）由本 §1 现行表替代，

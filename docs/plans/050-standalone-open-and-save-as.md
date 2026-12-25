@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-050
-status: drafting
+status: execution_done
 feature_name: 接通独立文件、桌面打开与另存为
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T06:02:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-047]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -98,13 +98,33 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `plan-050-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-050/<repo>`（Wave 1 与 PLAN-048 并行开发，串行合入主线）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-ui、auto-lang 贯通 `pac.at` 到 `Open`，联调 AutoOS/Explorer 隔离包的冷暖分派。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 从菜单和快捷键接入另存，auto-ui、auto-down 验证选择、取消与字节，补 Vue 实际导入导出。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 整理外部版本和回滚脚本或操作说明，在隔离账户验证逐后缀安装、选择和卸载。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-ui、auto-lang 贯通 `pac.at` 到 `Open`，联调 AutoOS/Explorer 隔离包的冷暖分派。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 从菜单和快捷键接入另存，auto-ui、auto-down 验证选择、取消与字节，补 Vue 实际导入导出。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 整理外部版本和回滚脚本或操作说明，在隔离账户验证逐后缀安装、选择和卸载。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
+
+- 2026-12-25 · `stage: work` · PLAN-050 r2 · `outcome: execution_done` · `next: review`（T-01..T-03 完成，工作树 `/home/zpm/autostack/.wt/jade-050/`，分支 `plan-050-dev`）。
+  - **跨仓提交基线**：
+    - `auto-lang`：`68335d28d1` → `a67ac0c233`（`crates/a2r-std/src/process.rs` 实现 `pub fn args() -> Vec<String>` 与单测）
+    - `auto-ui`：`a1e4b3e9` → `cead509c`（`app_registry.rs::normalize_opens` 支持 `.md,.ad` 与 `[".md", ".ad"]` + `auto-jade` 扫描单测；`desktop_host.rs` + `desktop_rq.rs` 接通 Iced `FileHovered` / `FileDropped` / `FilesHoveredLeft` + 事件映射单测；未触碰 PLAN-048 范围文件）
+    - `auto-os`：`c748e1d` → `7585020`（`apps.manifest` `jade-edit` → `../auto-jade` 增 `opens: [".md", ".ad"]`，不改条目计数与其他默认处理器）
+    - `auto-explorer`：`24dbefd` → `2d2d609`（`fs_util.at::app_for_ext_with` + `app.at` 读取 `AUTO_EXPLORER_EXT_APPS`，缺省保持 `041-auto-edit` 不变）
+    - `auto-jade`：基点 `e564c8a`，见本分支提交（`pac.at` `opens: ".md,.ad"`；`src/back/{api,wsys,drafts}.at` 独立单文件判定/启动路径/运行中打开队列与用户数据目录分流；`src/front/{app,editor_store,status_bar}.at` 独立模式 UI、拖放处理、另存为 `file.save-as`/`Ctrl+Shift+S` 与排他保护、Vue 导入/导出副本；`scripts/{regen-vue,start-editor,file-assoc}.mjs`；`tests/default-editor/050/`；规范增量 SD-01/SD-02 与 `docs/RELEASE.md`）
+  - **执行命令与实测结果**（环境：Linux aarch64；Node 24.21.0；同组 worktree 构建 `auto-ui-tool --features linux-x11`、`auto-jade-b5f9c33e-back`、Vue `vue-tsc && vite build` 绿；端口后端 `9507`、前端 `5081`）：
+    - `cargo test -p a2r-std process`：2/2 passed（含 `process::tests::args_matches_current_process_argv`）
+    - `python3 -m unittest discover -s auto-os/scripts/tests -p "test_m35_linux_inventory.py"`：9/9 OK
+    - `cargo test -p auto-ui-compiler normalize_opens_accepts_csv_and_bracket_list_for_auto_jade`：1/1 passed
+    - `cargo test -p auto-ui-runtime --features linux-x11 --lib map_window_dnd_event_forwards_hover_drop_and_cancel`：1/1 passed
+    - `node scripts/editor-check.mjs --plan 050`：4/4 passed（143/143 断言，每案本体均 ≤ 10 s）：
+      - `050-v01-backend`：32/32 assertions（123 ms）
+      - `050-v02-save-as-store`：53/53 assertions（90 ms）
+      - `050-v02-vue`：19/19 assertions（2015 ms）
+      - `050-v03-assoc-rollback`：39/39 assertions（1308 ms）
+  - **原始证据路径**：`/home/zpm/autostack/plan-artifacts/plan-050/evidence/editor-check-050.log` 与 `/home/zpm/autostack/plan-artifacts/plan-050/evidence/results/*.json`。
+  - **已知限制（如实保留，未冒签）**：本轮在无头 Linux aarch64 环境执行，真实桌面文件管理器双击冷/暖拉起原生 AV 窗口、系统 `rfd` 原生文件对话框交互及 Windows 关联均未在本轮实机执行（对应 `--desktop-only` 留待真机桌面会话复验）。
 
 - 2026-12-25 · `stage: new` · PLAN-050 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，解除对 048/049 的非实质串行依赖（改 `depends_on: [PLAN-047]`，纳入 Wave 1 与 PLAN-048 并行开发），补充界面设计图 `attachments/designs/050-standalone-and-save-as.jpg` 及 `a2r-std/process.rs`、`FileDropped` 实勘缺口。
 - 2026-12-22 · `stage: new` · PLAN-050 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [049](049-document-search-and-view-state.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。

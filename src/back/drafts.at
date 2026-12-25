@@ -52,8 +52,17 @@ use util
 
 // ---- 基础面 ----
 
-/// 草稿库根（工作区本地；.auto-jade 点前缀 = 索引族零感知）
+/// 草稿库根（工作区本地；.auto-jade 点前缀 = 索引族零感知）。
+/// PLAN-050：独立单文件模式下未命名/副本草稿亦落用户数据目录，绝不在
+/// 被打开文件目录或当前工作目录创建 `.auto-jade/`。
 fn d_root() str {
+    if wsys.is_standalone_env() {
+        var base str = d_data_dir()
+        if base == "" {
+            return ""
+        }
+        return base + "/drafts/v1"
+    }
     return wsys.root_dir() + "/.auto-jade/drafts/v1"
 }
 

@@ -12,6 +12,7 @@ scene: "ui"
 render: ["vm","vue"]
 title: "AutoJade"
 title_zh: "玉简编辑"
+opens: ".md,.ad"
 window: "1100x750"
 front_port: 4181
 

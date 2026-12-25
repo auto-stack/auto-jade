@@ -216,3 +216,34 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    关窗、取消、保存并退出；`045-v03-av` SIGKILL 后重启恢复；Vue 的
    `045-v02-vue`、`045-v03-vue`）。证据为真实请求路径、磁盘字节、草稿记录、
    XTest/Playwright 输入与截图。
+
+## 7. 另存为身份切换与浏览器导出副本分列（PLAN-050 · SD-02）
+
+> 状态：**已实现，随 PLAN-050 交付（AC-02）**。权威实现：`src/front/editor_store.at`
+> （`SaveAs` / `SaveAsTo` / `WebImportLoad` / `ExportCopy`）、`src/front/app.at`
+> （`file.save-as` `Ctrl+Shift+S`、`另存为…` / `导入本地文件…` / `导出副本` 菜单项
+> 与另存为弹层）、`scripts/regen-vue.mjs`（`vm-natives.ts` 浏览器 File API 导入与
+> Blob 下载副本桥）。验证：`tests/default-editor/050/`（`050-v02-save-as-store`、
+> `050-v02-vue`）。
+
+1. **排他新建与成功才切身份**：
+   - 另存为统一经 `SaveAsTo` 调用 PLAN-044 `write_source_versioned(dst, "", body, "create")`
+     排他新建，绝不静默覆盖既有文件。
+   - **前置保护**：目标路径经 `tab_ident` 规范化；空路径（取消）零写盘；若目标已在
+     另一标签页打开，立即以 `save_result="target-open"` 拒绝，不触碰磁盘或其他标签。
+   - **失败保持不变量**：取消、目标已打开、目标并发突现（`exists`）、目录只读/权限
+     拒绝（`failed`）或结果不明（`unknown`）均**必须**保持原标签的 `path`/`key`/
+     `title`/`body`/`original_body`/`disk_version`/`dirty` 及旧草稿身份与序号不变，
+     且原文件与目标已有文件字节零变化。
+   - **成功后提交**：仅在后端返回 `saved` 后，按 `tab_uid` 切换标签身份至新路径，
+     更新 `original_body`/`disk_version`（按当前缓冲重算 `dirty` 以保留等待期新输入），
+     结算旧草稿并复位草稿域（使后续编辑按新路径库内/库外归属重新分配），前插新路径
+     至最近列表；原文件在磁盘上的字节保持不变。
+2. **变更后缀零隐式改写**：另存为改变后缀（如 `.md` ↔ `.ad`）逐字节写入当前原文缓冲
+   （含 CRLF、BOM、frontmatter 与 `[[字面双链]]`），不执行隐式语法重写或格式转换。
+3. **Vue 浏览器导入与导出副本诚实分列**：
+   - 浏览器宿主无原生路径写回权限时，本地文件通过真实 `<input type="file">`（File API）
+     导入为独立内存标签（`path=""`），保留原始文件名作导出建议名。
+   - 导出副本（`ExportCopy`）触发真实浏览器 Blob 下载，显式标记 `save_result="exported-copy"`
+     与提示「导出副本（原路径未写回）」，**绝不**伪报「已保存」，不修改 `original_body`，
+     不清 `dirty`，不触碰原磁盘文件。

@@ -27,11 +27,19 @@ if (!['av', 'vue'].includes(track)) {
   process.exit(2)
 }
 const sep = args.indexOf('--')
+const own = sep >= 0 ? args.slice(0, sep) : args
 const extra = sep >= 0 ? args.slice(sep + 1) : []
+const openFiles = []
+for (let i = 0; i < own.length; i++) {
+  if (own[i] === '--track' || own[i] === '--workspace') { i++; continue }
+  if (own[i] === '--open' && own[i + 1]) { openFiles.push(path.resolve(own[++i])); continue }
+  if (!own[i].startsWith('-')) openFiles.push(path.resolve(own[i]))
+}
 
 const SAMPLE = path.join(repoRoot, 'docs', 'releases', 'v0.1.0-rc', 'sample-workspace')
 let workspace = opt('--workspace') ?? process.env.AUTO_JADE_WORKSPACE
-if (!workspace) {
+const standalone = openFiles.length > 0 && !workspace
+if (!workspace && !standalone) {
   workspace = path.join(repoRoot, 'e2e', '.runtime', 'editor-workspace')
   if (!fs.existsSync(workspace)) {
     if (!fs.existsSync(SAMPLE)) {
@@ -45,7 +53,11 @@ if (!workspace) {
 }
 
 const autoExe = process.env.AUTO_EXE ?? 'auto'
-const env = { ...process.env, AUTO_JADE_WORKSPACE: workspace }
+const env = { ...process.env }
+if (workspace) env.AUTO_JADE_WORKSPACE = workspace
+else delete env.AUTO_JADE_WORKSPACE
+if (standalone) env.AUTO_JADE_STANDALONE = '1'
+if (openFiles.length > 0) env.AUTO_OPEN_PATHS = openFiles.join('\n')
 if (process.env.AUTO_UI_TOOL_BIN) env.AUTO_UI_TOOL_BIN = process.env.AUTO_UI_TOOL_BIN
 const child = spawn(autoExe, ['run', '-r', track, ...extra], {
   cwd: repoRoot,

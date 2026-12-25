@@ -16,7 +16,7 @@
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
 use doc_format: strip_doc_ext
-use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
+use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
 
 // PLAN-044 envelope parser.  Backend envelopes are:
 //   status \n version \n note \n content   (content is raw and may contain \n)
@@ -237,6 +237,29 @@ fn tab_ident(path str) str {
     }
     if path.starts_with("/") {
         return "/" + out
+    }
+    return out
+}
+
+// PLAN-050 · 另存成功后在 store 侧安全前插最近路径（换行分隔，去重，上限 10）。
+fn store_prepend_recent(raw str, path str) str {
+    var out str = path
+    var count int = 1
+    if raw != "" {
+        var parts = raw.split("\n")
+        var i int = 0
+        while i < parts.len() {
+            var p str = parts[i]
+            if p != "" {
+                if p != path {
+                    if count < 10 {
+                        out = out + "\n" + p
+                        count = count + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
     }
     return out
 }
@@ -490,6 +513,17 @@ store EditorStore {
         var save_result str = ""
         var save_as_used bool = false
         var quit_done str = ""
+        // —— PLAN-050 独立单文件模式、另存为与 Vue 浏览器导入/导出副本。
+        // standalone_mode = true 时优先消费显式文件，不扫描/不建知识库；
+        // save_as_* 为 Save As 弹层与失败回执；export_* 为浏览器 Blob 下载
+        // 副本信号（从不伪报已保存，不动 original_body/dirty/原文件）。----
+        var standalone_mode bool = false
+        var save_as_open bool = false
+        var save_as_error str = ""
+        var export_seq int = 0
+        var export_name str = ""
+        var export_body str = ""
+        var export_count int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -523,6 +557,8 @@ store EditorStore {
         SrcEdit(str), SrcMode(str), PreviewFail(str, int, str), PreviewShown(str, int),
         ConflictCopyEdit(str), ConflictSaveCopy, ConflictCancel, ConflictReload, ConflictRecheck,
         SaveSeq(int), SaveSeqNext,
+        SetStandalone(bool), SaveAs, SaveAsTo(str), SaveAsDialogOpen, SaveAsDialogClose,
+        WebImportLoad(str, str), ExportCopy,
     }
 
     on {
@@ -633,6 +669,7 @@ store EditorStore {
                             recover_src_erev: 0,
                             tab_uid: .tab_seq,
                             lc_review: false,
+                            import_name: "",
                         })
                         found = .tabs.len() - 1
                         console_log("open: " + path)
@@ -1296,6 +1333,7 @@ store EditorStore {
                     recover_src_erev: erev,
                     tab_uid: .tab_seq,
                     lc_review: false,
+                    import_name: "",
                 })
                 .tab_count = .tabs.len()
                 store.TabActivate(.tab_count - 1)
@@ -1690,6 +1728,281 @@ store EditorStore {
         // ----
         .Save -> {
             store.SaveSeq(0)
+        }
+
+        // ---- PLAN-050 独立单文件模式标记 ----
+        .SetStandalone(flag) -> {
+            .standalone_mode = flag
+        }
+
+        // ---- PLAN-050 另存为弹层开关（Vue/无原生对话框路径）----
+        .SaveAsDialogOpen -> {
+            if .tab_count > 0 {
+                .save_as_error = ""
+                .save_as_open = true
+            }
+        }
+        .SaveAsDialogClose -> {
+            .save_as_open = false
+            .save_as_error = ""
+            .save_result = "cancelled"
+            .save_note = "另存已取消"
+            console_log("save-as: cancelled")
+            .console = console_lines()
+        }
+
+        // ---- PLAN-050 另存为（菜单 / Ctrl+Shift+S）----
+        // 先取 AUTO_SAVE_AS_PATH → dialog_save，走排他新建（mode=create）；
+        // 取消、目标已打开、目标已存在（含并发突现）、权限/只读失败均保持
+        // 原路径、原字节、脏标与旧草稿不变；仅在后端返回 saved 后切换身份并
+        // 结算旧草稿，且旧文件字节不被修改。切换后缀（.md <-> .ad）逐字节
+        // 透传原文，绝不隐式改写内容。
+        .SaveAs -> {
+            store.SaveAsTo("__prompt__")
+        }
+
+        .SaveAsTo(target_raw) -> {
+            .save_result = ""
+            .save_as_error = ""
+            var j int = -1
+            var i0 int = 0
+            while i0 < .tabs.len() {
+                if .tabs[i0].key == .active_key {
+                    if .tabs[i0].path == .active_path {
+                        j = i0
+                    }
+                }
+                i0 = i0 + 1
+            }
+            if j < 0 {
+                .save_result = "no-tab"
+                .save_note = "没有可另存的活动文档"
+            } else {
+                var uid int = .tabs[j].tab_uid
+                if .save_busy_uid == uid {
+                    .save_result = "busy"
+                    .save_as_error = "保存进行中——请等待本次写入完成"
+                    .save_note = "保存进行中——请等待本次写入完成"
+                    console_log("save-as: busy " + uid.str())
+                } else {
+                    var raw_dst str = target_raw
+                    if raw_dst == "__prompt__" {
+                        raw_dst = env_str("AUTO_SAVE_AS_PATH").wait
+                        if raw_dst == "" {
+                            var sug str = "untitled.ad"
+                            if .tabs[j].path != "" {
+                                sug = file_basename(.tabs[j].path)
+                            } else {
+                                if .tabs[j].import_name != "" {
+                                    sug = .tabs[j].import_name
+                                }
+                            }
+                            raw_dst = dialog_save(sug)
+                        }
+                    }
+                    var dst str = tab_ident(raw_dst)
+                    if dst == "" {
+                        .save_result = "cancelled"
+                        .save_note = "另存已取消"
+                        console_log("save-as: cancelled")
+                    } else {
+                        // 检查目标是否已在另一标签页打开（保护其他标签不被覆盖）
+                        var conflict_tab int = -1
+                        var ti int = 0
+                        while ti < .tabs.len() {
+                            if .tabs[ti].tab_uid != uid {
+                                if .tabs[ti].path == dst {
+                                    conflict_tab = ti
+                                }
+                            }
+                            ti = ti + 1
+                        }
+                        if conflict_tab >= 0 {
+                            .save_result = "target-open"
+                            .save_as_error = "另存失败：目标文件已在另一标签页打开（未覆盖）— " + dst
+                            .save_note = "另存失败：目标文件已在另一标签页打开 — " + dst
+                            console_log("save-as-refused: target-open " + dst)
+                        } else {
+                            var old_path str = .tabs[j].path
+                            var old_doc str = .tabs[j].doc_id
+                            var old_seq int = .tabs[j].draft_seq
+                            var old_erev int = .tabs[j].draft_erev
+                            var save_body str = .tabs[j].body
+                            .save_busy_uid = uid
+                            var raw str = ""
+                            try {
+                                raw = write_source_versioned(dst, "", save_body, "create").wait
+                            } catch (e) {
+                                raw = "failed\n\ntransport\n"
+                            }
+                            if .save_busy_uid == uid {
+                                .save_busy_uid = 0
+                            }
+                            var pf = env_parse(raw)
+                            var status str = pf[0]
+                            var newver str = pf[1]
+                            var note str = pf[2]
+                            .save_result = status
+                            var k int = -1
+                            var m int = 0
+                            while m < .tabs.len() {
+                                if .tabs[m].tab_uid == uid {
+                                    k = m
+                                }
+                                m = m + 1
+                            }
+                            if status == "saved" {
+                                // 仅在落盘成功后结算旧草稿并切换标签身份；原文件字节零触碰。
+                                if old_seq > 0 {
+                                    if old_doc != "" {
+                                        var sr str = ""
+                                        var srok bool = true
+                                        try {
+                                            sr = draft_settle(old_doc, old_seq, "saved", "", old_erev).wait
+                                        } catch (es) {
+                                            srok = false
+                                        }
+                                        if !srok {
+                                            sr = "err:transport"
+                                        }
+                                        if sr == "ok" {
+                                            console_log("draft-settled: " + old_doc + ":" + old_seq.str() + " saved")
+                                            if k >= 0 {
+                                                if .tabs[k].draft_conf <= old_erev {
+                                                    .tabs[k].draft_seq = 0
+                                                    .tabs[k].draft_conf = 0
+                                                    .tabs[k].draft_state = ""
+                                                }
+                                            }
+                                        } else {
+                                            console_log("draft-settle-failed: " + old_doc + ":" + old_seq.str() + " " + sr)
+                                        }
+                                    }
+                                }
+                                if k >= 0 {
+                                    // 路径身份切换后清空旧 doc_id，后续新编辑按新路径归属
+                                    //（库内 d* / 库外 x*）重新分配草稿身份，避免跨库 err:path。
+                                    if .tabs[k].draft_seq == 0 {
+                                        .tabs[k].doc_id = ""
+                                    }
+                                    .tabs[k].path = dst
+                                    .tabs[k].key = dst
+                                    .tabs[k].title = strip_doc_ext(dst)
+                                    .tabs[k].import_name = ""
+                                    .tabs[k].original_body = save_body
+                                    .tabs[k].disk_version = newver
+                                    .tabs[k].lc_review = false
+                                    .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
+                                    if .active_uid == uid {
+                                        .active_path = .tabs[k].path
+                                        .active_key = .tabs[k].key
+                                        .active_title = .tabs[k].title
+                                        .active_body = .tabs[k].body
+                                        .active_dirty = .tabs[k].dirty
+                                    }
+                                    if .tabs[k].recover_src_doc != "" {
+                                        store.DraftSettleOf(.tabs[k].recover_src_doc, .tabs[k].recover_src_seq, "recovered", .tabs[k].recover_src_erev, .tabs[k].doc_id)
+                                    }
+                                }
+                                .save_as_open = false
+                                .save_as_error = ""
+                                .save_note = "另存成功：已切换文档身份，原文件未修改 — " + dst
+                                console_log("save-as: " + old_path + " -> " + dst)
+                                try {
+                                    var rp_cur str = recent_paths_get().wait
+                                    var rp_next str = store_prepend_recent(rp_cur, dst)
+                                    recent_paths_set(rp_next).wait
+                                } catch (erp) {
+                                    console_log("save-as: recents persist skipped")
+                                }
+                            } else {
+                                // 失败/目标已存在/只读/未知：原身份、原文件、dirty 与旧草稿全部保持。
+                                if status == "exists" {
+                                    .save_as_error = "另存失败：目标文件已存在（未覆盖，原绑定保留）— " + dst
+                                    .save_note = "另存失败：目标文件已存在（未覆盖）— " + dst
+                                } else {
+                                    .save_as_error = "另存失败（" + status + "）：" + note + " — " + dst
+                                    .save_note = "另存失败：" + status + " " + note + " — " + dst
+                                }
+                                console_log("save-as-failed: " + status + " " + note + " " + dst)
+                            }
+                        }
+                    }
+                }
+            }
+            .console = console_lines()
+        }
+
+        // ---- PLAN-050 Vue 浏览器真实文件导入（无原路径写回权限）----
+        // 导入为独立内存标签（path=""），保留原始文件名用于导出副本默认名。
+        .WebImportLoad(filename, content) -> {
+            var fname str = file_basename(filename)
+            if fname == "" {
+                fname = "imported.md"
+            }
+            .open_count = .open_count + 1
+            .tab_seq = .tab_seq + 1
+            var key_id str = "import-" + .open_count.str()
+            .tabs.push({
+                key: key_id,
+                path: "",
+                title: strip_doc_ext(fname) + "（导入）",
+                body: content,
+                original_body: content,
+                disk_version: "",
+                src_rev: 0,
+                src_ro: "",
+                dirty: false,
+                doc_id: "",
+                draft_erev: 0,
+                draft_state: "",
+                draft_seq: 0,
+                draft_conf: 0,
+                recover_src_doc: "",
+                recover_src_seq: 0,
+                recover_src_erev: 0,
+                tab_uid: .tab_seq,
+                lc_review: false,
+                import_name: fname,
+            })
+            .tab_count = .tabs.len()
+            store.TabActivate(.tab_count - 1)
+            .save_note = "已导入本地文件（浏览器副本，无原路径写回）：" + fname
+            console_log("web-import: " + fname)
+            .console = console_lines()
+        }
+
+        // ---- PLAN-050 Vue 浏览器导出副本（真实下载，绝不伪报已保存）----
+        // 不改 original_body、不清 dirty、不触碰原文件；只发出导出副本信号。
+        .ExportCopy -> {
+            var j int = -1
+            var i0 int = 0
+            while i0 < .tabs.len() {
+                if .tabs[i0].key == .active_key {
+                    if .tabs[i0].path == .active_path {
+                        j = i0
+                    }
+                }
+                i0 = i0 + 1
+            }
+            if j >= 0 {
+                var fname str = "untitled.md"
+                if .tabs[j].path != "" {
+                    fname = file_basename(.tabs[j].path)
+                } else {
+                    if .tabs[j].import_name != "" {
+                        fname = .tabs[j].import_name
+                    }
+                }
+                .export_name = fname
+                .export_body = .tabs[j].body
+                .export_seq = .export_seq + 1
+                .export_count = .export_count + 1
+                .save_result = "exported-copy"
+                .save_note = "导出副本（原路径未写回）：" + fname
+                console_log("export-copy: " + fname)
+            }
+            .console = console_lines()
         }
 
         // ---- Reload：强制重读激活 tab（六检查「保存落盘 → 重载可见」通道）。
@@ -2166,6 +2479,7 @@ store EditorStore {
                 recover_src_erev: 0,
                 tab_uid: .tab_seq,
                 lc_review: false,
+                import_name: "",
             })
             .tab_count = .tabs.len()
             store.TabActivate(.tab_count - 1)
@@ -2666,6 +2980,7 @@ store EditorStore {
                         recover_src_erev: 0,
                         tab_uid: .tab_seq,
                         lc_review: false,
+                        import_name: "",
                     })
                     found = .tabs.len() - 1
                     console_log("nav-open: " + path)

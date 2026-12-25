@@ -3046,28 +3046,230 @@ pub fn tags_json(path str, depth int) str {
 // 工作区本地（每工作区独立清单——工作区隔离口径）；跨会话/跨重启持久
 //（recents 会话域 → 工作区域升级——SD-2001 持久化留口兑现）。
 
-/// 最近打开清单读（api.recent_paths_get 实现；SD-2101）：换行分隔相对
-/// 路径清单**原样直通**（与 front App recent_paths str 形态 D-37① 直通
-/// ——零 JSON 包装）；**缺档容错返 ""**（exists 卫先行——**只读不建**
-/// ——首跑零 .auto-jade 目录保留，G1 缺档容错口径）。GET 无参契约——零
-/// D-19 暴露面（trash_list 同判；路径行在响应 body，UTF-8 直通）。
+/// 用户数据目录（PLAN-050；与 drafts.d_data_dir 同序）：独立文件模式的
+/// 最近列表与运行中打开队列均落此处，绝不在被打开文件旁建 `.auto-jade/`。
+pub fn user_data_dir() str {
+    var e str = Env.get("AUTO_JADE_DATA_DIR")
+    if e != "" {
+        return e
+    }
+    e = Env.get("XDG_DATA_HOME")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    e = Env.get("HOME")
+    if e != "" {
+        return e + "/.local/share/auto-jade"
+    }
+    e = Env.get("LOCALAPPDATA")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    e = Env.get("APPDATA")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    return ""
+}
+
+/// 独立单文件模式判定（PLAN-050）：显式设置 AUTO_JADE_STANDALONE=1，或
+/// 未指定知识库工作区（AUTO_JADE_WORKSPACE 空）且传入了显式打开文件/队列。
+/// 独立模式下禁止扫描/创建知识库目录，且所有内部状态落用户数据目录。
+pub fn is_standalone_env() bool {
+    if Env.get("AUTO_JADE_STANDALONE") == "1" {
+        return true
+    }
+    if Env.get("AUTO_JADE_WORKSPACE") == "" {
+        if Env.get("AUTO_OPEN_PATHS") != "" {
+            return true
+        }
+        if Env.get("AUTO_OPEN_PATH") != "" {
+            return true
+        }
+        if Env.get("AUTO_JADE_OPEN_QUEUE") != "" {
+            return true
+        }
+    }
+    return false
+}
+
+fn open_queue_file() str {
+    var q str = Env.get("AUTO_JADE_OPEN_QUEUE")
+    if q != "" {
+        return q
+    }
+    var base str = user_data_dir()
+    if base == "" {
+        return ""
+    }
+    return base + "/open-queue.txt"
+}
+
+fn parent_dir_of(p str) str {
+    var segs = p.split("/")
+    if segs.len() < 2 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        var seg str = segs[i]
+        if i > 0 {
+            out = out + "/"
+        }
+        out = out + seg
+        i = i + 1
+    }
+    return out
+}
+
+fn append_unique_line(acc str, raw str) str {
+    var line str = raw.trim()
+    if line == "" {
+        return acc
+    }
+    if acc == "" {
+        return line
+    }
+    var parts = acc.split("\n")
+    var i int = 0
+    while i < parts.len() {
+        var p str = parts[i]
+        if p == line {
+            return acc
+        }
+        i = i + 1
+    }
+    return acc + "\n" + line
+}
+
+/// 运行中实例打开队列写入（PLAN-050）：二次启动或桌面分派向在跑实例投递
+/// 文件路径，按行追加到用户数据目录队列文件（绝不污染目标文件所在目录）。
+pub fn open_queue_push_impl(path str) bool {
+    var p str = path.trim()
+    if p == "" {
+        return false
+    }
+    var qf str = open_queue_file()
+    if qf == "" {
+        return false
+    }
+    var pd str = parent_dir_of(qf)
+    if pd != "" {
+        fs.create_dir(pd)
+    }
+    var prev str = ""
+    if File.exists(qf) {
+        prev = File.read_text(qf)
+    }
+    var next str = p
+    if prev != "" {
+        if prev.ends_with("\n") {
+            next = prev + p
+        } else {
+            next = prev + "\n" + p
+        }
+    }
+    File.write_text(qf, next + "\n")
+    return File.exists(qf)
+}
+
+/// 运行中实例打开队列消费（PLAN-050）：一次性读出并清空待打开路径列表。
+pub fn open_queue_drain_impl() str {
+    var qf str = open_queue_file()
+    if qf == "" {
+        return ""
+    }
+    if !File.exists(qf) {
+        return ""
+    }
+    var raw str = File.read_text(qf)
+    if raw == "" {
+        return ""
+    }
+    File.write_text(qf, "")
+    var out str = ""
+    var lines = raw.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        ln = ln.replace("\r", "")
+        out = append_unique_line(out, ln)
+        i = i + 1
+    }
+    return out
+}
+
+/// 启动期显式打开路径汇总（PLAN-050）：优先消费 AUTO_OPEN_PATHS（换行或
+/// \u0001 分隔）、AUTO_OPEN_PATH 与预入队路径，去重后按序返回。
+pub fn startup_open_paths_impl() str {
+    var out str = ""
+    var multi str = Env.get("AUTO_OPEN_PATHS")
+    if multi != "" {
+        multi = multi.replace("\r", "")
+        multi = multi.replace("\u0001", "\n")
+        var ps = multi.split("\n")
+        var i int = 0
+        while i < ps.len() {
+            var ln str = ps[i]
+            out = append_unique_line(out, ln)
+            i = i + 1
+        }
+    }
+    var single str = Env.get("AUTO_OPEN_PATH")
+    if single != "" {
+        out = append_unique_line(out, single)
+    }
+    var queued str = open_queue_drain_impl()
+    if queued != "" {
+        var qs = queued.split("\n")
+        var j int = 0
+        while j < qs.len() {
+            var ql str = qs[j]
+            out = append_unique_line(out, ql)
+            j = j + 1
+        }
+    }
+    return out
+}
+
+/// 最近打开清单读（api.recent_paths_get 实现；SD-2101 / PLAN-050）：
+/// 独立单文件模式下读用户数据目录 `recents.txt`，不触碰文件所在目录或
+/// 当前工作目录；工作区模式沿用 `.auto-jade/recents.txt`。
 pub fn recent_paths_get_impl() str {
-    var full str = resolve(".auto-jade/recents.txt")
+    var full str = ""
+    if is_standalone_env() {
+        var base str = user_data_dir()
+        if base == "" {
+            return ""
+        }
+        full = base + "/recents.txt"
+    } else {
+        full = resolve(".auto-jade/recents.txt")
+    }
     if !File.exists(full) {
         return ""
     }
     return File.read_text(full)
 }
 
-/// 最近打开清单写（api.recent_paths_set 实现；SD-2101）：create_dir(
-/// resolve(".auto-jade"))（**递归幂等**——D-29① 探针 A 定谳 create_dir_all
-/// 语义 + 已存在不炸）→ write_text 原样直写 → exists 复核（D-24② 双
-/// 复核族——写成功唯一可信判据）。≤10 行小文件**无容量卫**（front 权
-/// 威——容量 10 截断在 push_recent 单点）；**空串 = 清空语义**（写入空
-/// 文件——不删除文件，SD-2101 格式定文注记）。返回 true = 落盘复核过。
+/// 最近打开清单写（api.recent_paths_set 实现；SD-2101 / PLAN-050）：
+/// 独立单文件模式下写入用户数据目录 `recents.txt`，绝不在原文件目录建
+/// `.auto-jade/`；工作区模式沿用 `.auto-jade/recents.txt`。
 pub fn recent_paths_set_impl(paths str) bool {
-    fs.create_dir(resolve(".auto-jade"))
-    var full str = resolve(".auto-jade/recents.txt")
+    var full str = ""
+    if is_standalone_env() {
+        var base str = user_data_dir()
+        if base == "" {
+            return false
+        }
+        fs.create_dir(base)
+        full = base + "/recents.txt"
+    } else {
+        fs.create_dir(resolve(".auto-jade"))
+        full = resolve(".auto-jade/recents.txt")
+    }
     File.write_text(full, paths)
     return File.exists(full)
 }

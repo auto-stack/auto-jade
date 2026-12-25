@@ -121,6 +121,74 @@ fs.writeFileSync(
     '(globalThis as any).__vmOnly = (name: string, ...args: unknown[]) => {',
     '  console.warn("[vm] VM-only native " + name + " no-op in vue")',
     '}',
+    '// PLAN-050: Vue 浏览器真实文件导入（File API）、真实 Blob 下载副本与拖放桥。',
+    '// 明确区分浏览器导出副本与原生路径写回，从不伪报已保存。',
+    'if (typeof document !== "undefined" && typeof window !== "undefined") {',
+    '  const ensureImportInput = () => {',
+    '    let el = document.getElementById("auto-jade-web-import") as HTMLInputElement | null',
+    '    if (!el) {',
+    '      el = document.createElement("input")',
+    '      el.id = "auto-jade-web-import"',
+    '      el.type = "file"',
+    '      el.accept = ".md,.ad,text/markdown,text/plain"',
+    '      el.multiple = true',
+    '      el.style.display = "none"',
+    '      el.addEventListener("change", async () => {',
+    '        const files = Array.from(el?.files ?? [])',
+    '        const st = (globalThis as any).__autoJadeStore',
+    '        for (const f of files) {',
+    '          const text = await f.text()',
+    '          st?.WebImportLoad?.(f.name, text)',
+    '        }',
+    '        if (el) el.value = ""',
+    '      })',
+    '      const mount = () => { if (!el!.isConnected && document.body) document.body.appendChild(el!) }',
+    '      if (document.body) mount()',
+    '      else window.addEventListener("DOMContentLoaded", mount, { once: true })',
+    '    }',
+    '    return el',
+    '  }',
+    '  ensureImportInput()',
+    '  __g.__autoJadeTriggerImport = () => {',
+    '    const el = ensureImportInput()',
+    '    el.value = ""',
+    '    el.click()',
+    '  }',
+    '  __g.__autoJadeTriggerExport = (filename: string, content: string) => {',
+    '    const name = filename || "untitled.md"',
+    '    const blob = new Blob([content], { type: "text/plain;charset=utf-8" })',
+    '    const url = URL.createObjectURL(blob)',
+    '    const a = document.createElement("a")',
+    '    a.href = url',
+    '    a.download = name',
+    '    a.style.display = "none"',
+    '    document.body.appendChild(a)',
+    '    a.click()',
+    '    setTimeout(() => { a.remove(); URL.revokeObjectURL(url) }, 1000)',
+    '  }',
+    '  window.addEventListener("dragover", (e) => { e.preventDefault() })',
+    '  window.addEventListener("drop", async (e) => {',
+    '    e.preventDefault()',
+    '    const st = (globalThis as any).__autoJadeStore',
+    '    const dt = e.dataTransfer',
+    '    if (!dt || !st) return',
+    '    const rawPaths = dt.getData("text/x-auto-jade-path")',
+    '    if (rawPaths) {',
+    '      for (const line of rawPaths.replace(/\\r/g, "").split("\\n")) {',
+    '        const p = line.trim()',
+    '        if (p) await st.Open?.(p)',
+    '      }',
+    '      return',
+    '    }',
+    '    const files = Array.from(dt.files ?? [])',
+    '    for (const f of files) {',
+    '      if (/\\.(md|ad)$/i.test(f.name)) {',
+    '        const text = await f.text()',
+    '        st.WebImportLoad?.(f.name, text)',
+    '      }',
+    '    }',
+    '  })',
+    '}',
     '',
   ].join('\n')
 )
@@ -171,6 +239,52 @@ console.log('[regen-vue] 补件：src/vm-natives.ts 运行期垫片（console �
   s = s.replace(/tabs\.value\.remove\(([^)]*)\)/g, 'tabs.value.splice($1, 1)')
   fs.writeFileSync(storeTs, s)
   console.log(`[regen-vue] 补件：tabs.value.remove→splice ×${removes}`)
+}
+
+// ②c-2 补件 3（PLAN-050）：Vue 浏览器真实导出副本与 store 桥注册——
+// ExportCopy 触发真实 Blob 下载（绝不伪报已保存），ActWebImport 打开真实
+// <input type="file"> 文件选择器。
+{
+  const storeTs = path.join(vueDir, 'src', 'stores', 'useEditorStore.ts')
+  let s = fs.readFileSync(storeTs, 'utf8')
+  const expAnchor = "console_log('export-copy: ' + fname);"
+  if (!s.includes(expAnchor)) {
+    throw new Error('[regen-vue] 补件 "ExportCopy browser download" anchor 未命中')
+  }
+  s = s.replace(
+    expAnchor,
+    expAnchor + '\n;(globalThis as any).__autoJadeTriggerExport?.(export_name.value, export_body.value);',
+  )
+  const useAnchor = "if (__ctx) return __ctx.use('EditorStore', createEditorStore)"
+  if (!s.includes(useAnchor)) {
+    throw new Error('[regen-vue] 补件 "store bridge registration" anchor 未命中')
+  }
+  s = s.replace(
+    useAnchor,
+    "if (__ctx) { const __s = __ctx.use('EditorStore', createEditorStore); (globalThis as any).__autoJadeStore = __s; return __s }",
+  )
+  const legAnchor = "if (!__legacyEditorStoreHolder.instance) __legacyEditorStoreHolder.instance = createEditorStore()"
+  if (!s.includes(legAnchor)) {
+    throw new Error('[regen-vue] 补件 "store bridge legacy" anchor 未命中')
+  }
+  s = s.replace(
+    legAnchor,
+    legAnchor + '\n  ;(globalThis as any).__autoJadeStore = __legacyEditorStoreHolder.instance',
+  )
+  fs.writeFileSync(storeTs, s)
+
+  const appVue = path.join(vueDir, 'src', 'App.vue')
+  let a = fs.readFileSync(appVue, 'utf8')
+  const impAnchor = 'web_import_seq.value = web_import_seq.value + 1;'
+  if (!a.includes(impAnchor)) {
+    throw new Error('[regen-vue] 补件 "ActWebImport trigger" anchor 未命中')
+  }
+  a = a.replace(
+    impAnchor,
+    impAnchor + '\n  ;(globalThis as any).__autoJadeTriggerImport?.();',
+  )
+  fs.writeFileSync(appVue, a)
+  console.log('[regen-vue] 补件：Vue 真实文件导入 (<input type="file">) + 导出副本 (Blob download) 桥接线')
 }
 
 // ②d/②e（补件 3/4）已随上游 PLAN-682 delivered 撤除（2026-09-22 回执步，
