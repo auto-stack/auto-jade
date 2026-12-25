@@ -1,0 +1,1246 @@
+// back/base.at — PLAN-063 AutoBase local editable database backend.
+//
+// Invariants:
+//   - GET /api/base_query is strictly read-only (zero disk writes).
+//   - POST /api/base_patch_prop strictly validates workspace scope (rejects traversal,
+//     symlinks, non-doc extensions, and undecodable non-UTF-8 files), enforces PLAN-044
+//     expected_version match (conflict -> zero disk writes), modifies ONLY [0, fmEnd)
+//     YAML frontmatter while preserving UTF-8 BOM, CRLF/LF, YAML comments, unrelated keys,
+//     and 100% byte-for-byte identical document body, then saves atomically via
+//     PLAN-044 write_source_versioned_impl.
+//   - GET/POST /api/base_views_{get,set} persist strictly into <user_data_dir>/base-views.json
+//     (zero workspace/document writes; missing -> defaults with zero writes; corrupt JSON ->
+//     safe fallback to defaults with diagnostic flag).
+
+use wsys
+use util
+use document_catalog: DocPage, collect_documents_in_tree, doc_ext_of, doc_stem_of, cat_dir_of
+use versioned_save: write_source_versioned_impl
+
+fn b_bool_str(b bool) str {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+fn b_json_esc(s str) str {
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return r
+}
+
+fn b_json_str_arr(items List<str>) str {
+    var out str = "["
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if i > 0 {
+            out = out + ","
+        }
+        out = out + "\"" + b_json_esc(it) + "\""
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn b_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn b_list_contains(items List<str>, target str) bool {
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if it == target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn b_list_push_unique(items List<str>, val str) List<str> {
+    if val != "" && !b_list_contains(items, val) {
+        items.push(val)
+    }
+    return items
+}
+
+fn b_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn b_is_ascii_key_char(ch str, is_first bool) bool {
+    var c int = util.char_code_at(ch, 0)
+    if c >= 65 && c <= 90 { return true }
+    if c >= 97 && c <= 122 { return true }
+    if ch == "_" { return true }
+    if !is_first {
+        if c >= 48 && c <= 57 { return true }
+        if ch == "-" { return true }
+    }
+    return false
+}
+
+fn b_valid_prop_key(k str) bool {
+    if k == "" || k.len() > 64 {
+        return false
+    }
+    var i int = 0
+    while i < k.len() {
+        var ch str = k.slice(i, i + 1)
+        if !b_is_ascii_key_char(ch, i == 0) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// Validates a workspace-relative document path (.md/.ad). Returns normalized path or "".
+fn b_validate_rel_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if t.contains("\n") || t.contains("\r") {
+        return ""
+    }
+    var norm str = t.replace("\\", "/")
+    if norm.starts_with("/") {
+        return ""
+    }
+    if norm.len() > 1 {
+        if norm.slice(1, 2) == ":" {
+            return ""
+        }
+    }
+    var segs = norm.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." {
+            return ""
+        }
+        if i < segs.len() - 1 && seg.starts_with(".") {
+            return ""
+        }
+        i = i + 1
+    }
+    if doc_ext_of(norm) == "" {
+        return ""
+    }
+    return norm
+}
+
+/// Verifies target path exists, is a regular file inside workspace root, and has no symlink indirection.
+fn b_verify_target_file(norm str) str {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) {
+        return "not-found"
+    }
+    if File.is_dir(full) {
+        return "is-dir"
+    }
+    var ws_canon str = b_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = b_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" {
+        return "out-of-scope"
+    }
+    var expected_canon str = ws_canon + "/" + norm
+    if file_canon != expected_canon {
+        return "out-of-scope"
+    }
+    return "ok"
+}
+
+/// Lossless BOM + Frontmatter splitter.
+/// Returns [bom, has_fm("1"|"0"), open_delim, fm_inner, close_delim, body_exact].
+/// Invariant when has_fm == "1": bom + open_delim + fm_inner + close_delim + body_exact == raw.
+/// Invariant when has_fm == "0": bom + body_exact == raw.
+fn b_split_doc(raw str) List<str> {
+    var out List<str> = []
+    var bom str = ""
+    var rest str = raw
+    if rest.starts_with("\uFEFF") {
+        bom = "\uFEFF"
+        var bp = util.split_once(rest, "\uFEFF")
+        if bp.len() == 2 {
+            rest = bp[1]
+        }
+    }
+    var open_delim str = ""
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        open_delim = "---\r\n"
+        var p = util.split_once(rest, "---\r\n")
+        if p.len() == 2 {
+            after = p[1]
+        }
+    } else if rest.starts_with("---\n") {
+        open_delim = "---\n"
+        var p2 = util.split_once(rest, "---\n")
+        if p2.len() == 2 {
+            after = p2[1]
+        }
+    } else {
+        out.push(bom)
+        out.push("0")
+        out.push("")
+        out.push("")
+        out.push("")
+        out.push(rest)
+        return out
+    }
+    // Immediate closing delimiter (empty frontmatter)
+    if after.starts_with("---\r\n") {
+        var pe1 = util.split_once(after, "---\r\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\r\n")
+        if pe1.len() == 2 { out.push(pe1[1]) } else { out.push("") }
+        return out
+    }
+    if after.starts_with("---\n") {
+        var pe2 = util.split_once(after, "---\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\n")
+        if pe2.len() == 2 { out.push(pe2[1]) } else { out.push("") }
+        return out
+    }
+    if after == "---" || after == "---\r" {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push(after)
+        out.push("")
+        return out
+    }
+    var m1 = util.split_once(after, "\n---\n")
+    var m2 = util.split_once(after, "\n---\r\n")
+    var has1 bool = m1.len() == 2
+    var has2 bool = m2.len() == 2
+    if has1 && has2 {
+        var b1 str = m1[0]
+        var b2 str = m2[0]
+        if b1.len() <= b2.len() {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(b1 + "\n")
+            out.push("---\n")
+            out.push(m1[1])
+            return out
+        } else {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(b2 + "\n")
+            out.push("---\r\n")
+            out.push(m2[1])
+            return out
+        }
+    }
+    if has1 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m1[0] + "\n")
+        out.push("---\n")
+        out.push(m1[1])
+        return out
+    }
+    if has2 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m2[0] + "\n")
+        out.push("---\r\n")
+        out.push(m2[1])
+        return out
+    }
+    // EOF closing delimiter without trailing newline
+    if after.ends_with("\n---") || after.ends_with("\n---\r") {
+        var lines = after.split("\n")
+        var fm_acc str = ""
+        var li int = 0
+        var last int = lines.len() - 1
+        while li < last {
+            var ln str = lines[li]
+            fm_acc = fm_acc + ln + "\n"
+            li = li + 1
+        }
+        var cdelim str = lines[last]
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(fm_acc)
+        out.push(cdelim)
+        out.push("")
+        return out
+    }
+    // Unclosed frontmatter -> treat entire rest as body
+    out.push(bom)
+    out.push("0")
+    out.push("")
+    out.push("")
+    out.push("")
+    out.push(rest)
+    return out
+}
+
+fn b_unquote_yaml(raw str) str {
+    var v str = raw.trim()
+    if v.len() >= 2 {
+        if v.starts_with("\"") && v.ends_with("\"") {
+            var inner str = v.slice(1, v.len() - 1)
+            inner = inner.replace("\\\"", "\"")
+            inner = inner.replace("\\\\", "\\")
+            return inner
+        }
+        if v.starts_with("'") && v.ends_with("'") {
+            var inner2 str = v.slice(1, v.len() - 1)
+            inner2 = inner2.replace("''", "'")
+            return inner2
+        }
+    }
+    return v
+}
+
+fn b_fm_scalar(fm str, key str) str {
+    if fm == "" {
+        return ""
+    }
+    var lines = fm.split("\n")
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if !nested && !line.starts_with("#") && line.starts_with(khead) {
+            var vp = util.split_once(line, ":")
+            if vp.len() == 2 {
+                return b_unquote_yaml(vp[1])
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn b_fm_list(fm str, key str) List<str> {
+    var out List<str> = []
+    if fm == "" {
+        return out
+    }
+    var lines = fm.split("\n")
+    var collecting bool = false
+    var done bool = false
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        if !done {
+            var raw str = lines[i]
+            var line str = raw.trim()
+            if collecting {
+                if line.starts_with("-") {
+                    var ip = util.split_once(line, "-")
+                    if ip.len() == 2 {
+                        var item str = b_unquote_yaml(ip[1])
+                        out = b_list_push_unique(out, item)
+                    }
+                } else {
+                    collecting = false
+                    done = true
+                }
+            } else {
+                var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+                if !nested && !line.starts_with("#") && line.starts_with(khead) {
+                    var vp = util.split_once(line, khead)
+                    if vp.len() == 2 {
+                        var val str = vp[1].trim()
+                        if val == "" {
+                            collecting = true
+                        } else {
+                            if val.starts_with("[") && val.ends_with("]") {
+                                var inner str = val.slice(1, val.len() - 1)
+                                var fparts = inner.split(",")
+                                var fi int = 0
+                                while fi < fparts.len() {
+                                    var fraw str = fparts[fi]
+                                    var fitem str = b_unquote_yaml(fraw)
+                                    out = b_list_push_unique(out, fitem)
+                                    fi = fi + 1
+                                }
+                            } else {
+                                var single str = b_unquote_yaml(val)
+                                out = b_list_push_unique(out, single)
+                            }
+                            done = true
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn b_is_builtin_fm_key(k str) bool {
+    if k == "title" { return true }
+    if k == "status" { return true }
+    if k == "priority" { return true }
+    if k == "tags" { return true }
+    if k == "aliases" { return true }
+    if k == "updated" { return true }
+    if k == "updated_at" { return true }
+    return false
+}
+
+fn b_fm_custom_props_json(fm str) str {
+    if fm == "" {
+        return "{}"
+    }
+    var lines = fm.split("\n")
+    var sb str = ""
+    var seen List<str> = []
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if !nested && line != "" && !line.starts_with("#") && !line.starts_with("-") {
+            var vp = util.split_once(line, ":")
+            if vp.len() == 2 {
+                var k str = vp[0].trim()
+                var v str = b_unquote_yaml(vp[1])
+                if b_valid_prop_key(k) && !b_is_builtin_fm_key(k) && v != "" && !b_list_contains(seen, k) {
+                    seen.push(k)
+                    if sb != "" {
+                        sb = sb + ","
+                    }
+                    sb = sb + "\"" + b_json_esc(k) + "\":\"" + b_json_esc(v) + "\""
+                }
+            }
+        }
+        i = i + 1
+    }
+    return "{" + sb + "}"
+}
+
+fn b_strip_md_inline(line str) str {
+    var s str = line.trim()
+    // Strip leading blockquote / bullet / task markers
+    while s.starts_with("> ") {
+        var qp = util.split_once(s, "> ")
+        if qp.len() == 2 { s = qp[1].trim() } else { break }
+    }
+    if s.starts_with("- [ ] ") {
+        var tp1 = util.split_once(s, "- [ ] ")
+        if tp1.len() == 2 { s = tp1[1].trim() }
+    } else if s.starts_with("- [x] ") || s.starts_with("- [X] ") {
+        s = s.slice(6, s.len()).trim()
+    } else if s.starts_with("- ") {
+        var lp = util.split_once(s, "- ")
+        if lp.len() == 2 { s = lp[1].trim() }
+    } else if s.starts_with("* ") {
+        var sp = util.split_once(s, "* ")
+        if sp.len() == 2 { s = sp[1].trim() }
+    }
+    // Simplify [[target|alias]] or [[target]] by removing brackets
+    s = s.replace("[[", "")
+    s = s.replace("]]", "")
+    s = s.replace("**", "")
+    s = s.replace("__", "")
+    s = s.replace("`", "")
+    return s.trim()
+}
+
+fn b_first_h1(body str) str {
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        if line.starts_with("```") || line.starts_with("~~~") {
+            in_fence = !in_fence
+        } else if !in_fence {
+            if line.starts_with("# ") {
+                var hp = util.split_once(line, "# ")
+                if hp.len() == 2 {
+                    var h str = b_strip_md_inline(hp[1])
+                    if h != "" {
+                        return h
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn b_excerpt(body str) str {
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var out str = ""
+    var picked int = 0
+    var i int = 0
+    while i < lines.len() && picked < 2 {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        if line.starts_with("```") || line.starts_with("~~~") {
+            in_fence = !in_fence
+        } else if !in_fence {
+            var skip bool = false
+            if line == "" { skip = true }
+            if line.starts_with("#") { skip = true }
+            if line == "---" || line == "***" || line == "___" { skip = true }
+            if line.starts_with("<!--") || line.starts_with("![") { skip = true }
+            if !skip {
+                var clean str = b_strip_md_inline(line)
+                if clean != "" {
+                    if out != "" {
+                        out = out + " "
+                    }
+                    out = out + clean
+                    picked = picked + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn b_folder_of(rel str) str {
+    var d str = cat_dir_of(rel)
+    if d.ends_with("/") {
+        return d.slice(0, d.len() - 1)
+    }
+    return d
+}
+
+fn b_item_json(rel str, fmt str, full str, ver str, raw str) str {
+    var sp = b_split_doc(raw)
+    var has_fm bool = sp[1] == "1"
+    var fm str = sp[3]
+    var body str = sp[5]
+
+    var stem str = doc_stem_of(rel)
+    var folder str = b_folder_of(rel)
+    var fm_title str = b_fm_scalar(fm, "title")
+    var title str = fm_title
+    if title == "" {
+        title = b_first_h1(body)
+    }
+    if title == "" {
+        title = stem
+    }
+    var status str = b_fm_scalar(fm, "status")
+    var priority str = b_fm_scalar(fm, "priority")
+    var tags = b_fm_list(fm, "tags")
+    var aliases = b_fm_list(fm, "aliases")
+    var updated str = b_fm_scalar(fm, "updated")
+    if updated == "" {
+        updated = b_fm_scalar(fm, "updated_at")
+    }
+    var custom_json str = b_fm_custom_props_json(fm)
+    var excerpt str = b_excerpt(body)
+    var sz int = fs.size(full)
+    if sz < 0 { sz = 0 }
+    var mt int = fs.mtime(full)
+
+    var out str = "{"
+    out = out + "\"path\":\"" + b_json_esc(rel) + "\""
+    out = out + ",\"folder\":\"" + b_json_esc(folder) + "\""
+    out = out + ",\"fmt\":\"" + b_json_esc(fmt) + "\""
+    out = out + ",\"size\":" + sz.str()
+    out = out + ",\"mtime\":" + mt.str()
+    out = out + ",\"expected_version\":\"" + b_json_esc(ver) + "\""
+    out = out + ",\"has_frontmatter\":" + b_bool_str(has_fm)
+    out = out + ",\"title\":\"" + b_json_esc(title) + "\""
+    out = out + ",\"fm_title\":\"" + b_json_esc(fm_title) + "\""
+    out = out + ",\"stem\":\"" + b_json_esc(stem) + "\""
+    out = out + ",\"status\":\"" + b_json_esc(status) + "\""
+    out = out + ",\"priority\":\"" + b_json_esc(priority) + "\""
+    out = out + ",\"tags\":" + b_json_str_arr(tags)
+    out = out + ",\"aliases\":" + b_json_str_arr(aliases)
+    out = out + ",\"updated\":\"" + b_json_esc(updated) + "\""
+    out = out + ",\"custom_props\":" + custom_json
+    out = out + ",\"excerpt\":\"" + b_json_esc(excerpt) + "\""
+    out = out + "}"
+    return out
+}
+
+/// GET /api/base_query — pure read-only scan of workspace .md/.ad documents.
+pub fn base_query_impl() str {
+    var ws str = wsys.root_dir()
+    var tj str = fs.tree(ws, 8)
+    var pages List<DocPage> = collect_documents_in_tree(tj)
+
+    var items_sb str = ""
+    var folders List<str> = []
+    var statuses List<str> = []
+    var all_tags List<str> = []
+    var count int = 0
+
+    var i int = 0
+    while i < pages.len() {
+        var pg = pages[i]
+        var rel str = pg.rel
+        var fmt str = pg.fmt
+        var full str = wsys.resolve_path(rel)
+        var raw_env str = fs.versioned_read(full)
+        var pf = b_split_env(raw_env)
+        var st str = pf[0]
+        if st == "ok" {
+            var ver str = pf[1]
+            var content str = pf[3]
+            var item_j str = b_item_json(rel, fmt, full, ver, content)
+            if items_sb != "" {
+                items_sb = items_sb + ","
+            }
+            items_sb = items_sb + item_j
+            count = count + 1
+
+            var fld str = b_folder_of(rel)
+            if fld != "" {
+                folders = b_list_push_unique(folders, fld)
+            }
+            var sp = b_split_doc(content)
+            var fm str = sp[3]
+            var stv str = b_fm_scalar(fm, "status")
+            if stv != "" {
+                statuses = b_list_push_unique(statuses, stv)
+            }
+            var tgs = b_fm_list(fm, "tags")
+            var ti int = 0
+            while ti < tgs.len() {
+                var tg str = tgs[ti]
+                all_tags = b_list_push_unique(all_tags, tg)
+                ti = ti + 1
+            }
+        }
+        i = i + 1
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"workspace\":\"" + b_json_esc(ws) + "\""
+    out = out + ",\"count\":" + count.str()
+    out = out + ",\"folders\":" + b_json_str_arr(folders)
+    out = out + ",\"statuses\":" + b_json_str_arr(statuses)
+    out = out + ",\"tags\":" + b_json_str_arr(all_tags)
+    out = out + ",\"items\":[" + items_sb + "]}"
+    return out
+}
+
+fn b_yaml_needs_quote(s str) bool {
+    if s == "" { return false }
+    if s.starts_with(" ") || s.ends_with(" ") { return true }
+    if s.contains(": ") || s.contains(" #") || s.ends_with(":") { return true }
+    if s.starts_with("\"") || s.starts_with("'") || s.starts_with("[") || s.starts_with("{") { return true }
+    if s.starts_with("#") || s.starts_with("-") || s.starts_with("?") || s.starts_with(":") { return true }
+    if s.starts_with("*") || s.starts_with("&") || s.starts_with("!") || s.starts_with("|") { return true }
+    if s.starts_with(">") || s.starts_with("%") || s.starts_with("@") || s.starts_with("`") { return true }
+    var low str = s.lower()
+    if low == "true" || low == "false" || low == "null" || low == "~" { return true }
+    return false
+}
+
+fn b_yaml_scalar(raw str) str {
+    var s str = raw.replace("\r", " ")
+    s = s.replace("\n", " ")
+    s = s.trim()
+    if s == "" {
+        return ""
+    }
+    if b_yaml_needs_quote(s) {
+        var esc str = s.replace("\\", "\\\\")
+        esc = esc.replace("\"", "\\\"")
+        return "\"" + esc + "\""
+    }
+    return s
+}
+
+fn b_parse_list_value(raw str) List<str> {
+    var out List<str> = []
+    var t str = raw.trim()
+    if t == "" {
+        return out
+    }
+    if t.starts_with("[") && t.ends_with("]") {
+        var inner str = t.slice(1, t.len() - 1).trim()
+        if inner == "" {
+            return out
+        }
+        var parts = inner.split(",")
+        var i int = 0
+        while i < parts.len() {
+            var p str = parts[i]
+            var item str = b_unquote_yaml(p).replace("\r", "").replace("\n", "").trim()
+            out = b_list_push_unique(out, item)
+            i = i + 1
+        }
+        return out
+    }
+    // Support newline or comma separated lists
+    var normalized str = t.replace("\r\n", "\n").replace("\n", ",")
+    var cparts = normalized.split(",")
+    var ci int = 0
+    while ci < cparts.len() {
+        var cp str = cparts[ci]
+        var item2 str = b_unquote_yaml(cp).trim()
+        out = b_list_push_unique(out, item2)
+        ci = ci + 1
+    }
+    return out
+}
+
+/// Replaces or deletes a scalar key inside fm_inner while leaving all comments,
+/// blank lines, unrelated keys, and line endings untouched byte-for-byte.
+fn b_fm_set_scalar(fm str, key str, value str, cr bool) str {
+    var lines = fm.split("\n")
+    var khead str = key + ":"
+    var crs str = ""
+    if cr { crs = "\r" }
+    var v_fmt str = b_yaml_scalar(value)
+    var out str = ""
+    var done bool = false
+    var skipping bool = false
+    var ln int = lines.len()
+    var i int = 0
+    while i < ln {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var emit bool = true
+        if i == ln - 1 && raw == "" {
+            emit = false
+        }
+        if skipping {
+            if line.starts_with("-") {
+                emit = false
+            } else {
+                skipping = false
+            }
+        }
+        if !done && emit {
+            var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+            if !nested && !line.starts_with("#") && line.starts_with(khead) {
+                var vp = util.split_once(line, khead)
+                var old_val str = ""
+                if vp.len() == 2 {
+                    old_val = vp[1].trim()
+                }
+                done = true
+                emit = false
+                if old_val == "" {
+                    skipping = true
+                }
+                if v_fmt != "" {
+                    out = out + key + ": " + v_fmt + crs + "\n"
+                }
+            }
+        }
+        if emit {
+            out = out + raw + "\n"
+        }
+        i = i + 1
+    }
+    if !done && v_fmt != "" {
+        out = out + key + ": " + v_fmt + crs + "\n"
+    }
+    return out
+}
+
+/// Replaces or deletes a list key (tags/aliases) inside fm_inner while leaving all comments,
+/// blank lines, unrelated keys, and line endings untouched byte-for-byte.
+fn b_fm_set_list(fm str, key str, items List<str>, cr bool) str {
+    var lines = fm.split("\n")
+    var khead str = key + ":"
+    var crs str = ""
+    if cr { crs = "\r" }
+    var out str = ""
+    var done bool = false
+    var skipping bool = false
+    var ln int = lines.len()
+    var i int = 0
+    while i < ln {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var emit bool = true
+        if i == ln - 1 && raw == "" {
+            emit = false
+        }
+        if skipping {
+            if line.starts_with("-") {
+                emit = false
+            } else {
+                skipping = false
+            }
+        }
+        if !done && emit {
+            var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+            if !nested && !line.starts_with("#") && line.starts_with(khead) {
+                var vp = util.split_once(line, khead)
+                var old_val str = ""
+                if vp.len() == 2 {
+                    old_val = vp[1].trim()
+                }
+                done = true
+                emit = false
+                if old_val == "" {
+                    skipping = true
+                }
+                if items.len() > 0 {
+                    out = out + key + ":" + crs + "\n"
+                    var k int = 0
+                    while k < items.len() {
+                        var it str = items[k]
+                        out = out + "  - " + b_yaml_scalar(it) + crs + "\n"
+                        k = k + 1
+                    }
+                }
+            }
+        }
+        if emit {
+            out = out + raw + "\n"
+        }
+        i = i + 1
+    }
+    if !done && items.len() > 0 {
+        out = out + key + ":" + crs + "\n"
+        var k2 int = 0
+        while k2 < items.len() {
+            var it2 str = items[k2]
+            out = out + "  - " + b_yaml_scalar(it2) + crs + "\n"
+            k2 = k2 + 1
+        }
+    }
+    return out
+}
+
+fn b_patch_text(raw str, key str, value str) str {
+    var sp = b_split_doc(raw)
+    var bom str = sp[0]
+    var has_fm bool = sp[1] == "1"
+    var open_delim str = sp[2]
+    var fm_inner str = sp[3]
+    var close_delim str = sp[4]
+    var body_exact str = sp[5]
+
+    var is_list bool = (key == "tags" || key == "aliases")
+    var cr bool = false
+    if has_fm {
+        cr = open_delim.contains("\r\n") || fm_inner.contains("\r\n") || close_delim.contains("\r\n")
+    } else {
+        cr = body_exact.contains("\r\n")
+    }
+
+    if has_fm {
+        var next_fm str = ""
+        if is_list {
+            var items = b_parse_list_value(value)
+            next_fm = b_fm_set_list(fm_inner, key, items, cr)
+        } else {
+            next_fm = b_fm_set_scalar(fm_inner, key, value, cr)
+        }
+        return bom + open_delim + next_fm + close_delim + body_exact
+    }
+
+    // No frontmatter yet: if clearing a property, no-op (keep file untouched)
+    var new_fm str = ""
+    if is_list {
+        var items2 = b_parse_list_value(value)
+        if items2.len() == 0 {
+            return raw
+        }
+        new_fm = b_fm_set_list("", key, items2, cr)
+    } else {
+        var v2 str = b_yaml_scalar(value)
+        if v2 == "" {
+            return raw
+        }
+        new_fm = b_fm_set_scalar("", key, value, cr)
+    }
+    var eol str = "\n"
+    if cr { eol = "\r\n" }
+    return bom + "---" + eol + new_fm + "---" + eol + body_exact
+}
+
+fn b_err_json(status str, msg str, cur_ver str) str {
+    var out str = "{\"ok\":false,\"status\":\"" + b_json_esc(status) + "\",\"error\":\"" + b_json_esc(msg) + "\""
+    if cur_ver != "" {
+        out = out + ",\"current_version\":\"" + b_json_esc(cur_ver) + "\""
+    }
+    return out + "}"
+}
+
+/// POST /api/base_patch_prop — lossless [0, fmEnd) frontmatter property patch with PLAN-044 version guard.
+pub fn base_patch_prop_impl(path str, expected_version str, key str, value str) str {
+    var norm str = b_validate_rel_path(path)
+    if norm == "" {
+        return b_err_json("invalid-path", "路径无效或超出工作区文档范围", "")
+    }
+    var k str = key.trim()
+    if !b_valid_prop_key(k) {
+        return b_err_json("invalid-key", "属性名不合法", "")
+    }
+    var exp str = expected_version.trim()
+    if exp == "" {
+        return b_err_json("conflict", "缺少版本标识 expected_version，拒绝写盘", "")
+    }
+    var vchk str = b_verify_target_file(norm)
+    if vchk == "not-found" {
+        return b_err_json("not-found", "目标文档不存在", "")
+    }
+    if vchk != "ok" {
+        return b_err_json("out-of-scope", "拒绝访问符号链接或工作区外路径", "")
+    }
+
+    var full str = wsys.resolve_path(norm)
+    var cur_env str = fs.versioned_read(full)
+    var cur = b_split_env(cur_env)
+    var cur_st str = cur[0]
+    if cur_st == "not-found" {
+        return b_err_json("not-found", "目标文档不存在", "")
+    }
+    if cur_st == "undecodable" {
+        return b_err_json("undecodable", "目标文档不是合法 UTF-8 文本，拒绝写盘", "")
+    }
+    if cur_st != "ok" {
+        return b_err_json("read-failed", "读取目标文档失败", "")
+    }
+    var cur_ver str = cur[1]
+    var cur_raw str = cur[3]
+    if cur_ver != exp {
+        return b_err_json("conflict", "文件磁盘版本已变化（expected_version 不匹配），已拒绝写盘", cur_ver)
+    }
+
+    var patched str = b_patch_text(cur_raw, k, value)
+    var fmt str = doc_ext_of(norm)
+    if patched == cur_raw {
+        var item_same str = b_item_json(norm, fmt, full, cur_ver, cur_raw)
+        var out_same str = "{\"ok\":true,\"status\":\"no-change\",\"path\":\"" + b_json_esc(norm) + "\""
+        out_same = out_same + ",\"expected_version\":\"" + b_json_esc(cur_ver) + "\""
+        out_same = out_same + ",\"content\":\"" + b_json_esc(cur_raw) + "\""
+        out_same = out_same + ",\"item\":" + item_same + "}"
+        return out_same
+    }
+
+    var w_env str = write_source_versioned_impl(norm, exp, patched, "replace")
+    var wp = b_split_env(w_env)
+    var w_st str = wp[0]
+    var w_ver str = wp[1]
+    var w_note str = wp[2]
+    if w_st == "history-warn" {
+        // Fallback only if history store itself failed; version already matched
+        w_env = write_source_versioned_impl(norm, exp, patched, "replace-no-history")
+        wp = b_split_env(w_env)
+        w_st = wp[0]
+        w_ver = wp[1]
+        w_note = wp[2]
+    }
+    if w_st == "saved" || w_st == "no-change" {
+        var final_ver str = w_ver
+        if final_ver == "" {
+            var rb = b_split_env(fs.versioned_read(full))
+            final_ver = rb[1]
+        }
+        var item_new str = b_item_json(norm, fmt, full, final_ver, patched)
+        var out_ok str = "{\"ok\":true,\"status\":\"" + b_json_esc(w_st) + "\",\"path\":\"" + b_json_esc(norm) + "\""
+        out_ok = out_ok + ",\"expected_version\":\"" + b_json_esc(final_ver) + "\""
+        out_ok = out_ok + ",\"note\":\"" + b_json_esc(w_note) + "\""
+        out_ok = out_ok + ",\"content\":\"" + b_json_esc(patched) + "\""
+        out_ok = out_ok + ",\"item\":" + item_new + "}"
+        return out_ok
+    }
+    if w_st == "conflict" || w_st == "conflict-binary" || w_st == "conflict-unknown" {
+        return b_err_json("conflict", "写入前检测到磁盘并发修改，已拒绝写盘", w_ver)
+    }
+    return b_err_json(w_st, "原子保存失败：" + w_note, w_ver)
+}
+
+// ---- Isolated AutoBase View Preferences (<user_data_dir>/base-views.json) ----
+
+fn bv_file_path() str {
+    var ov str = Env.get("AUTO_JADE_BASE_VIEWS_PATH").trim()
+    if ov != "" {
+        return ov
+    }
+    var base str = wsys.user_data_dir()
+    if base == "" {
+        return ""
+    }
+    return base + "/base-views.json"
+}
+
+fn bv_parent_dir(p str) str {
+    var norm str = p.replace("\\", "/")
+    var segs = norm.split("/")
+    if segs.len() < 2 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        if i > 0 { out = out + "/" }
+        var seg str = segs[i]
+        out = out + seg
+        i = i + 1
+    }
+    return out
+}
+
+fn bv_is_ws(ch str) bool {
+    if ch == " " { return true }
+    if ch == "\t" { return true }
+    if ch == "\n" { return true }
+    if ch == "\r" { return true }
+    return false
+}
+
+fn bv_validate_json_object(src str) bool {
+    var t str = src.trim()
+    if t.len() < 2 { return false }
+    if !t.starts_with("{") || !t.ends_with("}") { return false }
+    var slen int = t.len()
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var brace int = 0
+    var bracket int = 0
+    var closed_root bool = false
+    while i < slen {
+        var ch str = t.slice(i, i + 1)
+        if closed_root { return false }
+        if in_str {
+            if esc { esc = false }
+            else if ch == "\\" { esc = true }
+            else if ch == "\"" { in_str = false }
+        } else {
+            if ch == "\"" { in_str = true }
+            else if ch == "{" { brace = brace + 1 }
+            else if ch == "}" {
+                brace = brace - 1
+                if brace < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            }
+            else if ch == "[" { bracket = bracket + 1 }
+            else if ch == "]" {
+                bracket = bracket - 1
+                if bracket < 0 { return false }
+            }
+        }
+        i = i + 1
+    }
+    if in_str || brace != 0 || bracket != 0 { return false }
+    return true
+}
+
+fn bv_extract_raw_field(src str, key str) str {
+    var needle str = "\"" + key + "\""
+    var nlen int = needle.len()
+    var slen int = src.len()
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var depth int = 0
+    while i < slen {
+        var ch str = src.slice(i, i + 1)
+        if in_str {
+            if esc { esc = false }
+            else if ch == "\\" { esc = true }
+            else if ch == "\"" { in_str = false }
+            i = i + 1
+        } else {
+            if ch == "{" { depth = depth + 1; i = i + 1 }
+            else if ch == "}" { depth = depth - 1; i = i + 1 }
+            else if ch == "\"" {
+                if depth == 1 && i + nlen <= slen && src.slice(i, i + nlen) == needle {
+                    var j int = i + nlen
+                    while j < slen && bv_is_ws(src.slice(j, j + 1)) { j = j + 1 }
+                    if j < slen && src.slice(j, j + 1) == ":" {
+                        j = j + 1
+                        while j < slen && bv_is_ws(src.slice(j, j + 1)) { j = j + 1 }
+                        var vstart int = j
+                        var vin_str bool = false
+                        var vesc bool = false
+                        var vdepth int = 0
+                        while j < slen {
+                            var vc str = src.slice(j, j + 1)
+                            if vin_str {
+                                if vesc { vesc = false }
+                                else if vc == "\\" { vesc = true }
+                                else if vc == "\"" { vin_str = false }
+                                j = j + 1
+                            } else {
+                                if vc == "\"" { vin_str = true; j = j + 1 }
+                                else if vc == "{" || vc == "[" { vdepth = vdepth + 1; j = j + 1 }
+                                else if vc == "}" || vc == "]" {
+                                    if vdepth == 0 { break }
+                                    vdepth = vdepth - 1
+                                    j = j + 1
+                                } else if vc == "," && vdepth == 0 {
+                                    break
+                                } else {
+                                    j = j + 1
+                                }
+                            }
+                        }
+                        return src.slice(vstart, j).trim()
+                    }
+                }
+                in_str = true
+                i = i + 1
+            } else {
+                i = i + 1
+            }
+        }
+    }
+    return ""
+}
+
+fn bv_unquote(raw str) str {
+    var t str = raw.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+        var inner str = t.slice(1, t.len() - 1)
+        inner = inner.replace("\\\"", "\"")
+        inner = inner.replace("\\\\", "\\")
+        inner = inner.replace("\\n", "\n")
+        inner = inner.replace("\\r", "\r")
+        inner = inner.replace("\\t", "\t")
+        return inner
+    }
+    return ""
+}
+
+fn bv_norm_view_mode(m str) str {
+    if m == "table" { return "table" }
+    if m == "kanban" { return "kanban" }
+    if m == "gallery" { return "gallery" }
+    return "table"
+}
+
+fn bv_norm_sort_by(s str) str {
+    if s == "title" { return "title" }
+    if s == "status" { return "status" }
+    if s == "priority" { return "priority" }
+    if s == "folder" { return "folder" }
+    if s == "fmt" { return "fmt" }
+    if s == "updated" { return "updated" }
+    if s == "size" { return "size" }
+    return "title"
+}
+
+fn bv_norm_sort_dir(d str) str {
+    if d == "desc" { return "desc" }
+    return "asc"
+}
+
+fn bv_response_json(ok bool, source str, corrupt bool, diag str, pf str, view_mode str, folder str, status str, tag str, search str, sort_by str, sort_dir str) str {
+    var out str = "{\"ok\":" + b_bool_str(ok) + ",\"version\":1"
+    out = out + ",\"source\":\"" + b_json_esc(source) + "\""
+    out = out + ",\"corrupt\":" + b_bool_str(corrupt)
+    out = out + ",\"diagnostic\":\"" + b_json_esc(diag) + "\""
+    out = out + ",\"path\":\"" + b_json_esc(pf) + "\""
+    out = out + ",\"view_mode\":\"" + b_json_esc(view_mode) + "\""
+    out = out + ",\"folder\":\"" + b_json_esc(folder) + "\""
+    out = out + ",\"status\":\"" + b_json_esc(status) + "\""
+    out = out + ",\"tag\":\"" + b_json_esc(tag) + "\""
+    out = out + ",\"search\":\"" + b_json_esc(search) + "\""
+    out = out + ",\"sort_by\":\"" + b_json_esc(sort_by) + "\""
+    out = out + ",\"sort_dir\":\"" + b_json_esc(sort_dir) + "\"}"
+    return out
+}
+
+/// GET /api/base_views_get — read-only load of isolated AutoBase view preferences.
+pub fn base_views_get_impl() str {
+    var pf str = bv_file_path()
+    if pf == "" || !File.exists(pf) {
+        return bv_response_json(true, "default", false, "", pf, "table", "", "", "", "", "title", "asc")
+    }
+    var raw str = File.read_text(pf)
+    if !bv_validate_json_object(raw) {
+        return bv_response_json(true, "fallback-corrupt", true, "AutoBase 视图配置已损坏或截断，已安全回退默认视图（文档未受影响）", pf, "table", "", "", "", "", "title", "asc")
+    }
+    var ver_raw str = bv_extract_raw_field(raw, "version")
+    if ver_raw != "1" {
+        return bv_response_json(true, "fallback-corrupt", true, "AutoBase 视图配置版本不受支持，已安全回退默认视图", pf, "table", "", "", "", "", "title", "asc")
+    }
+    var vm str = bv_norm_view_mode(bv_unquote(bv_extract_raw_field(raw, "view_mode")))
+    var fld str = bv_unquote(bv_extract_raw_field(raw, "folder"))
+    var st str = bv_unquote(bv_extract_raw_field(raw, "status"))
+    var tg str = bv_unquote(bv_extract_raw_field(raw, "tag"))
+    var sr str = bv_unquote(bv_extract_raw_field(raw, "search"))
+    var sb str = bv_norm_sort_by(bv_unquote(bv_extract_raw_field(raw, "sort_by")))
+    var sd str = bv_norm_sort_dir(bv_unquote(bv_extract_raw_field(raw, "sort_dir")))
+    return bv_response_json(true, "disk", false, "", pf, vm, fld, st, tg, sr, sb, sd)
+}
+
+/// POST /api/base_views_set — write isolated AutoBase view preferences to <user_data_dir>/base-views.json.
+pub fn base_views_set_impl(view_mode str, folder str, status str, tag str, search str, sort_by str, sort_dir str) str {
+    var pf str = bv_file_path()
+    var vm str = bv_norm_view_mode(view_mode.trim())
+    var fld str = folder.trim()
+    var st str = status.trim()
+    var tg str = tag.trim()
+    var sr str = search
+    var sb str = bv_norm_sort_by(sort_by.trim())
+    var sd str = bv_norm_sort_dir(sort_dir.trim())
+    if pf == "" {
+        return bv_response_json(false, "error", false, "无法定位用户数据目录", "", vm, fld, st, tg, sr, sb, sd)
+    }
+    var parent str = bv_parent_dir(pf)
+    if parent != "" && !File.is_dir(parent) {
+        fs.mkdir_all(parent)
+    }
+    var disk_json str = "{\n"
+    disk_json = disk_json + "  \"version\": 1,\n"
+    disk_json = disk_json + "  \"view_mode\": \"" + b_json_esc(vm) + "\",\n"
+    disk_json = disk_json + "  \"folder\": \"" + b_json_esc(fld) + "\",\n"
+    disk_json = disk_json + "  \"status\": \"" + b_json_esc(st) + "\",\n"
+    disk_json = disk_json + "  \"tag\": \"" + b_json_esc(tg) + "\",\n"
+    disk_json = disk_json + "  \"search\": \"" + b_json_esc(sr) + "\",\n"
+    disk_json = disk_json + "  \"sort_by\": \"" + b_json_esc(sb) + "\",\n"
+    disk_json = disk_json + "  \"sort_dir\": \"" + b_json_esc(sd) + "\"\n"
+    disk_json = disk_json + "}\n"
+    File.write_text(pf, disk_json)
+    if !File.exists(pf) {
+        return bv_response_json(false, "error", false, "写入 AutoBase 视图配置失败", pf, vm, fld, st, tg, sr, sb, sd)
+    }
+    return bv_response_json(true, "saved", false, "", pf, vm, fld, st, tg, sr, sb, sd)
+}

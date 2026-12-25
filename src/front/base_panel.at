@@ -1,0 +1,51 @@
+// base_panel.at — PLAN-063 AutoBase Local Editable Database Views (Table / Kanban / Gallery).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape returns focus
+// cleanly to .cm-content. Interactive Table, Kanban drag-and-drop, Gallery cards, filters,
+// dirty-tab writeback guard, and isolated view persistence are driven by scripts/autobase-client.ts.
+
+use editor_store: EditorStore
+
+widget BaseOverlay {
+    msg {
+        Close,
+        Refresh,
+    }
+
+    view {
+        if .store.base_open {
+            col (style: "jade-base-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                // Top compact title bar matching PLAN-063 design mockup
+                row (style: "jade-base-header items-center justify-between gap-2 px-4 py-2.5 border-b border-border bg-card/95 shrink-0") {
+                    row (style: "items-center gap-2 min-w-0") {
+                        icon (name: "database", style: "h-4 w-4 text-primary shrink-0") {}
+                        text "AutoBase · 本地数据库" { style: "text-[14px] font-semibold text-foreground tracking-tight truncate" }
+                    }
+                    row (style: "items-center gap-2 shrink-0") {
+                        div (style: "jade-base-lossless-badge hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border border-emerald-500/35 bg-emerald-500/10 text-emerald-500 shrink-0") {
+                            text "仅更新 Frontmatter · 正文逐字节无损" { style: "text-[11px] font-medium" }
+                        }
+                        button (variant: "outline") {
+                            icon (name: "rotate-ccw", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                            text "刷新" { style: "text-[11px]" }
+                            onclick: .Refresh
+                            style: "jade-base-refresh h-7 px-2.5 gap-1 rounded-md border border-border bg-card hover:bg-muted text-foreground shrink-0"
+                        }
+                        button (text: "×", variant: "ghost") {
+                            onclick: .Close
+                            style: "jade-base-close h-7 w-7 px-0 text-[16px] text-muted-foreground hover:text-foreground hover:bg-muted/70 rounded-md shrink-0"
+                        }
+                    }
+                }
+
+                // Dynamic AutoBase workspace (view switcher, filters, dirty guard, Table / Kanban / Gallery)
+                div (style: "jade-base-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-background") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.BaseClose() }
+        .Refresh -> { store.BaseBumpRefresh() }
+    }
+}

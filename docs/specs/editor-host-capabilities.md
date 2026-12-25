@@ -268,6 +268,22 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在无头 Chromium + 编译 Rust 后端环境完成全链验证（2 案 61/61 断言 + 200 节点布局基准 + 3 张明暗视觉截图）与 PLAN-060/061 回归；原生 AV 桌面窗口（Iced）的 Canvas 图谱渲染留待后续独立计划评估。
 
+### 1.18 AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊）与独立视图持久化（PLAN-063 · SD-01）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{base,api}.at`、`src/front/{base_panel,editor_store,pkm_util,app}.at`、`scripts/{autobase-client.ts,regen-vue.mjs}`。
+> 证据：`tests/default-editor/063/`（`node scripts/editor-check.mjs --plan 063`，2 案 88/88 断言：`063-v01` 60/60 断言 `248 ms`，`063-v02` 28/28 断言 `5728 ms`，全案 `wallMs <= 10s`）、PLAN-062/061 回归及明暗视觉截图 `/home/zpm/autostack/plan-artifacts/plan-063/`。
+
+| 能力 | Vue 轨（`BaseOverlay` / `autobase.ts` / `EditorStore`） | 后端契约（`src/back/base.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| 三视图一键切换与全局入口（`.jade-base-overlay`） | 左侧 Ribbon「数据库」图标（`.jade-ribbon-base`）、`Ctrl+Shift+K`、视图菜单「AutoBase 数据库」与 `Ctrl+Shift+P`「打开 AutoBase 数据库」唤起主区浮层（不卸载底层编辑器；顶部含「仅更新 Frontmatter · 正文逐字节无损」徽章与刷新/关闭钮）；`Escape` 优先取消内联编辑表单，否则关闭浮层并归还焦点至 `.cm-content` | `GET /api/base_query` 纯只读扫描工作区 `.md`/`.ad`（复用 `document_catalog` 同源目录遍历，自动排除 `.trash`/`.auto-jade`/点目录），提取 `path`/`folder`/`fmt`/`size`/`mtime`/`expected_version`/`title`（YAML `title`→首 H1→stem）/`status`/`priority`/`tags`/`aliases`/`updated`/`custom_props`/`excerpt` | 查询阶段严格零写盘；零外部联网 |
+| 表格视图原地编辑与多维筛选排序（`.jade-base-table`） | 含 `标题`（点击打开 + 铅笔内联改 `title`）、`状态`（彩色胶囊下拉）、`优先级`（`P0`/`P1`/`P2`/`无`）、`标签`（胶囊增删）、`目录`、`格式`、`操作`；支持目录/状态/标签/关键字筛选与点击列头切换升降序；编辑即携带 `expected_version` 调 `/api/base_patch_prop` | `POST /api/base_patch_prop` 校验工作区路径边界与 PLAN-044 `expected_version`，仅改写 `[0, fmEnd)` YAML Frontmatter（正文 100% 逐字节恒等），经 `write_source_versioned_impl` 原子落盘 | 打开且未保存脏标签由前端守卫直接拒绝写回（零写盘）；打开且干净标签自动经 `BaseSyncCleanTab` 同步缓冲与 `disk_version` 不串脏 |
+| 看板拖拽换列与列内排他新建（`.jade-base-kanban`） | 按 `status` 分组（`待办`、`进行中`、`已完成` + 自动收纳工作区自定义状态 + `未分类`）；支持 HTML5 拖拽（`draggable`/`dragstart`/`dragover`/`drop`）跨列写回 `status` 与卡片快捷状态下拉；每列底部 `+ 新建文档` 经 PLAN-044 `write_source_versioned(..., "create")` 排他建档并预填列 `status` 与当前筛选标签 | 拖拽写回走 `/api/base_patch_prop`；排他建档复用 `/api/write_source_versioned`（`mode = "create"`，同名已存在拒绝覆盖） | 拖拽跨列正文逐字节恒等；同名不覆盖 |
+| 画廊视觉卡片视图（`.jade-base-gallery`） | 响应式卡片网格展示状态色带、状态/优先级胶囊、标题、两行正文摘要、标签胶囊与目录路径，点击卡片关闭浮层并打开对应文档 | 复用 `/api/base_query` 内存数据 | 零写盘 |
+| 独立视图配置持久化与损坏回退 | 视图模式（`table`/`kanban`/`gallery`）、目录/状态/标签/搜索筛选及排序字段/方向随操作持久化并在刷新/重开后恢复 | `GET/POST /api/base_views_{get,set}` 独占写入 `<user_data_dir>/base-views.json`（缺失纯读返默认零建档；JSON 损坏/截断安全回退默认并附诊断标记） | 严格与用户文档目录、`.auto-jade/` 隔离，零文档目录污染 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的看板拖拽视图留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

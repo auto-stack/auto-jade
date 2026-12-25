@@ -34,6 +34,7 @@ use outline_panel: OutlinePanel
 use publish_panel: PublishPanel
 use jade_editor_brick: JadeEditorBrickBar
 use graph_panel: GraphGlobalOverlay, GraphLocalPanel
+use base_panel: BaseOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1793,6 +1794,8 @@ widget App {
         ActPublishExport, ActPublishHandoff,
         // PLAN-062：可操作知识图谱（全局 + 局部星图）与悬空幽灵节点建页入口。
         ActGraphToggle, ActGraphOpen, ActGraphClose, ActGraphOpenDoc(str), ActGraphCreateGhost(str),
+        // PLAN-063：AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊）。
+        ActBaseToggle, ActBaseOpen, ActBaseClose, ActBaseOpenDoc(str),
     }
 
     model {
@@ -2156,6 +2159,7 @@ widget App {
         ribbon_tags_cls => ribbon_btn_cls("jade-ribbon-tags", .store.left_open && .store.left_tab == "tags")
         ribbon_trash_cls => ribbon_btn_cls("jade-ribbon-trash", .store.left_open && .store.left_tab == "trash")
         ribbon_graph_cls => ribbon_btn_cls("jade-ribbon-graph", .store.graph_open)
+        ribbon_base_cls => ribbon_btn_cls("jade-ribbon-base", .store.base_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -2253,6 +2257,8 @@ widget App {
                 checked_if: ".store.backlinks_open")
         action (id: "view.graph",      handler: .ActGraphToggle, title: "知识图谱", icon: "share-2", shortcut: "Ctrl+G",
                 checked_if: ".store.graph_open")
+        action (id: "view.base",       handler: .ActBaseToggle,  title: "AutoBase 数据库", icon: "database", shortcut: "Ctrl+Shift+K",
+                checked_if: ".store.base_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -2382,6 +2388,7 @@ widget App {
                         menubar-content {
                             menubar-item (title: "命令面板", icon: "terminal", shortcut: "Ctrl+Shift+P") { onclick: .CmdPaletteOpen }
                             menubar-checkbox-item (title: "知识图谱", icon: "share-2", checked: .store.graph_open, shortcut: "Ctrl+G") { onclick: .ActGraphToggle }
+                            menubar-checkbox-item (title: "AutoBase 数据库", icon: "database", checked: .store.base_open, shortcut: "Ctrl+Shift+K") { onclick: .ActBaseToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2497,6 +2504,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_graph_cls) {
                             icon (name: "share-2", style: "h-4 w-4") {}
                             onclick: .ActGraphToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_base_cls) {
+                            icon (name: "database", style: "h-4 w-4") {}
+                            onclick: .ActBaseToggle
                         }
                         col (style: "mt-auto items-center gap-1 w-full") {
                             button (variant: "ghost") {
@@ -3509,6 +3520,8 @@ widget App {
 
                     // —— PLAN-062 全局知识图谱浮层（Ctrl+G / Ribbon 图标 / 命令面板；不卸载编辑器，Escape 归还焦点）——
                     GraphGlobalOverlay {}
+                    // —— PLAN-063 AutoBase 本地可编辑多维数据库视图（Ctrl+Shift+K / Ribbon 数据库图标 / 命令面板）——
+                    BaseOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -9205,6 +9218,7 @@ widget App {
                 "view.publish-handoff" -> { .ActPublishHandoff() }
                 "view.graph" -> { .ActGraphOpen() }
                 "view.local-graph" -> { .ActRightTab("graph") }
+                "view.base" -> { .ActBaseOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9582,6 +9596,34 @@ widget App {
         .ActGraphCreateGhost(target str) -> {
             if target != "" {
                 .CreateClick(target)
+            }
+        }
+
+        // ---- PLAN-063: AutoBase 本地可编辑多维数据库视图 ----
+        .ActBaseToggle -> {
+            .ctx_open = false
+            .cmd_open = false
+            .ac_open = false
+            .hover_open = false
+            store.BaseToggle()
+        }
+
+        .ActBaseOpen -> {
+            .ctx_open = false
+            .cmd_open = false
+            .ac_open = false
+            .hover_open = false
+            store.BaseOpen()
+        }
+
+        .ActBaseClose -> {
+            store.BaseClose()
+        }
+
+        .ActBaseOpenDoc(path str) -> {
+            if path != "" {
+                store.BaseClose()
+                .OpenLink(path)
             }
         }
     }

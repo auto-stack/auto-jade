@@ -339,3 +339,21 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - TS 引擎与 Rust 原生内核双端统一强制校验 `expectedVersion == currentVersion`、`isByteBoundary`（拒绝落入多字节 CJK/Emoji 字符内部的偏移，返回 `cut_codepoint`）、`0 <= byteStart <= byteEnd <= byteLength`（越界返回 `out_of_range`）、围栏闭合注入与表格未转义 `|` 注入拦截，以及 `invertPatches` 逐字节往返一致性校验。
 4. **未支持复杂块安全回退边界**：
    - 原始 HTML 块（CommonMark 块级标签如 `<div>`/`<details>`/`<!--`）、YAML Frontmatter、未知扩展 `$Ext(...)`、缩进代码块及数学/Mermaid 块继续归类为 `protected`，保留 `🔒 只读保护` 卡片，任何键入、删除、复制、转换或移动均以 `protected_syntax:<kind>` 拒绝（零原文改动、零磁盘写请求），并沿用 §9 安全回退横幅与源码显式确认路径。
+
+## 12. AutoBase 属性写回 `[0, fmEnd)` 字节不变式、脏缓冲防覆写与并发冲突拒绝（PLAN-063 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/base.at`（`base_query_impl` / `base_patch_prop_impl` / `base_views_{get,set}_impl`）、`src/front/editor_store.at`（`BaseSyncCleanTab`）、`scripts/autobase-client.ts`。验证：`tests/default-editor/063/`（`063-v01` 60/60 断言、`063-v02` 28/28 断言）。
+
+1. **`[0, fmEnd)` 逐字节无损正文不变式**：
+   - `POST /api/base_patch_prop` 采用无损剖分（`b_split_doc`），仅允许在可选前导 UTF-8 BOM（`EF BB BF`）之后、闭合界符 `---` 之前的 `[0, fmEnd)` YAML Frontmatter 区间内执行单键替换/新增/删除。
+   - 文件头 UTF-8 BOM、原始行尾风格（CRLF vs LF）、Frontmatter 内全部 YAML 注释（`# ...`）与无关自定义键逐字保留；闭合界符之后的整个正文切片 `[fmEnd, len)`（含围栏代码块内的 `---`、双链 `[[...]]`、多字节 CJK 与末尾空行）**不经拆分或重组，保证 100% 逐字节恒等**。
+   - 对尚无 Frontmatter 的文档，仅在写入非空属性值时于可选 UTF-8 BOM 之后前插继承原行尾风格的 `---<eol>...<eol>---<eol>` 头部，原正文 100% 逐字节恒等；清空属性时表现为无操作（零写盘）。
+2. **工作区边界与路径安全红线**：
+   - 仅接受工作区相对 `.md`/`.ad` 路径，前置拒绝绝对路径、盘符、`.`/`..` 穿越段及 `.auto-jade`/`.trash`/点目录路径；通过 `fs.canonical` 双端规范路径恒等校验拒绝一切工作区外逃逸及符号链接间接写入；通过 `fs.versioned_read` 拒绝非合法 UTF-8 二进制文件（`status: "undecodable"`，零写盘）。
+3. **PLAN-044 版本门与并发冲突拒绝**：
+   - 每次属性写回必须携带最近读取得到的 `expected_version`（空版本一律拒绝）。服务端先读盘核验当前版本，再经 `write_source_versioned_impl(..., "replace")` 原子条件替换落盘；若磁盘版本失配或发生并发修改，一律返回 `ok: false, status: "conflict"` 并保证**零磁盘写入**。
+4. **编辑器脏标签防覆写与干净标签无脏同步**：
+   - 前端在发起 `/api/base_patch_prop` 前先检查 `EditorStore.tabs`：若目标文档已打开且 `dirty === true`，**直接拦截写回请求（零写盘）**，展示琥珀色警告横幅（`.jade-base-dirty-guard`）提示先保存并还原控件显示值。
+   - 若目标文档已打开且 `dirty === false`（干净态），属性写回成功后立即经 `store.BaseSyncCleanTab(path, content, new_version)` 同步更新内存正文、`original_body`、`disk_version` 与挂载 key，确保标签保持 `dirty === false` 且后续保存不触发陈旧版本冲突。
+5. **视图配置与用户文档目录严格隔离**：
+   - AutoBase 视图偏好仅落 `<user_data_dir>/base-views.json`（`GET /api/base_views_get` 缺失时纯读返默认零建档；JSON 损坏或截断时安全回退默认视图并附 `corrupt: true` 诊断），绝不向工作区或文档目录写入任何配置文件。

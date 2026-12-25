@@ -95,6 +95,10 @@ if (process.env.AUTO_UI_TOOL_BIN) {
 const kgSrc = path.join(repoRoot, 'scripts', 'knowledge-graph-client.ts')
 const kgDst = path.join(vueDir, 'src', 'knowledge-graph.ts')
 fs.copyFileSync(kgSrc, kgDst)
+// ②b-0b PLAN-063: AutoBase Interactive Table / Kanban / Gallery Client Engine
+const abSrc = path.join(repoRoot, 'scripts', 'autobase-client.ts')
+const abDst = path.join(vueDir, 'src', 'autobase.ts')
+fs.copyFileSync(abSrc, abDst)
 
 const vmNatives = path.join(vueDir, 'src', 'vm-natives.ts')
 fs.writeFileSync(
@@ -104,6 +108,8 @@ fs.writeFileSync(
     'import { extractDocumentOutline, resolveAnchorTargets } from "@autodown/engine/editor"',
     'import { installKnowledgeGraphBridge } from "./knowledge-graph"',
     'installKnowledgeGraphBridge()',
+    'import { installAutoBaseBridge } from "./autobase"',
+    'installAutoBaseBridge()',
     'const __consoleBuf: string[] = []',
     'globalThis.console_log = (...args: any[]) => {',
     '  const line = args.map((a) => String(a)).join(" ")',
@@ -695,6 +701,13 @@ fs.writeFileSync(
     '      app?.ActGraphToggle?.()',
     '      return',
     '    }',
+    '    // PLAN-063: Ctrl+Shift+K AutoBase Database toggle.',
+    '    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {',
+    '      e.preventDefault()',
+    '      e.stopPropagation()',
+    '      app?.ActBaseToggle?.()',
+    '      return',
+    '    }',
     '    // PLAN-060: Command Palette keyboard navigation.',
     '    if (app && Boolean(app.cmd_open?.value ?? app.cmd_open)) {',
     '      if (e.key === "ArrowDown") {',
@@ -786,6 +799,13 @@ fs.writeFileSync(
     '        e.preventDefault()',
     '        e.stopPropagation()',
     '        st.GraphClose?.()',
+    '        return',
+    '      }',
+    '      if (Boolean(st.base_open?.value ?? st.base_open)) {',
+    '        e.preventDefault()',
+    '        e.stopPropagation()',
+    '        if (__g.__autoJadeBaseEngine?.cancelInlineEditing?.()) return',
+    '        st.BaseClose?.()',
     '        return',
     '      }',
     '      const drawer = String(st.narrow_drawer?.value ?? st.narrow_drawer ?? "")',
@@ -1797,7 +1817,7 @@ console.log('[regen-vue] 补件：src/vm-natives.ts 运行期垫片（console �
   if (a.includes(plan053AppAnchor)) {
     a = a.replace(
       plan053AppAnchor,
-      `watch(() => [store.active_key, store.active_rev], () => { if (store.outline_open || store.read_mode) OutlineRefresh(); (globalThis as any).__autoJadeSyncProperties?.(); if (split_open.value && split_path.value && split_path.value === store.active_path) { split_body.value = store.active_body } }, { flush: 'post', immediate: true })\nwatch(() => [store.left_width, store.right_width, store.left_open, store.right_open, store.viewport_w, store.layout_bp, store.focus_mode], () => { (globalThis as any).__autoJadeSyncLayoutVars?.() }, { flush: 'post', immediate: true })\nwatch(() => [store.typo_readable_width, store.typo_font_size, store.typo_line_height_x100, store.typo_font_family], () => { (globalThis as any).__autoJadeSyncTypoVars?.() }, { flush: 'post', immediate: true })\nwatch(() => [store.graph_open, store.right_open, store.right_tab, store.narrow_drawer, store.active_path, store.graph_local_depth, store.graph_color_mode, store.graph_show_orphans, store.graph_show_ghosts, store.graph_show_labels, store.graph_search, store.graph_refresh_seq, dark_mode.value], () => { (globalThis as any).__autoJadeGraphEngine?.refresh?.(false) }, { flush: 'post', immediate: true })\nwatch(() => ctx_copied_path.value, (v) => { if (v) (globalThis as any).__autoJadeCopyText?.(v) })\nwatch(dark_mode, (v) => { if (!v && typeof document !== 'undefined') { const clean = () => { document.querySelectorAll('#app .jade-left-sidebar, #app .jade-narrow-drawer').forEach((el) => { const st = (el as HTMLElement).style; for (const p of Array.from(st)) { if (p.startsWith('--') && !p.startsWith('--jade-')) st.removeProperty(p) } }) }; clean(); setTimeout(clean, 10) } }, { flush: 'post' })\n;(globalThis as any).__autoJadeApp = { OutlineRefresh, OutlineApply, OutlineJump, OpenWikiLink, OpenDocLink, AnchorJumpActive, outline_rev, outline_rows, outline_stale_dropped, anc_amb_open, anc_amb_rows, dark_mode, ActToggleTheme, ActLeftToggle, ActRightToggle, ActFocusToggle, ActLayoutReset, ft_rows, ctx_open, ctx_kind, ctx_target, ctx_x, ctx_y, ctx_copied_path, CtxOpen, CtxClose, CtxFileMoveTo, ActRibbonTab, ActTypoToggle, names, tags_rows, bl_rows, ol_rows, NamesRefresh, cmd_open, cmd_q, cmd_idx, cmd_rows, CmdPaletteOpen, CmdPaletteClose, CmdPaletteEdit, CmdPaletteMove, CmdPaletteRun, CmdPaletteConfirm, ac_open, ac_mode, ac_idx, ac_rows, AcUpdate, AcMove, AcClose, AcCommit, split_open, split_path, split_body, split_mode, split_sync_scroll, ActSplitToggle, SplitClose, SplitLoad, SplitSetMode, SplitSyncToggle, hover_open, hover_title, hover_path, hover_excerpt, HoverPreviewShow, HoverPreviewHide, props_expanded, props_has_fm, props_title, props_tags, props_aliases, props_custom, PropsToggle, PropsSync, PropsTagAdd, PropsTagRemove, PropsAliasAdd, PropsAliasRemove, find_regex, FindToggleRegex, FindApplyRegexResult, ActPublishExport, ActPublishHandoff, ActModeSource, ActModeRich, ActModeRead, ActModePreview, ActGraphToggle, ActGraphOpen, ActGraphClose, ActGraphOpenDoc, ActGraphCreateGhost, OpenLink }\n` + plan053AppAnchor + '\n  ;(globalThis as any).__autoJadeSyncViewport?.();\n  ;(globalThis as any).__autoJadeSyncTypoVars?.();\n  ;(globalThis as any).__autoJadeSyncProperties?.();',
+      `watch(() => [store.active_key, store.active_rev], () => { if (store.outline_open || store.read_mode) OutlineRefresh(); (globalThis as any).__autoJadeSyncProperties?.(); if (split_open.value && split_path.value && split_path.value === store.active_path) { split_body.value = store.active_body } }, { flush: 'post', immediate: true })\nwatch(() => [store.left_width, store.right_width, store.left_open, store.right_open, store.viewport_w, store.layout_bp, store.focus_mode], () => { (globalThis as any).__autoJadeSyncLayoutVars?.() }, { flush: 'post', immediate: true })\nwatch(() => [store.typo_readable_width, store.typo_font_size, store.typo_line_height_x100, store.typo_font_family], () => { (globalThis as any).__autoJadeSyncTypoVars?.() }, { flush: 'post', immediate: true })\nwatch(() => [store.graph_open, store.right_open, store.right_tab, store.narrow_drawer, store.active_path, store.graph_local_depth, store.graph_color_mode, store.graph_show_orphans, store.graph_show_ghosts, store.graph_show_labels, store.graph_search, store.graph_refresh_seq, dark_mode.value], () => { (globalThis as any).__autoJadeGraphEngine?.refresh?.(false) }, { flush: 'post', immediate: true })\nwatch(() => [store.base_open, store.base_refresh_seq, dark_mode.value], () => { if (store.base_open) (globalThis as any).__autoJadeBaseEngine?.refresh?.(false) }, { flush: 'post', immediate: true })\nwatch(() => ctx_copied_path.value, (v) => { if (v) (globalThis as any).__autoJadeCopyText?.(v) })\nwatch(dark_mode, (v) => { if (!v && typeof document !== 'undefined') { const clean = () => { document.querySelectorAll('#app .jade-left-sidebar, #app .jade-narrow-drawer').forEach((el) => { const st = (el as HTMLElement).style; for (const p of Array.from(st)) { if (p.startsWith('--') && !p.startsWith('--jade-')) st.removeProperty(p) } }) }; clean(); setTimeout(clean, 10) } }, { flush: 'post' })\n;(globalThis as any).__autoJadeApp = { OutlineRefresh, OutlineApply, OutlineJump, OpenWikiLink, OpenDocLink, AnchorJumpActive, outline_rev, outline_rows, outline_stale_dropped, anc_amb_open, anc_amb_rows, dark_mode, ActToggleTheme, ActLeftToggle, ActRightToggle, ActFocusToggle, ActLayoutReset, ft_rows, ctx_open, ctx_kind, ctx_target, ctx_x, ctx_y, ctx_copied_path, CtxOpen, CtxClose, CtxFileMoveTo, ActRibbonTab, ActTypoToggle, names, tags_rows, bl_rows, ol_rows, NamesRefresh, cmd_open, cmd_q, cmd_idx, cmd_rows, CmdPaletteOpen, CmdPaletteClose, CmdPaletteEdit, CmdPaletteMove, CmdPaletteRun, CmdPaletteConfirm, ac_open, ac_mode, ac_idx, ac_rows, AcUpdate, AcMove, AcClose, AcCommit, split_open, split_path, split_body, split_mode, split_sync_scroll, ActSplitToggle, SplitClose, SplitLoad, SplitSetMode, SplitSyncToggle, hover_open, hover_title, hover_path, hover_excerpt, HoverPreviewShow, HoverPreviewHide, props_expanded, props_has_fm, props_title, props_tags, props_aliases, props_custom, PropsToggle, PropsSync, PropsTagAdd, PropsTagRemove, PropsAliasAdd, PropsAliasRemove, find_regex, FindToggleRegex, FindApplyRegexResult, ActPublishExport, ActPublishHandoff, ActModeSource, ActModeRich, ActModeRead, ActModePreview, ActGraphToggle, ActGraphOpen, ActGraphClose, ActGraphOpenDoc, ActGraphCreateGhost, ActBaseToggle, ActBaseOpen, ActBaseClose, ActBaseOpenDoc, OpenLink }\n` + plan053AppAnchor + '\n  ;(globalThis as any).__autoJadeSyncViewport?.();\n  ;(globalThis as any).__autoJadeSyncTypoVars?.();\n  ;(globalThis as any).__autoJadeSyncProperties?.();',
     )
   }
   fs.writeFileSync(appVue, a)

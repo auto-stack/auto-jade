@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-063
-status: drafting
+status: execution_done
 feature_name: AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊）
 author: [codex]
 created_at: 2026-12-25T22:25:00Z
-updated_at: 2026-12-25T22:25:00Z
+updated_at: 2026-12-25T23:12:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-062]
 affects: [auto-jade]
@@ -59,11 +59,31 @@ touched_goals:
 - `063-v02-table-kanban-gallery-vue`：无头 Chromium 验证表格排序/筛选/原地编辑状态与标签、看板拖拽跨列更新磁盘并重开保持、看板内 `+ 新建文档`、画廊视图切换点击打开、脏标签防覆写提示，以及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/base.at` 与 `/api/base_{query,patch_prop,views_get,views_set}`（逐字节无损 Frontmatter 补丁 + 044 版本门）。
-- [ ] T-02（work · V-02/AC-02）实现 `src/front/base_panel.at` 与表格/看板拖拽/画廊前端视图、筛选排序与新建记录，接入 Ribbon 与 `Ctrl+Shift+P`。
-- [ ] T-03（work）补齐 `tests/default-editor/063/`、明暗截图与 SD-01/SD-02，确认 `--plan 063` 与 `--plan 061`/`062` 零回归。
+- [x] T-01（work · V-01/AC-01）实现 `src/back/base.at` 与 `/api/base_{query,patch_prop,views_get,views_set}`（逐字节无损 Frontmatter 补丁 + 044 版本门）。
+- [x] T-02（work · V-02/AC-02）实现 `src/front/base_panel.at` 与表格/看板拖拽/画廊前端视图、筛选排序与新建记录，接入 Ribbon 与 `Ctrl+Shift+P`。
+- [x] T-03（work）补齐 `tests/default-editor/063/`、明暗截图与 SD-01/SD-02，确认 `--plan 063` 与 `--plan 061`/`062` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-063-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-063`。
 
 ## 6. 复审记录
 - 2026-12-25 · `stage: new` · PLAN-063 r1 · `outcome: pass` · `next: work`。
+- 2026-12-25 · `stage: work` · PLAN-063 r1 · `outcome: execution_done` · `next: review`
+  - **工作树与分支**：`/home/zpm/autostack/.wt/jade-063/auto-jade`，分支 `plan-063-dev`，基线 `7f79d59`（上游 `auto-ui`/`auto-down`/`auto-lang` 零修改，`vendor/themes` 与 `specs.json` 零修改）。
+  - **完成任务**：T-01（`src/back/base.at` + `src/back/api.at`）、T-02（`src/front/base_panel.at` + `src/front/editor_store.at` + `src/front/pkm_util.at` + `src/front/app.at` [9630 行 < 9700] + `scripts/autobase-client.ts` + `scripts/regen-vue.mjs`）、T-03（`docs/specs/editor-host-capabilities.md` §1.18、`docs/specs/editor-safety.md` §12、`tests/default-editor/063/` 2 案与 4 张明暗视觉截图）。
+  - **构建验证**：
+    - `pnpm --filter @autodown/engine build`（`@autodown/engine` dist 新鲜度通过）
+    - `cargo build -p auto-ui-tools --bin auto-ui-tool`（通过）
+    - `AUTO_UI_TOOL_BIN=.../target/debug/auto-ui-tool node tests/default-editor/043/tools/prepare-backend.mjs`（通过，后端编译并应答 `http://127.0.0.1:9438`）
+    - `AUTO_UI_TOOL_BIN=.../target/debug/auto-ui-tool node scripts/regen-vue.mjs`（通过，`vite build` 绿）
+  - **测试实测（全部 `wallMs <= 10000 ms`）**：
+    - `AUTO_JADE_063_PORT=9637 AUTO_JADE_063_FRONT_PORT=6381 node scripts/editor-check.mjs --plan 063`：2/2 PASS
+      - `063-v01-base-backend-lossless-patch`：60/60 断言，`wallMs = 248 ms`
+      - `063-v02-table-kanban-gallery-vue`：28/28 断言，`wallMs = 5728 ms`
+    - `node scripts/editor-check.mjs --plan 062`：2/2 PASS（`062-v01` 36/36 `4484 ms`、`062-v02` 25/25 `4381 ms`）
+    - `node scripts/editor-check.mjs --plan 061`：3/3 PASS（`061-v01` 63/63 `605 ms`、`061-v02` 21/21 `6596 ms`、`061-v03` 35/35 `3096 ms`）
+  - **视觉截图验收（逐张检视并通过）**：
+    - `/home/zpm/autostack/plan-artifacts/plan-063/v01-base-table-dark.png`
+    - `/home/zpm/autostack/plan-artifacts/plan-063/v02-base-kanban-dark.png`
+    - `/home/zpm/autostack/plan-artifacts/plan-063/v02-base-kanban-light.png`
+    - `/home/zpm/autostack/plan-artifacts/plan-063/v03-base-gallery-dark.png`
+  - **待门控**：T-04 独立终审（review）与 T-05 fast-forward 合入归档（merge）。

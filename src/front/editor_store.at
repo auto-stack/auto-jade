@@ -943,6 +943,9 @@ store EditorStore {
         var graph_top_hub_deg int = 0
         var graph_local_stats str = ""
         var graph_refresh_seq int = 0
+        // —— PLAN-063: AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊） ——
+        var base_open bool = false
+        var base_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1013,6 +1016,8 @@ store EditorStore {
         GraphSetColorMode(str), GraphToggleOrphans, GraphToggleGhosts, GraphToggleLabels,
         GraphSetSearch(str), GraphSetLocalDepth(int), GraphResetView,
         GraphStatsUpdate(str, str, str, int, str), GraphBumpRefresh,
+        // PLAN-063: AutoBase local editable database views & clean-tab sync
+        BaseOpen, BaseClose, BaseToggle, BaseBumpRefresh, BaseSyncCleanTab(str, str, str),
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6489,6 +6494,7 @@ store EditorStore {
 
         .GraphOpen -> {
             .focus_mode = false
+            .base_open = false
             .graph_open = true
             .graph_refresh_seq = .graph_refresh_seq + 1
         }
@@ -6560,6 +6566,60 @@ store EditorStore {
 
         .GraphBumpRefresh -> {
             .graph_refresh_seq = .graph_refresh_seq + 1
+        }
+
+        // ---- PLAN-063: AutoBase Local Editable Database Views ----
+
+        .BaseOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = true
+            .base_refresh_seq = .base_refresh_seq + 1
+        }
+
+        .BaseClose -> {
+            if .base_open {
+                .base_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .BaseToggle -> {
+            if .base_open {
+                store.BaseClose()
+            } else {
+                store.BaseOpen()
+            }
+        }
+
+        .BaseBumpRefresh -> {
+            .base_refresh_seq = .base_refresh_seq + 1
+        }
+
+        .BaseSyncCleanTab(path_in str, body str, ver str) -> {
+            var target str = tab_ident(path_in)
+            var i int = 0
+            while i < .tabs.len() {
+                if .tabs[i].path == target {
+                    if !.tabs[i].dirty {
+                        .tabs[i].body = body
+                        .tabs[i].original_body = body
+                        .tabs[i].disk_version = ver
+                        .tabs[i].lc_review = false
+                        .tabs[i].dirty = false
+                        .tabs[i].src_rev = .tabs[i].src_rev + 1
+                        .reload_nonce = .reload_nonce + 1
+                        .tabs[i].key = .tabs[i].path + "#r" + .reload_nonce.str()
+                        if .active_path == .tabs[i].path {
+                            .active_key = .tabs[i].key
+                            .active_body = body
+                            .active_dirty = false
+                            .active_rev = .tabs[i].src_rev
+                        }
+                    }
+                }
+                i = i + 1
+            }
         }
     }
 }

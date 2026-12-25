@@ -31,6 +31,7 @@ use history: h_diff, h_list, h_pin, h_prune, h_read, h_status
 use assets: asset_read_impl, asset_inspect_target_impl, asset_insert_impl, asset_save_as_preview_impl, asset_save_as_apply_impl
 use layout_prefs: layout_prefs_get_impl, layout_prefs_set_impl, typography_prefs_set_impl, layout_prefs_reset_impl
 use publishing: pub_status_impl, pub_export_impl, pub_handoff_impl
+use base: base_query_impl, base_patch_prop_impl, base_views_get_impl, base_views_set_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -787,4 +788,34 @@ pub fn pub_export(doc_path str, doc_rev int, source_text str, base_dir str, temp
 #[api(method = "POST", path = "/api/pub_handoff")]
 pub fn pub_handoff(doc_path str, doc_rev int, dirty bool, expected_version str, template str, paper str) str {
     return pub_handoff_impl(doc_path, doc_rev, dirty, expected_version, template, paper)
+}
+
+// ---- AutoBase 本地可编辑多维数据库契约（PLAN-063；实现 src/back/base.at） ----
+
+/// 只读扫描工作区 `.md`/`.ad` 文档，返回路径、目录、格式、大小、磁盘版本与 YAML Frontmatter 字段及摘要（零写盘）。
+/// GET /api/base_query
+#[api(method = "GET", path = "/api/base_query")]
+pub fn base_query() str {
+    return base_query_impl()
+}
+
+/// 逐字节无损改写 `[0, fmEnd)` YAML Frontmatter 单属性（强制校验 expected_version 与工作区边界，经 PLAN-044 原子落盘）。
+/// POST /api/base_patch_prop
+#[api(method = "POST", path = "/api/base_patch_prop")]
+pub fn base_patch_prop(path str, expected_version str, key str, value str) str {
+    return base_patch_prop_impl(path, expected_version, key, value)
+}
+
+/// 读取独立 AutoBase 视图配置（`<user_data_dir>/base-views.json`，纯读零写盘，损坏自动回退默认）。
+/// GET /api/base_views_get
+#[api(method = "GET", path = "/api/base_views_get")]
+pub fn base_views_get() str {
+    return base_views_get_impl()
+}
+
+/// 保存独立 AutoBase 视图配置（仅写 `<user_data_dir>/base-views.json`，零文档目录污染）。
+/// POST /api/base_views_set
+#[api(method = "POST", path = "/api/base_views_set")]
+pub fn base_views_set(view_mode str, folder str, status str, tag str, search str, sort_by str, sort_dir str) str {
+    return base_views_set_impl(view_mode, folder, status, tag, search, sort_by, sort_dir)
 }

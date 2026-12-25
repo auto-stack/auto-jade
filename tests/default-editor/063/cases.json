@@ -1,0 +1,31 @@
+{
+  "plan": "063",
+  "cases": [
+    {
+      "id": "063-v01-base-backend-lossless-patch",
+      "plan": "063",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: GET /api/base_query (read-only zero writes), POST /api/base_patch_prop byte-lossless [0, fmEnd) frontmatter edits on .md & .ad with UTF-8 BOM + CRLF + YAML comments + wikilinks + fenced code blocks + trailing blank lines, prepend frontmatter on frontmatter-less doc, stale expected_version rejection (zero writes), path traversal & symlink rejection, and isolated base-views.json persistence + corrupt JSON fallback",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/063/v01-base-backend-lossless-patch.test.mjs"],
+      "expected_assertions": 26,
+      "result_file": "tests/default-editor/063/.results/063-v01-base-backend-lossless-patch.json"
+    },
+    {
+      "id": "063-v02-table-kanban-gallery-vue",
+      "plan": "063",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: AutoBase UI via Ribbon/Ctrl+Shift+K/Ctrl+Shift+P, Table sorting/filtering/inline editing (status/priority/tags), Kanban HTML5 drag-and-drop cross-column persistence & reload, Kanban + 新建文档 exclusive creation with pre-filled status, Gallery view cards & click-to-open, dirty-tab guard refusing overwrite (zero writes), clean open-tab sync (no false dirty), Escape focus return to .cm-content, and Dark/Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/063/v02-table-kanban-gallery-vue.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/063/.results/063-v02-table-kanban-gallery-vue.json"
+    }
+  ]
+}
