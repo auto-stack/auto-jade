@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-061
-status: execution_done
+status: reviewed
 feature_name: 出版能力消费口（publishing）、JadeEditor Brick 抽取与前端模块化
 author: [codex]
 created_at: 2026-12-25T20:55:00Z
-updated_at: 2026-12-25T21:55:00Z
+updated_at: 2026-12-25T22:05:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-060]
 affects: [auto-jade]
@@ -100,7 +100,7 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
 - [x] T-01（work · 核对前置 · V-01/AC-01 · 复审修复 F-01/F-03 已闭环）实现 `src/back/publishing.at` 与 `/api/pub_{status,export,handoff}` 能力消费与隔离只读快照导出/交接（附 `scripts/pub-service-bridge.mjs` 本地桥接器）。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）实现 `src/front/publish_panel.at`（`PublishExport Brick`）并接入菜单与 `Ctrl+Shift+P` 命令面板，覆盖已连接态与未安装优雅降级态。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03 · 复审修复 F-02 已闭环）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、4 张明暗视觉截图与 SD-01/SD-02。
-- [ ] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-061-review.md`。
+- [x] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-061-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-061`。
 
 ## 9. 复审记录
@@ -121,6 +121,7 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
   - 验证实测（均 `wallMs <= 10000 ms`）：
     - `PATH="/usr/lib/chatgpt/resources:$PATH" CARGO_TARGET_DIR=/home/zpm/autostack/.wt/jade-061/target AUTO_JADE_061_PORT=9617 AUTO_JADE_061_FRONT_PORT=6181 node scripts/editor-check.mjs --plan 061` → **3/3 PASS（119/119 断言）**：`061-v01-publishing-capability-backend` 63/63 (`624 ms`)、`061-v02-publish-brick-and-fallback-vue` 21/21 (`6124 ms`)、`061-v03-editor-brick-and-block-sync-vue` 35/35 (`2716 ms`)。
   - 待复审关口：T-04 复核 F-01/F-02/F-03 后进入 T-05 合并归档。
+- 2026-12-25 · `stage: review`（Round 2 独立复审）· PLAN-061 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: auto-jade@cec49d4`（只读依赖 `auto-ui@4295f38a`, `auto-down@ec81459`, `auto-lang@38a98df708` 干净零改动） · `closed: F-01, F-02, F-03` · `verified: AC-01..AC-04` · `next: merge (T-05)` · 详单见 [PLAN-061-review.md](../reviews/PLAN-061-review.md)。复跑 `--plan 061` 3/3 PASS（119/119 断言：`614 ms`/`6189 ms`/`2839 ms`）与 14/14 项 Round 2 对抗探针全绿，SD-01/SD-02 规范冻结一致，无阻断发现。
 
 ## 10. 待澄清事项
 
