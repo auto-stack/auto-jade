@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 200 页基准下有可复跑的冷开、热开和按键到可见的 P95 数据。
 
-前置为 [048](048-ime-history-and-commands.md) 与 [050](archived/050-standalone-open-and-save-as.md) 的交付回执（Wave 3 与 053、054 并行）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)移交。
+前置为 [048](archived/048-ime-history-and-commands.md) 与 [050](archived/050-standalone-open-and-save-as.md) 的交付回执（Wave 3 与 053、054 并行）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-051)移交。
 
 ## 1. 目标
 

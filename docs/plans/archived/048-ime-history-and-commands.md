@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-048
-status: reviewed
+status: archived
 feature_name: 打通中文输入、跨段选择、撤销与剪贴板命令
 author: [codex]
 created_at: 2026-12-22T08:10:17Z
-updated_at: 2026-12-25T06:10:00Z
+updated_at: 2026-12-25T06:20:00Z
 plan_revision: 2
-current_step: 4
+completion_kind: delivered
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-047]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-ui、auto-down 牵头。** 一次组合输入只提交一次，六个编辑命令可从菜单和快捷键正确操作当前选区。
 
-前置为 [047](archived/047-safe-workspace-mutations.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-048)移交。
+前置为 [047](047-safe-workspace-mutations.md) 的交付回执。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-048)移交。
 
 ## 1. 目标
 
@@ -59,7 +60,7 @@ AutoUI 原生键鼠及 IME、Vue composition、系统剪贴板和 Auto 操作绑
 
 ### 界面设计图
 
-![PLAN-048 编辑命令菜单、跨段选择与中文 IME 组合输入设计图](attachments/designs/048-edit-commands-and-ime.jpg)
+![PLAN-048 编辑命令菜单、跨段选择与中文 IME 组合输入设计图](../attachments/designs/048-edit-commands-and-ime.jpg)
 
 预编辑不改原文、dirty 或草稿，取消和失焦清除组合态，提交一次写历史。Ctrl+Z/Y 对称，跨段替换按一次撤销。源文本粘贴保持文字，剪贴板写失败不剪掉原文。Enter 续写列表及引用，空项退出，代码块不续写。弹窗输入框和只读预览不夺取正文命令。无法执行的功能明确禁用。
 
@@ -102,11 +103,15 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-jade 将六命令接到当前控件，验证跨段与剪贴板故障。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down 补续写规则，auto-lang、auto-jade 核对生成键表及两端真键。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · PLAN-048 r2（T-04 · `review_scope: final`）· `outcome: pass` · `next: merge` · 评审详单：[PLAN-048-review.md](../reviews/PLAN-048-review.md)。
+- 2026-12-25 · `stage: merge` · PLAN-048 r2 · checkpoints `prepared` / `landed` / `canonical_verified` / `archived` / `cleaned` · `outcome: pass` · 关闭回执。
+  - **受审与合入**：独立终审 [PLAN-048-review](../../reviews/PLAN-048-review.md) 通过（`reviewed_commit: 610ad96`，评审提交 `86dad0f`）；因 PLAN-050 先期合入主线，本案在工作树内零冲突变基到最新 `main`/`master`（`auto-ui` `cead509c → 2e7ba2de`，`auto-jade` `7a85b46 → 250f443 → 6b308e7`；`auto-down` 直接快进 `9805c15 → 3e3cfd2`），变基后复跑 `auto-ui-compiler`/`auto-ui-runtime` 单测与 `node scripts/editor-check.mjs --plan 048` 5/5（159/159 断言，wallMs 912/8/1733/5202/1784 ms）全部通过，随后 `--ff-only` 合入三仓主分支。
+  - **规范与归档**：SD-01 落 `docs/specs/editor-command-availability.md`，SD-02 落 `docs/specs/editor-host-capabilities.md` §1.8（并补 §1.2 交叉引用）；本计划 `git mv` 至 `docs/plans/archived/048-ime-history-and-commands.md`，`docs/ARCHITECTURE.md` 与路线表同步更新；legacy `specs.json` 未写。
+  - **清理**：工作树 `/home/zpm/autostack/.wt/jade-048`、已合入分支 `plan-048-dev`（三仓）与暂存范围 `/home/zpm/autostack/plan-artifacts/plan-048` 核验清理（合并后 `auto-ui-tool` 缓存至 `plan-artifacts/bin/auto-ui-tool` 供后续波次复用）。真机桌面 IME/AV 窗体与实时撤销栈深限制如实保留。
+- 2026-12-25 · `stage: review` · PLAN-048 r2（T-04 · `review_scope: final`）· `outcome: pass` · `next: merge` · 评审详单：[PLAN-048-review.md](../../reviews/PLAN-048-review.md)。
   - 受审基线：`reviewed_commit: 610ad96`（`auto-jade` `plan-048-dev`，base `e564c8a`），协同 `auto-ui` `298ed8fb`（base `a1e4b3e9`）、`auto-down` `3e3cfd2`（base `9805c15`），`auto-lang` `68335d28d1` 零改动；三仓干净、无 legacy `specs.json`。
   - 独立复跑实测：`cargo test -p auto-ui-compiler --lib action_config` 7/7（0.00s）、`cargo test -p auto-ui-runtime --features autodown --lib -- plan048_ ime_commit_undoes_and_redoes_as_one_edit` 9/9（0.64s）、`node scripts/editor-check.mjs --plan 048` 5/5（159/159 断言，`wallMs` 795/4/1665/4869/1704 ms，全部 ≤10s）、自设双端一致性与生成产物边界探针 69/69 通过。
   - AC-01..AC-04 与 SD-01/SD-02 逐项核验通过（4 条低级别非阻断观察见评审详单 §6；真机桌面 IME/AV 窗体与实时撤销栈深启用态限制如实保留）。移交 T-05（merge）执行三仓合入、架构/路线表更新与归档。

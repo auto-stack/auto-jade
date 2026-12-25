@@ -23,6 +23,7 @@
 
 ### 1.2 命令（undo/redo/cut/copy/paste/select-all——逐项）
 
+> **PLAN-048 刷新（2026-12-25）**：六宿主编辑命令（undo/redo/cut/copy/paste/select-all）、IME 组合提交单步撤销、剪贴板写失败保护、源码列表/引用续写及 `Ctrl+Shift+*` 键位修复已交付，现行契约见本规范 **§1.8** 与 [editor-command-availability.md](editor-command-availability.md)。下表保留 PLAN-034/035/036 历史能力核验记录。
 > **PLAN-035 收口刷新（2026-10-02）**：下表 ①②③ 行的**能力结论维持**（宿主仍无执行桥——本节为能力核验记录）；界面入口已按 C-2 独立分支收口（失效 toolbar/menu 入口移除、可见说明、宿主三键归还控件、旧 ID/msg 兼容守卫）——现行入口/快捷键/守卫契约见 [editor-command-availability.md](editor-command-availability.md)，本表不再描述已移除的入口面。console_log 降级 handler 已于 035 退役为可见说明守卫（零编辑）。
 
 | 面 | 事实 | 证据 |

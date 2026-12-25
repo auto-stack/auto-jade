@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade、auto-ui 牵头。** 查找定位到可见文字，全部替换可一次撤销，切页恢复光标和视口。
 
-前置为 [048](048-ime-history-and-commands.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-049)移交。
+前置为 [048](archived/048-ime-history-and-commands.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-049)移交。
 
 ## 1. 目标
 

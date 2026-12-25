@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-down、auto-ui 牵头。** 两端已开放的富文本操作只修改指定范围，无法证明保真时安全返回源码。
 
-前置为 [048](048-ime-history-and-commands.md) 的交付回执（复用 042 `source_map.at`、044 保存与 048 IME/撤销，Wave 2 可与 049、055 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-052)移交。
+前置为 [048](archived/048-ime-history-and-commands.md) 的交付回执（复用 042 `source_map.at`、044 保存与 048 IME/撤销，Wave 2 可与 049、055 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-052)移交。
 
 ## 1. 目标
 
