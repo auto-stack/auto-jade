@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-050
-status: execution_done
+status: reviewed
 feature_name: 接通独立文件、桌面打开与另存为
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-25T06:02:00Z
+updated_at: 2026-12-25T06:08:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-047]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -101,10 +101,15 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-ui、auto-lang 贯通 `pac.at` 到 `Open`，联调 AutoOS/Explorer 隔离包的冷暖分派。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 从菜单和快捷键接入另存，auto-ui、auto-down 验证选择、取消与字节，补 Vue 实际导入导出。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 整理外部版本和回滚脚本或操作说明，在隔离账户验证逐后缀安装、选择和卸载。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
+
+- 2026-12-25 · `stage: review` · PLAN-050 r2 · `review_scope: final` · `outcome: pass` · `next: merge`（T-04 独立终审，详证见 [PLAN-050-review.md](../reviews/PLAN-050-review.md)）。
+  - 受审基线：`reviewed_commit: b69a137`（base `e564c8a`）；跨仓 `auto-lang` `a67ac0c233`、`auto-ui` `cead509c`、`auto-os` `7585020`、`auto-explorer` `2d2d609`，五仓均干净。
+  - 独立实跑：`node scripts/editor-check.mjs --plan 050` **4/4 PASS**（143/143 断言，各案本体 89–1987 ms，均 ≤ 10 s：`050-v01-backend` 32/32 131 ms、`050-v02-save-as-store` 53/53 89 ms、`050-v02-vue` 19/19 1987 ms、`050-v03-assoc-rollback` 39/39 911 ms）；跨仓单测 `a2r-std` 2/2、`auto-ui-compiler` 1/1、`auto-ui-runtime` 1/1、`auto-os` 9/9 全绿；自设探针 4 组 28/28 全绿。
+  - 范围核对：AC-01..AC-03 与 SD-01/SD-02 逐句成立，零 legacy `specs.json` 写入，无阻断发现（4 项非阻断观察见评审文档 §6）；真实桌面文件管理器双击冷/暖拉起原生 AV 窗口、系统 `rfd` 原生模态框交互及 Windows 关联按无头边界如实留待真机桌面会话。
 
 - 2026-12-25 · `stage: work` · PLAN-050 r2 · `outcome: execution_done` · `next: review`（T-01..T-03 完成，工作树 `/home/zpm/autostack/.wt/jade-050/`，分支 `plan-050-dev`）。
   - **跨仓提交基线**：
