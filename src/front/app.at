@@ -1648,6 +1648,28 @@ fn hist_ln_text(n int) str {
     return n.str()
 }
 
+/// PLAN-049：文内查找计数文本（如 "2 / 7" 或 "0 / 0"）。
+fn doc_find_counter_of(cur int, total int) str {
+    return cur.str() + " / " + total.str()
+}
+
+/// PLAN-049：文内替换与全部替换按钮启用门（空查询/零命中/只读/预览均禁用）。
+fn doc_replace_can_run_of(tab_count int, src_show bool, preview bool, active_ro str, q str, total int) bool {
+    if tab_count <= 0 { return false }
+    if !src_show || preview { return false }
+    if active_ro != "" { return false }
+    if q == "" { return false }
+    return total > 0
+}
+
+/// PLAN-049：查找选项按钮样式（Aa / 选区激活态高亮）。
+fn doc_find_toggle_cls(active bool) str {
+    if active {
+        return "h-6 px-1.5 text-[11px] rounded bg-primary text-primary-foreground shrink-0"
+    }
+    return "h-6 px-1.5 text-[11px] rounded text-muted-foreground hover:bg-muted shrink-0"
+}
+
 widget App {
     msg {
         Init, FtToggle(str), OpenFile(str), Reload,
@@ -1659,6 +1681,9 @@ widget App {
         ActWebImport, WebImportLoad(str, str), ActExportCopy,
         FileHovered(str), FileDropped(str), FilesHoveredLeft, DrainOpenQueue,
         ActUndo, ActRedo, ActCut, ActCopy, ActPaste, ActSelectAll,
+        ActDocFind, ActDocReplace, DocFindClose, DocFindQuery(str), DocReplaceQuery(str),
+        DocFindToggleCase, DocFindToggleSel, DocFindToggleReplace,
+        DocFindNext, DocFindPrev, DocReplaceOne, DocReplaceAll,
         ActConsole, ActSwitchTab, ActAbout,
         EditorCommandsHelpOpen, EditorCommandsHelpClose,
         CloseRequest, QuitDiscard, QuitSaveClose, QuitConfirmCancel,
@@ -1958,6 +1983,11 @@ widget App {
         // PLAN-048 / PLAN-052：六编辑命令按焦点/模式/只读的启用门。
         edit_can_write => can_write_edit_of(.store.tab_count, .store.src_show, .store.rich_mode, .store.active_ro)
         edit_can_read => can_read_edit_of(.store.tab_count, .store.src_show)
+        // PLAN-049：文内查找替换派生状态（严格独立于工作区 find_panel）。
+        doc_find_counter => doc_find_counter_of(.store.doc_find_cur, .store.doc_find_total)
+        doc_replace_can_run => doc_replace_can_run_of(.store.tab_count, .store.src_show, .store.preview, .store.active_ro, .store.doc_find_q, .store.doc_find_total)
+        doc_find_case_cls => doc_find_toggle_cls(.store.doc_find_case)
+        doc_find_sel_cls => doc_find_toggle_cls(.store.doc_find_in_sel)
     }
 
     // —— actions 声明块（Plan 451 三源绑定：shortcut / toolbar 占位合成 /
@@ -2015,6 +2045,11 @@ widget App {
                 enabled_if: ".edit_can_write")
         action (id: "edit.select-all", handler: .ActSelectAll, title: "全选",
                 enabled_if: ".edit_can_read")
+        // PLAN-049：独立文内查找与替换（Ctrl+F / Ctrl+H），严格隔离于工作区 Ctrl+Shift+F。
+        action (id: "edit.find",    handler: .ActDocFind,    title: "查找…", icon: "search", shortcut: "Ctrl+F",
+                enabled_if: ".store.tab_count > 0")
+        action (id: "edit.replace", handler: .ActDocReplace, title: "替换…", icon: "replace", shortcut: "Ctrl+H",
+                enabled_if: ".store.tab_count > 0")
         action (id: "view.console",    handler: .ActConsole,    title: "切换 Console", icon: "terminal", shortcut: "Ctrl+J",
                 checked_if: ".store.console_open")
         action (id: "view.backlinks",  handler: .ActBacklinks,  title: "切换反链", icon: "link-2", shortcut: "Ctrl+L",
@@ -2129,6 +2164,9 @@ widget App {
                             menubar-item (title: "粘贴", icon: "clipboard", shortcut: "Ctrl+V", enabled: .edit_can_write) { onclick: .ActPaste }
                             menubar-separator
                             menubar-item (title: "全选", shortcut: "Ctrl+A", enabled: .edit_can_read) { onclick: .ActSelectAll }
+                            menubar-separator
+                            menubar-item (title: "查找…", icon: "search", shortcut: "Ctrl+F", enabled: .store.tab_count > 0) { onclick: .ActDocFind }
+                            menubar-item (title: "替换…", icon: "replace", shortcut: "Ctrl+H", enabled: .store.tab_count > 0) { onclick: .ActDocReplace }
                         }
                     }
                     menubar-menu (value: "view") {
@@ -2392,106 +2430,168 @@ widget App {
                                 onclick: .ActHistory
                             }
                         }
-                        code_editor (key: .store.active_key, lang: "markdown", readonly: .store.active_ro != "", show: .store.src_show, style: "flex-1 w-full") {
-                            content: .editor_source
-                            oninput: .SrcEdit
-                        }
-                        // —— 只读双栏历史差异视图（PLAN-055 T-02；焦点与主编辑区严格隔离）——
-                        if .store.history_diff_open {
-                            col (style: "flex-1 w-full overflow-hidden border-t border-border bg-background") {
-                                // 顶部工具栏：路径 + 恢复为新副本 + 写回原文件（需版本校验）+ 关闭对比
-                                row (style: "h-10 px-3 items-center gap-2 border-b border-border bg-muted/20 shrink-0") {
-                                    text .store.active_path { style: "text-[13px] font-medium text-foreground truncate" }
-                                    if .history_diff_headings != "" {
-                                        text .history_diff_headings { style: "text-[11px] text-sky-400 truncate ml-2" }
+                        col (style: "relative flex-1 flex flex-col min-h-0 w-full") {
+                            if .store.doc_find_open {
+                                col (style: "doc-find-bar absolute top-2 right-4 z-30 w-[410px] rounded-lg border border-border bg-card shadow-lg p-2 flex flex-col gap-1.5") {
+                                    row (style: "items-center gap-1.5 w-full") {
+                                        input {
+                                            value: .store.doc_find_q
+                                            oninput: .DocFindQuery
+                                            onenter.exact: .DocFindNext
+                                            placeholder: "查找…"
+                                            style: "flex-1 h-7 px-2 text-[12px] border border-border rounded bg-background text-foreground"
+                                        }
+                                        button (text: "Aa", variant: "ghost", class: .doc_find_case_cls) {
+                                            onclick: .DocFindToggleCase
+                                        }
+                                        button (text: "选区", variant: "ghost", class: .doc_find_sel_cls) {
+                                            onclick: .DocFindToggleSel
+                                        }
+                                        text .doc_find_counter {
+                                            style: "doc-find-counter px-1.5 py-0.5 rounded bg-muted text-[11px] text-muted-foreground tabular-nums shrink-0"
+                                        }
+                                        button (text: "↑", variant: "ghost") {
+                                            onclick: .DocFindPrev
+                                            style: "h-6 w-6 px-0 text-[12px] shrink-0"
+                                        }
+                                        button (text: "↓", variant: "ghost") {
+                                            onclick: .DocFindNext
+                                            style: "h-6 w-6 px-0 text-[12px] shrink-0"
+                                        }
+                                        button (text: "×", variant: "ghost") {
+                                            onclick: .DocFindClose
+                                            style: "h-6 w-6 px-0 text-[13px] shrink-0"
+                                        }
                                     }
-                                    if .history_diff_summary != "" {
-                                        text .history_diff_summary { style: "text-[11px] text-muted-foreground ml-2" }
+                                    if .store.doc_find_replace {
+                                        row (style: "items-center gap-1.5 w-full") {
+                                            input {
+                                                value: .store.doc_replace_q
+                                                oninput: .DocReplaceQuery
+                                                placeholder: "替换为…"
+                                                style: "flex-1 h-7 px-2 text-[12px] border border-border rounded bg-background text-foreground"
+                                            }
+                                            button (text: "替换", variant: "outline", disabled: !.doc_replace_can_run) {
+                                                onclick: .DocReplaceOne
+                                                style: "h-7 px-2.5 text-[12px] shrink-0"
+                                            }
+                                            button (text: "全部替换", variant: "outline", disabled: !.doc_replace_can_run) {
+                                                onclick: .DocReplaceAll
+                                                style: "h-7 px-2.5 text-[12px] shrink-0"
+                                            }
+                                            text "一次撤销" {
+                                                style: "text-[10px] text-muted-foreground shrink-0"
+                                            }
+                                        }
+                                    }
+                                    if .store.doc_find_note != "" {
+                                        text .store.doc_find_note {
+                                            style: "text-[11px] text-amber-400 px-0.5"
+                                        }
+                                    }
+                                }
+                            }
+                            code_editor (key: .store.active_key, lang: "markdown", readonly: .store.active_ro != "", show: .store.src_show, style: "flex-1 min-h-0 w-full") {
+                                content: .editor_source
+                                oninput: .SrcEdit
+                            }
+                            // —— 只读双栏历史差异视图（PLAN-055 T-02；焦点与主编辑区严格隔离）——
+                            if .store.history_diff_open {
+                                col (style: "flex-1 w-full overflow-hidden border-t border-border bg-background") {
+                                    // 顶部工具栏：路径 + 恢复为新副本 + 写回原文件（需版本校验）+ 关闭对比
+                                    row (style: "h-10 px-3 items-center gap-2 border-b border-border bg-muted/20 shrink-0") {
+                                        text .store.active_path { style: "text-[13px] font-medium text-foreground truncate" }
+                                        if .history_diff_headings != "" {
+                                            text .history_diff_headings { style: "text-[11px] text-sky-400 truncate ml-2" }
+                                        }
+                                        if .history_diff_summary != "" {
+                                            text .history_diff_summary { style: "text-[11px] text-muted-foreground ml-2" }
+                                        }
+                                        if .store.history_diff_error == "" {
+                                            button (text: "恢复为新副本 (新标签)", variant: "default") {
+                                                onclick: .HistoryRestoreCopy
+                                                style: "h-7 px-3 text-[12px] ml-auto shrink-0"
+                                            }
+                                            button (text: "写回原文件 (需版本校验)…", variant: "outline") {
+                                                onclick: .HistoryWriteBackOpen
+                                                style: "h-7 px-3 text-[12px] shrink-0"
+                                            }
+                                        }
+                                        button (text: "关闭对比", variant: "ghost") {
+                                            onclick: .HistoryDiffClose
+                                            style: "h-7 px-2 text-[12px] text-muted-foreground shrink-0"
+                                        }
+                                    }
+                                    if .store.history_diff_error != "" {
+                                        col (style: "p-4 gap-2") {
+                                            text "该历史版本已损坏，无法读取对比或恢复" { style: "text-[13px] font-bold text-amber-400" }
+                                            text .store.history_diff_error { style: "text-[12px] text-muted-foreground" }
+                                        }
                                     }
                                     if .store.history_diff_error == "" {
-                                        button (text: "恢复为新副本 (新标签)", variant: "default") {
-                                            onclick: .HistoryRestoreCopy
-                                            style: "h-7 px-3 text-[12px] ml-auto shrink-0"
-                                        }
-                                        button (text: "写回原文件 (需版本校验)…", variant: "outline") {
-                                            onclick: .HistoryWriteBackOpen
-                                            style: "h-7 px-3 text-[12px] shrink-0"
-                                        }
-                                    }
-                                    button (text: "关闭对比", variant: "ghost") {
-                                        onclick: .HistoryDiffClose
-                                        style: "h-7 px-2 text-[12px] text-muted-foreground shrink-0"
-                                    }
-                                }
-                                if .store.history_diff_error != "" {
-                                    col (style: "p-4 gap-2") {
-                                        text "该历史版本已损坏，无法读取对比或恢复" { style: "text-[13px] font-bold text-amber-400" }
-                                        text .store.history_diff_error { style: "text-[12px] text-muted-foreground" }
-                                    }
-                                }
-                                if .store.history_diff_error == "" {
-                                    // 双栏列头
-                                    row (style: "h-8 border-b border-border bg-muted/10 shrink-0") {
-                                        row (style: "flex-1 items-center justify-between px-3 border-r border-border min-w-0") {
-                                            text "历史版本 #${.store.history_selected_seq} · ${.store.history_selected_at} · ${.store.history_selected_size}（只读）" {
-                                                style: "text-[11px] text-muted-foreground truncate"
-                                            }
-                                            text "历史副本" { style: "text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0" }
-                                        }
-                                        row (style: "flex-1 items-center justify-between px-3 min-w-0") {
-                                            if .store.active_dirty {
-                                                text "当前工作区草稿（未保存）" { style: "text-[11px] text-emerald-400 truncate" }
-                                            }
-                                            if !.store.active_dirty {
-                                                text "当前文档（已保存）" { style: "text-[11px] text-emerald-400 truncate" }
-                                            }
-                                            text "编辑中" { style: "text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0" }
-                                        }
-                                    }
-                                    // 双栏只读差异正文
-                                    col (style: "flex-1 w-full overflow-y-auto font-mono text-[12px]") {
-                                        for dr in .history_diff_rows {
-                                            row (style: "w-full items-stretch border-b border-border/30") {
-                                                if dr.kind == "same" {
-                                                    row (style: "flex-1 min-w-0 px-2 py-0.5 border-r border-border gap-2") {
-                                                        text hist_ln_text(dr.old_ln) { style: "w-8 text-right text-muted-foreground/60 shrink-0 select-none" }
-                                                        text dr.old_text { style: "flex-1 whitespace-pre-wrap break-all text-foreground/80" }
-                                                    }
-                                                    row (style: "flex-1 min-w-0 px-2 py-0.5 gap-2") {
-                                                        text hist_ln_text(dr.new_ln) { style: "w-8 text-right text-muted-foreground/60 shrink-0 select-none" }
-                                                        text dr.new_text { style: "flex-1 whitespace-pre-wrap break-all text-foreground/80" }
-                                                    }
+                                        // 双栏列头
+                                        row (style: "h-8 border-b border-border bg-muted/10 shrink-0") {
+                                            row (style: "flex-1 items-center justify-between px-3 border-r border-border min-w-0") {
+                                                text "历史版本 #${.store.history_selected_seq} · ${.store.history_selected_at} · ${.store.history_selected_size}（只读）" {
+                                                    style: "text-[11px] text-muted-foreground truncate"
                                                 }
-                                                if dr.kind == "del" {
-                                                    row (style: "flex-1 min-w-0 px-2 py-0.5 border-r border-border gap-2 bg-red-500/15 dark:bg-red-950/40") {
-                                                        text hist_ln_text(dr.old_ln) { style: "w-8 text-right text-red-600 dark:text-red-400 shrink-0 select-none" }
-                                                        text "-" { style: "w-3 text-red-600 dark:text-red-400 shrink-0 select-none" }
-                                                        text dr.old_text { style: "flex-1 whitespace-pre-wrap break-all text-red-900 dark:text-red-200" }
-                                                    }
-                                                    row (style: "flex-1 min-w-0 px-2 py-0.5 gap-2 bg-muted/10") {
-                                                        text "" { style: "w-8 shrink-0" }
-                                                    }
+                                                text "历史副本" { style: "text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0" }
+                                            }
+                                            row (style: "flex-1 items-center justify-between px-3 min-w-0") {
+                                                if .store.active_dirty {
+                                                    text "当前工作区草稿（未保存）" { style: "text-[11px] text-emerald-400 truncate" }
                                                 }
-                                                if dr.kind == "add" {
-                                                    row (style: "flex-1 min-w-0 px-2 py-0.5 border-r border-border gap-2 bg-muted/10") {
-                                                        text "" { style: "w-8 shrink-0" }
-                                                    }
-                                                    row (style: "flex-1 min-w-0 px-2 py-0.5 gap-2 bg-emerald-500/15 dark:bg-emerald-950/40") {
-                                                        text hist_ln_text(dr.new_ln) { style: "w-8 text-right text-emerald-700 dark:text-emerald-400 shrink-0 select-none" }
-                                                        text "+" { style: "w-3 text-emerald-700 dark:text-emerald-400 shrink-0 select-none" }
-                                                        text dr.new_text { style: "flex-1 whitespace-pre-wrap break-all text-emerald-900 dark:text-emerald-200" }
-                                                    }
+                                                if !.store.active_dirty {
+                                                    text "当前文档（已保存）" { style: "text-[11px] text-emerald-400 truncate" }
                                                 }
-                                                if dr.kind == "mod" {
-                                                    row (style: "flex-1 min-w-0 px-2 py-0.5 border-r border-border gap-2 bg-red-500/15 dark:bg-red-950/40") {
-                                                        text hist_ln_text(dr.old_ln) { style: "w-8 text-right text-red-600 dark:text-red-400 shrink-0 select-none" }
-                                                        text "-" { style: "w-3 text-red-600 dark:text-red-400 shrink-0 select-none" }
-                                                        text dr.old_text { style: "flex-1 whitespace-pre-wrap break-all text-red-900 dark:text-red-200" }
+                                                text "编辑中" { style: "text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0" }
+                                            }
+                                        }
+                                        // 双栏只读差异正文
+                                        col (style: "flex-1 w-full overflow-y-auto font-mono text-[12px]") {
+                                            for dr in .history_diff_rows {
+                                                row (style: "w-full items-stretch border-b border-border/30") {
+                                                    if dr.kind == "same" {
+                                                        row (style: "flex-1 min-w-0 px-2 py-0.5 border-r border-border gap-2") {
+                                                            text hist_ln_text(dr.old_ln) { style: "w-8 text-right text-muted-foreground/60 shrink-0 select-none" }
+                                                            text dr.old_text { style: "flex-1 whitespace-pre-wrap break-all text-foreground/80" }
+                                                        }
+                                                        row (style: "flex-1 min-w-0 px-2 py-0.5 gap-2") {
+                                                            text hist_ln_text(dr.new_ln) { style: "w-8 text-right text-muted-foreground/60 shrink-0 select-none" }
+                                                            text dr.new_text { style: "flex-1 whitespace-pre-wrap break-all text-foreground/80" }
+                                                        }
                                                     }
-                                                    row (style: "flex-1 min-w-0 px-2 py-0.5 gap-2 bg-emerald-500/15 dark:bg-emerald-950/40") {
-                                                        text hist_ln_text(dr.new_ln) { style: "w-8 text-right text-emerald-700 dark:text-emerald-400 shrink-0 select-none" }
-                                                        text "+" { style: "w-3 text-emerald-700 dark:text-emerald-400 shrink-0 select-none" }
-                                                        text dr.new_text { style: "flex-1 whitespace-pre-wrap break-all text-emerald-900 dark:text-emerald-200" }
+                                                    if dr.kind == "del" {
+                                                        row (style: "flex-1 min-w-0 px-2 py-0.5 border-r border-border gap-2 bg-red-500/15 dark:bg-red-950/40") {
+                                                            text hist_ln_text(dr.old_ln) { style: "w-8 text-right text-red-600 dark:text-red-400 shrink-0 select-none" }
+                                                            text "-" { style: "w-3 text-red-600 dark:text-red-400 shrink-0 select-none" }
+                                                            text dr.old_text { style: "flex-1 whitespace-pre-wrap break-all text-red-900 dark:text-red-200" }
+                                                        }
+                                                        row (style: "flex-1 min-w-0 px-2 py-0.5 gap-2 bg-muted/10") {
+                                                            text "" { style: "w-8 shrink-0" }
+                                                        }
+                                                    }
+                                                    if dr.kind == "add" {
+                                                        row (style: "flex-1 min-w-0 px-2 py-0.5 border-r border-border gap-2 bg-muted/10") {
+                                                            text "" { style: "w-8 shrink-0" }
+                                                        }
+                                                        row (style: "flex-1 min-w-0 px-2 py-0.5 gap-2 bg-emerald-500/15 dark:bg-emerald-950/40") {
+                                                            text hist_ln_text(dr.new_ln) { style: "w-8 text-right text-emerald-700 dark:text-emerald-400 shrink-0 select-none" }
+                                                            text "+" { style: "w-3 text-emerald-700 dark:text-emerald-400 shrink-0 select-none" }
+                                                            text dr.new_text { style: "flex-1 whitespace-pre-wrap break-all text-emerald-900 dark:text-emerald-200" }
+                                                        }
+                                                    }
+                                                    if dr.kind == "mod" {
+                                                        row (style: "flex-1 min-w-0 px-2 py-0.5 border-r border-border gap-2 bg-red-500/15 dark:bg-red-950/40") {
+                                                            text hist_ln_text(dr.old_ln) { style: "w-8 text-right text-red-600 dark:text-red-400 shrink-0 select-none" }
+                                                            text "-" { style: "w-3 text-red-600 dark:text-red-400 shrink-0 select-none" }
+                                                            text dr.old_text { style: "flex-1 whitespace-pre-wrap break-all text-red-900 dark:text-red-200" }
+                                                        }
+                                                        row (style: "flex-1 min-w-0 px-2 py-0.5 gap-2 bg-emerald-500/15 dark:bg-emerald-950/40") {
+                                                            text hist_ln_text(dr.new_ln) { style: "w-8 text-right text-emerald-700 dark:text-emerald-400 shrink-0 select-none" }
+                                                            text "+" { style: "w-3 text-emerald-700 dark:text-emerald-400 shrink-0 select-none" }
+                                                            text dr.new_text { style: "flex-1 whitespace-pre-wrap break-all text-emerald-900 dark:text-emerald-200" }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2499,27 +2599,27 @@ widget App {
                                     }
                                 }
                             }
-                        }
-                        // PLAN-052：受限保真富文本编辑器（严禁整文 oninput 回写；仅提交版本化 SrcPatch 或安全回退）
-                        if .store.rich_mode {
-                            autodown_editor (key: .rich_key, content: .editor_source, lossless_mode: true, format: preview_fmt_of(.store.active_path), doc_uid: .store.active_uid, doc_key: .store.active_key, doc_rev: .store.active_rev, can_edit: .store.active_ro == "", show_actions: false, dark_mode: .dark_mode, style: "flex-1 w-full") {
-                                on "rich-patch": .RichPatch,
-                                on "rich-fallback": .RichFallback,
-                                on "rich-undo": .ActUndo,
-                                on "rich-redo": .ActRedo,
-                                on "open-wiki-link": .OpenWikiLink
+                            // PLAN-052：受限保真富文本编辑器（严禁整文 oninput 回写；仅提交版本化 SrcPatch 或安全回退）
+                            if .store.rich_mode {
+                                autodown_editor (key: .rich_key, content: .editor_source, lossless_mode: true, format: preview_fmt_of(.store.active_path), doc_uid: .store.active_uid, doc_key: .store.active_key, doc_rev: .store.active_rev, can_edit: .store.active_ro == "", show_actions: false, dark_mode: .dark_mode, style: "flex-1 w-full") {
+                                    on "rich-patch": .RichPatch,
+                                    on "rich-fallback": .RichFallback,
+                                    on "rich-undo": .ActUndo,
+                                    on "rich-redo": .ActRedo,
+                                    on "open-wiki-link": .OpenWikiLink
+                                }
                             }
-                        }
-                        // 只读预览（PLAN-043）：只消费进入预览时的原文快照，
-                        // 没有任何输入或保存通道；实例按 key#rev 绑定。
-                        // PLAN-046：按文档格式声明文法——`.ad` 的 [[双链]] 仍是
-                        // 链接（走 .OpenWikiLink）；`.md` 保留字面双链，只有
-                        // 相对标准链接把原始 href 交给 .OpenDocLink（只读导航，
-                        // 零写）。外部 URL 不进库。
-                        if .store.preview {
-                            autodown (key: .preview_key, content: .store.preview_src, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "flex-1 w-full") {
-                                on "open-doc-link": .OpenDocLink,
-                                on "open-wiki-link": .OpenWikiLink
+                            // 只读预览（PLAN-043）：只消费进入预览时的原文快照，
+                            // 没有任何输入或保存通道；实例按 key#rev 绑定。
+                            // PLAN-046：按文档格式声明文法——`.ad` 的 [[双链]] 仍是
+                            // 链接（走 .OpenWikiLink）；`.md` 保留字面双链，只有
+                            // 相对标准链接把原始 href 交给 .OpenDocLink（只读导航，
+                            // 零写）。外部 URL 不进库。
+                            if .store.preview {
+                                autodown (key: .preview_key, content: .store.preview_src, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "flex-1 w-full") {
+                                    on "open-doc-link": .OpenDocLink,
+                                    on "open-wiki-link": .OpenWikiLink
+                                }
                             }
                         }
                     }
@@ -4145,6 +4245,18 @@ widget App {
         .ActCopy -> { store.ActCopy() }
         .ActPaste -> { store.ActPaste() }
         .ActSelectAll -> { store.ActSelectAll() }
+        .ActDocFind -> { store.DocFindOpen(false) }
+        .ActDocReplace -> { store.DocFindOpen(true) }
+        .DocFindClose -> { store.DocFindClose() }
+        .DocFindQuery(q) -> { store.DocFindQuery(q) }
+        .DocReplaceQuery(r) -> { store.DocReplaceQuery(r) }
+        .DocFindToggleCase -> { store.DocFindToggleCase() }
+        .DocFindToggleSel -> { store.DocFindToggleSel() }
+        .DocFindToggleReplace -> { store.DocFindToggleReplace() }
+        .DocFindNext -> { store.DocFindNext() }
+        .DocFindPrev -> { store.DocFindPrev() }
+        .DocReplaceOne -> { store.DocReplaceOne() }
+        .DocReplaceAll -> { store.DocReplaceAll() }
         .ActConsole -> { store.ActConsole() }
         .ActBacklinks -> {
             store.BacklinksToggle()

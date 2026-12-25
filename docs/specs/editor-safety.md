@@ -287,3 +287,38 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 4. **单一历史与单一保存门**：
    - 每次通过校验的 `RichPatch` 以独立隔离事务同步进入活动页 `CodeEditor` 历史栈，实现源码与富文本跨模式单一 `Ctrl+Z` / `Ctrl+Y` 撤销重做；撤回至 `original_body` 时 `dirty` 清除并结算草稿（`discarded`）。
    - `Ctrl+S` 与宿主保存入口统一走 §5 PLAN-044 `write_source_versioned` 版本化原子保存门。
+## 10. 修订绑定文内替换与单步撤销（PLAN-049 · SD-02）
+
+> 状态：**已实现，随 PLAN-049 交付（AC-02）**。权威实现：`auto-down`
+> `selection-map.ts`（`findLiteralMatchesInSource` / `computeSingleReplacePatch` /
+> `computeNonOverlappingReplaceAllPatches`）、`auto-ui` `editorBridge.ts`
+> （`codeEditorReplaceRange` / `codeEditorReplaceBatch`）与 `sourceEol.ts`
+> （多同线变更表 `applyChanges`）、`auto-jade` `src/front/editor_store.at`
+> （`DocReplaceOne` / `DocReplaceAll`）与 `src/front/app.at`。验证：
+> `tests/default-editor/049/`（`049-v02-engine-range-map`、`049-v02-vue-replace`）。
+
+1. **修订门与零写守卫**：
+   - 每次文内搜索结果绑定文档当前修订号（`doc_find_rev = active_rev`）。
+   - 执行单次替换（`DocReplaceOne`）或全部替换（`DocReplaceAll`）前必须全部通过以下门控，
+     任一不满足均拒绝写入（零文本变更、递增 `doc_replace_refused` 并给出可见原因）：
+     - 有活动可写源码页（无打开页、只读解码失败文档或只读预览态一律禁止替换）；
+     - 查询串非空（空查询禁用按钮且直接调用零写入）；
+     - 匹配修订与当前文档修订一致（命中后若用户又编辑了正文，旧修订请求零写入，
+       并刷新匹配集合供用户再次确认）；
+     - 单次替换同时复核当前命中区间的原文切片与查询一致，防止陈旧区间误写；
+     - 至少存在 1 处合法匹配（零命中零写入）。
+2. **非重叠逆序与选区范围**：
+   - 全部替换仅作用于同一修订下从左到右扫描的非重叠命中集合（如 `"aa"` 在 `"aaaa"`
+     中命中 2 处；新串包含旧串如 `"foo" -> "foobar"` 对每处原命中仅替换一次，
+     绝不二次扫描或死循环）。
+   - 开启「选区」范围时，匹配与替换严格限制在捕获的选区区间 `[doc_find_sel_from, doc_find_sel_to]` 内，
+     区间外原文逐字节不变。
+3. **单步整体撤销与行尾保真**：
+   - 全部替换经 `codeEditorReplaceBatch` 在 CodeMirror 中以**单笔原子事务**
+     （`userEvent: 'input.replace.all'`）提交全部非重叠补丁；用户按一次 `Ctrl+Z`
+     即可整体还原全部替换前原文。
+   - `sourceEol.ts::applyChanges` 支持单笔事务内同一行多处替换与跨行替换，
+     同时保留未改动行的原始换行符（LF/CRLF/CR）。
+4. **视图恢复零写不变量（AC-03）**：
+   - 切页、查找定位（`revealRange`）及重载后视图状态恢复均以 `addToHistory: false`
+     的纯选区/视口操作执行，绝不改动 `body`/`original_body`/`dirty`/撤销栈。

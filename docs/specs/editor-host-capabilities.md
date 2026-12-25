@@ -143,6 +143,22 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 **已知未覆盖限制（如实保留）**：
 - 原生 AV 桌面窗体（Iced）的富文本交互壳尚未接入三模式分段切换与真实 XTest 键入（本轮原生轨道覆盖 `auto-ui-runtime --features autodown` 内核单元测试 `LosslessRichSession` / `AutodownEditorCore` 13/13 语料、IME、撤销与受保护拒绝；Vue 轨道覆盖无头 Chromium 真实键入/CDP IME/模式切换/保存/回退全链）。不以内核单测外推原生桌面窗体交互。
+### 1.10 文内查找、带方向选区与可观测视口定位/恢复（PLAN-049 · SD-01）
+
+> 状态：**已交付（原生内核单元测试 + `@autodown/engine` 偏移映射 + Vue 无头 Chromium 验证）**。
+> 证据：`tests/default-editor/049/`（`node scripts/editor-check.mjs --plan 049`，5 案 136/136 断言）。
+
+| 能力 | Vue 轨（`CodeEditor.vue` / `editorBridge.ts` / `sourceEol.ts`） | 原生内核（`code_editor/core` & `code_editor_provider.rs`） | 约束 |
+| --- | --- | --- | --- |
+| 独立文内查找条 | `app.at` 编辑区右上角停靠浮层 `.doc-find-bar`（`Ctrl+F` 查找、`Ctrl+H` 替换、`Escape` 关闭并归还焦点、`Enter`/`Shift+Enter` 前后跳转、`Aa` 大小写、`选区` 范围、`i / N` 计数）；直接扫描 `active_body`，零 `/api/search_wiki` 请求；`Ctrl+Shift+F` 全库搜索与 `Ctrl+P` 快开完全独立 | `code_editor` 维持自身 `find_next` / `set_range_highlight` 通道；`app.at` 与 `editor_store.at` 同源声明 | 文内查找永不调用工作区检索，不与 `find_panel.at` 串态；只读预览态仅允许查找、隐藏并阻断替换 |
+| 带方向选区读写 | `codeEditorGetSelection` / `codeEditorSetSelection` 经 `SourceText.rawToDocOffset` / `docToRawOffset` 保留 CRLF/CJK/emoji UTF-16 边界及反向方向（`anchor > head`），截短时安全夹取且不撕裂代理对 | `code_editor_set_selection(key, anchor, focus)` / `code_editor_directional_selection(key)` 保留反向方向（`anchor > focus`），按 UTF-8 字符边界安全夹取；已销毁实例返回 `false`/`None` | 选区恢复不得丢弃反向方向，文本截短不得越界或落在半字符边界 |
+| 可观测真实视口回报 | `codeEditorRevealRange` / `codeEditorViewSnapshot` / `codeEditorViewRestore` / `codeEditorScheduleRestore` 返回真实 `firstVisibleLine`、`scrollTop`、`instanceGen` 与状态（`applied`/`unmounted`/`stale`/`cancelled_by_user_scroll`）；`CodeEditor.vue` `.cm-editor` `height: 100%` + `.cm-scroller` `overflow: auto` 保证真实可滚视口 | `code_editor_reveal_range` / `code_editor_viewport_state` / `schedule_reveal` / `apply_pending_reveal` 返回 `ViewportReport { status, first_visible_line, scroll_y, visible_lines, revision, generation }`；`CodeEditorRegistryProvider::scroll_to` 未挂载或已销毁返回 `false`（不再恒返 `true`） | 不得以控制器入队冒称视口已滚动；用户滚轮/拖拽/键入立即取消待执行迟到定位；旧代次/已销毁实例零滚动副作用 |
+| 每标签视图状态恢复 | `editor_store.at` 在 `TabActivate`、`ReloadReadOf` 切离前快照 `(anchor, head, scrollTop, firstVisibleLine)`，挂载后按 `(active_key, instanceGen)` 恢复并夹取 | 同源每标签视图字段与代次守卫 | 切页与重载恢复视口/选区绝不修改正文、不置脏标、不入撤销栈 |
+| 原文字节↔显示偏移映射 | `@autodown/engine` `selection-map.ts`（`./editor` 导出）：`utf8ByteToUtf16`、`utf16ToUtf8Byte`、`sourceRangeToUtf16`、`utf16RangeToSource`、`clampDirectionalRange`、`findLiteralMatchesInSource`、`computeSingleReplacePatch`、`computeNonOverlappingReplaceAllPatches` | — | 纯函数无 DOM 依赖，CJK/emoji/CRLF 边界一致 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮交付在无头环境验证了原生 `code_editor` 单元测试（5 项 `plan049_*`）、`@autodown/engine` Vitest/dist 及无头 Chromium 全流程（V-01/V-02/V-03）；原生 AV 桌面窗口实机快捷键与物理视口渲染（`--desktop-only`）仍留待桌面实机验收，不以无头证据外推。
+- 首版文内查找按字面子串匹配，不引入正则表达式语义或跨文件批量替换。
 
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 

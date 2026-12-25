@@ -1,0 +1,70 @@
+{
+  "plan": "049",
+  "cases": [
+    {
+      "id": "049-v01-native-selection-reveal",
+      "plan": "049",
+      "repo": "auto-ui",
+      "case": "V-01/V-03 (native core): code_editor directional selection (anchor > focus), text-shrink UTF-8 clamping, real viewport reveal reporting, unmounted/disposed/stale rejection, user-scroll reveal cancellation, and provider scroll_to non-unconditional return",
+      "track": "native core (auto-ui-runtime unit tests)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/049/v01-native-selection-reveal.test.mjs"],
+      "expected_assertions": 12,
+      "result_file": "tests/default-editor/049/.results/049-v01-native-selection-reveal.json"
+    },
+    {
+      "id": "049-v02-engine-range-map",
+      "plan": "049",
+      "repo": "auto-down",
+      "case": "V-02 (engine dist + generated Vue shell): @autodown/engine selection-map UTF-8/CJK/emoji byte<->UTF-16 mapping, directional clamping, literal non-overlapping match/replace-all (incl. replacement containing query, stale rev, empty query, scope), sourceEol CRLF offset roundtrip, and App.vue Ctrl+F/Ctrl+H/Ctrl+Shift+F isolation",
+      "track": "engine dist + generated Vue shell (headless Node)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/049/v02-engine-range-map.test.mjs"],
+      "expected_assertions": 35,
+      "result_file": "tests/default-editor/049/.results/049-v02-engine-range-map.json"
+    },
+    {
+      "id": "049-v01-vue-find",
+      "plan": "049",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 (Vue): docked in-doc Ctrl+F find over unsaved CJK/mixed-case/emoji/multi-screen file, Aa case toggle, Enter/Shift+Enter & prev/next visible viewport scroll, preview find-only mode, Escape close & focus restore, zero /api/search_wiki calls, and independent Ctrl+Shift+F workspace search",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/049/v01-vue-find.test.mjs"],
+      "expected_assertions": 20,
+      "result_file": "tests/default-editor/049/.results/049-v01-vue-find.json"
+    },
+    {
+      "id": "049-v02-vue-replace",
+      "plan": "049",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 (Vue): Ctrl+H single replace, selection-scope replace, Replace All (with replacement containing query & overlapping pattern) + single Ctrl+Z undo, and zero-write guards for empty query, zero matches, stale-after-edit revision, readonly preview, and readonly file",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/049/v02-vue-replace.test.mjs"],
+      "expected_assertions": 22,
+      "result_file": "tests/default-editor/049/.results/049-v02-vue-replace.json"
+    },
+    {
+      "id": "049-v03-vue-view-restore",
+      "plan": "049",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 (Vue): per-tab view state restore across A->B->A preserving visible first line, backward selection direction (anchor > head) & cursor with zero content/dirty mutation, stale callback rejection, user-scroll cancellation of delayed restore, and safe clamping after disk truncation + reload",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/049/v03-vue-view-restore.test.mjs"],
+      "expected_assertions": 18,
+      "result_file": "tests/default-editor/049/.results/049-v03-vue-view-restore.json"
+    }
+  ]
+}

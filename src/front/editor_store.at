@@ -274,6 +274,160 @@ fn tab_is_external(path str) bool {
     return false
 }
 
+// ---- PLAN-049: 纯内存文内查找、非重叠逆序替换载荷与视图快照解析 ----
+
+fn doc_json_escape(s str) str {
+    var out str = ""
+    var i int = 0
+    var n int = s.len()
+    while i < n {
+        var ch str = s.substr(i, 1)
+        if ch == "\\" {
+            out = out + "\\\\"
+        } else {
+            if ch == "\"" {
+                out = out + "\\\""
+            } else {
+                if ch == "\n" {
+                    out = out + "\\n"
+                } else {
+                    if ch == "\r" {
+                        out = out + "\\r"
+                    } else {
+                        if ch == "\t" {
+                            out = out + "\\t"
+                        } else {
+                            out = out + ch
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn doc_json_int(raw str, key str, fallback int) int {
+    if raw == "" {
+        return fallback
+    }
+    var pat str = "\"" + key + "\":"
+    var plen int = pat.len()
+    var rlen int = raw.len()
+    var i int = 0
+    while i + plen <= rlen {
+        if raw.substr(i, plen) == pat {
+            var pos int = i + plen
+            while pos < rlen && raw.substr(pos, 1) == " " {
+                pos = pos + 1
+            }
+            var end int = pos
+            if end < rlen && raw.substr(end, 1) == "-" {
+                end = end + 1
+            }
+            while end < rlen {
+                var ch str = raw.substr(end, 1)
+                var is_d bool = false
+                if ch == "0" || ch == "1" || ch == "2" || ch == "3" || ch == "4" || ch == "5" || ch == "6" || ch == "7" || ch == "8" || ch == "9" {
+                    is_d = true
+                }
+                if is_d {
+                    end = end + 1
+                } else {
+                    break
+                }
+            }
+            if end > pos {
+                return str_to_int(raw.substr(pos, end - pos))
+            }
+            return fallback
+        }
+        i = i + 1
+    }
+    return fallback
+}
+
+fn doc_find_matches_in(source str, query str, case_sensitive bool, use_scope bool, scope_from int, scope_to int) List {
+    var out List = []
+    if query == "" {
+        return out
+    }
+    var slen int = source.len()
+    var lo int = 0
+    var hi int = slen
+    if use_scope {
+        lo = scope_from
+        hi = scope_to
+        if lo > hi {
+            var tmp int = lo
+            lo = hi
+            hi = tmp
+        }
+        if lo < 0 { lo = 0 }
+        if hi < 0 { hi = 0 }
+        if lo > slen { lo = slen }
+        if hi > slen { hi = slen }
+    }
+    var needle str = query
+    var hay str = source
+    if !case_sensitive {
+        needle = query.to_lower()
+        hay = source.to_lower()
+    }
+    var qlen int = needle.len()
+    if qlen == 0 || hi - lo < qlen {
+        return out
+    }
+    var pos int = lo
+    while pos + qlen <= hi {
+        if hay.substr(pos, qlen) == needle {
+            out.push({ start: pos, end: pos + qlen })
+            pos = pos + qlen
+        } else {
+            pos = pos + 1
+        }
+    }
+    return out
+}
+
+fn doc_matches_json(matches List) str {
+    var out str = "["
+    var i int = 0
+    while i < matches.len() {
+        var m = matches[i]
+        var f int = m.start
+        var t int = m.end
+        if i > 0 {
+            out = out + ","
+        }
+        out = out + "{\"from\":" + f.str() + ",\"to\":" + t.str() + "}"
+        i = i + 1
+    }
+    out = out + "]"
+    return out
+}
+
+fn doc_reverse_patches_json(matches List, replacement str) str {
+    var esc str = doc_json_escape(replacement)
+    var out str = "["
+    var i int = matches.len()
+    var first bool = true
+    while i > 0 {
+        i = i - 1
+        var m = matches[i]
+        var f int = m.start
+        var t int = m.end
+        if !first {
+            out = out + ","
+        }
+        first = false
+        out = out + "{\"from\":" + f.str() + ",\"to\":" + t.str() + ",\"insert\":\"" + esc + "\"}"
+    }
+    out = out + "]"
+    return out
+}
+
 store EditorStore {
     model {
         // Tab 对象（key/path/title/body/original_body/dirty）。typed 声明
@@ -564,6 +718,30 @@ store EditorStore {
         var rich_fallback_uid int = 0
         var rich_fallback_key str = ""
         var rich_fallback_rev int = 0
+        // —— PLAN-049: 文内查找替换（独立于工作区 find_panel 与快速打开，
+        // 绝不调用 /api/search_wiki）与每标签视图状态恢复计数。----
+        var doc_find_open bool = false
+        var doc_find_replace bool = false
+        var doc_find_q str = ""
+        var doc_replace_q str = ""
+        var doc_find_case bool = false
+        var doc_find_in_sel bool = false
+        var doc_find_sel_from int = 0
+        var doc_find_sel_to int = 0
+        var doc_find_rev int = -1
+        var doc_find_total int = 0
+        var doc_find_cur int = 0
+        var doc_find_cur_from int = -1
+        var doc_find_cur_to int = -1
+        var doc_find_matches_json str = "[]"
+        var doc_find_note str = ""
+        var doc_find_focus_seq int = 0
+        var doc_replace_in_flight bool = false
+        var doc_replace_applied int = 0
+        var doc_replace_refused int = 0
+        var view_restore_count int = 0
+        var view_restore_stale int = 0
+        var view_restore_last_status str = ""
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -607,6 +785,11 @@ store EditorStore {
         RichPatch(int, str, int, str, int, int, int, int, str, str),
         RichFallback(int, str, int, str, str, int, int, int, str),
         RichFallbackGoSource, RichFallbackApplyOnce, RichFallbackDismiss,
+        DocFindOpen(bool), DocFindClose, DocFindQuery(str), DocReplaceQuery(str),
+        DocFindToggleCase, DocFindToggleSel, DocFindToggleReplace,
+        DocFindRefresh(bool), DocFindNext, DocFindPrev,
+        DocReplaceOne, DocReplaceAll,
+        SaveActiveViewState, RestoreTabViewState(str, int),
     }
 
     on {
@@ -615,6 +798,18 @@ store EditorStore {
         // 世代递增（PLAN-036——切档/开新/关闭重排同口覆盖；构造走本口故
         // 新 tab 亦递增；A→B→A 往返后世代不回退——导航票据过期判据）----
         .TabActivate(i) -> {
+            // PLAN-049: 切页前先保存当前离开标签的视图状态（光标、反向选区、滚动首行）。
+            if .tab >= 0 && .tab < .tabs.len() && .active_key != "" && .src_show {
+                var snap_out str = code_editor_view_snapshot(.active_key)
+                if snap_out != "" {
+                    .tabs[.tab].view_saved = true
+                    .tabs[.tab].view_anchor = doc_json_int(snap_out, "anchor", 0)
+                    .tabs[.tab].view_head = doc_json_int(snap_out, "head", 0)
+                    .tabs[.tab].view_scroll_top = doc_json_int(snap_out, "scrollTop", 0)
+                    .tabs[.tab].view_first_line = doc_json_int(snap_out, "firstVisibleLine", 0)
+                    .tabs[.tab].view_rev = .active_rev
+                }
+            }
             .open_focus = .open_focus + 1
             .tab_count = .tabs.len()
             .tab = i
@@ -647,6 +842,17 @@ store EditorStore {
             .rich_fallback_reason = ""
             .rich_fallback_msg = ""
             .rich_fallback_pending = ""
+            // PLAN-049: 若文内搜索条打开，清除旧标签选区范围并在新标签原文上刷新匹配。
+            if .doc_find_open {
+                .doc_find_in_sel = false
+                .doc_find_sel_from = 0
+                .doc_find_sel_to = 0
+                .doc_find_note = ""
+                if .active_ro != "" {
+                    .doc_find_replace = false
+                }
+                store.DocFindRefresh(false)
+            }
         }
 
         // ---- Open({path})：已开 tab 激活；否则 exists 守卫 + 读盘新 tab ----
@@ -734,6 +940,12 @@ store EditorStore {
                             tab_uid: .tab_seq,
                             lc_review: false,
                             import_name: "",
+                            view_saved: false,
+                            view_anchor: 0,
+                            view_head: 0,
+                            view_scroll_top: 0,
+                            view_first_line: 0,
+                            view_rev: 0,
                         })
                         found = .tabs.len() - 1
                         console_log("open: " + path)
@@ -814,6 +1026,12 @@ store EditorStore {
                 .active_body = shown
                 .active_dirty = .tabs[j].dirty
                 if changed {
+                    if .doc_replace_in_flight {
+                        .doc_replace_in_flight = false
+                        if .doc_find_open {
+                            store.DocFindRefresh(false)
+                        }
+                    }
                     // 文档修订已前进：在途预览快照过期，票据作废。
                     // PLAN-052：若当前处于受限保真富文本态（如由单一历史撤销/重做触发），保持富文本态。
                     .preview = false
@@ -894,6 +1112,8 @@ store EditorStore {
                         .editor_mode = "preview"
                         .rich_fallback_open = false
                         .rich_fallback_stage = ""
+                        // PLAN-049: 预览态只查不改，收起替换行。
+                        .doc_find_replace = false
                     }
                 }
             } else {
@@ -1591,6 +1811,12 @@ store EditorStore {
                     tab_uid: .tab_seq,
                     lc_review: false,
                     import_name: "",
+                    view_saved: false,
+                    view_anchor: 0,
+                    view_head: 0,
+                    view_scroll_top: 0,
+                    view_first_line: 0,
+                    view_rev: 0,
                 })
                 .tab_count = .tabs.len()
                 store.TabActivate(.tab_count - 1)
@@ -2236,6 +2462,12 @@ store EditorStore {
                 tab_uid: .tab_seq,
                 lc_review: false,
                 import_name: fname,
+                view_saved: false,
+                view_anchor: 0,
+                view_head: 0,
+                view_scroll_top: 0,
+                view_first_line: 0,
+                view_rev: 0,
             })
             .tab_count = .tabs.len()
             store.TabActivate(.tab_count - 1)
@@ -2484,11 +2716,25 @@ store EditorStore {
                                 }
                             }
                             if settle_ok {
+                                // PLAN-049: 重载改写 key 前先捕获原视图位置，供重挂载后安全夹取恢复。
+                                if .active_key != "" && .src_show {
+                                    var rsnap str = code_editor_view_snapshot(.active_key)
+                                    if rsnap != "" {
+                                        .tabs[hit].view_saved = true
+                                        .tabs[hit].view_anchor = doc_json_int(rsnap, "anchor", 0)
+                                        .tabs[hit].view_head = doc_json_int(rsnap, "head", 0)
+                                        .tabs[hit].view_scroll_top = doc_json_int(rsnap, "scrollTop", 0)
+                                        .tabs[hit].view_first_line = doc_json_int(rsnap, "firstVisibleLine", 0)
+                                        .tabs[hit].view_rev = .active_rev
+                                    }
+                                }
                                 .tabs[hit].body = body
                                 .tabs[hit].original_body = body
                                 .tabs[hit].disk_version = reload_ver
                                 .tabs[hit].lc_review = false
                                 .tabs[hit].dirty = false
+                                .tabs[hit].src_rev = .tabs[hit].src_rev + 1
+                                .active_rev = .tabs[hit].src_rev
                                 .reload_nonce = .reload_nonce + 1
                                 .tabs[hit].key = .tabs[hit].path + "#r" + .reload_nonce.str()
                                 .active_key = .tabs[hit].key
@@ -2752,6 +2998,12 @@ store EditorStore {
                 tab_uid: .tab_seq,
                 lc_review: false,
                 import_name: "",
+                view_saved: false,
+                view_anchor: 0,
+                view_head: 0,
+                view_scroll_top: 0,
+                view_first_line: 0,
+                view_rev: 0,
             })
             .tab_count = .tabs.len()
             store.TabActivate(.tab_count - 1)
@@ -2831,6 +3083,341 @@ store EditorStore {
                 console_log("edit-refused: select-all")
             }
             .console = console_lines()
+        }
+
+        // ---- PLAN-049: 独立文内查找替换（直接扫 active_body，绝不调用工作区检索）----
+        .DocFindOpen(want_replace) -> {
+            if .tab_count > 0 && .active_key != "" {
+                .doc_find_open = true
+                .doc_find_note = ""
+                if want_replace {
+                    if .src_show && .active_ro == "" {
+                        .doc_find_replace = true
+                    } else {
+                        .doc_find_replace = false
+                        if .preview {
+                            .doc_find_note = "只读预览模式仅支持查找"
+                        } else {
+                            .doc_find_note = "只读文档不可替换"
+                        }
+                    }
+                } else {
+                    .doc_find_replace = false
+                }
+                if .src_show {
+                    var sel_json str = code_editor_get_selection(.active_key)
+                    var sf int = doc_json_int(sel_json, "from", 0)
+                    var st int = doc_json_int(sel_json, "to", 0)
+                    if st > sf {
+                        .doc_find_sel_from = sf
+                        .doc_find_sel_to = st
+                    }
+                }
+                .doc_find_focus_seq = .doc_find_focus_seq + 1
+                store.DocFindRefresh(true)
+            }
+        }
+        .DocFindClose -> {
+            if .doc_find_open {
+                .doc_find_open = false
+                .doc_find_replace = false
+                .doc_find_note = ""
+                if .active_key != "" && .src_show {
+                    code_editor_set_find_highlights(.active_key, "[]", -1)
+                    code_editor_focus(.active_key)
+                }
+            }
+        }
+        .DocFindQuery(q) -> {
+            .doc_find_q = q
+            .doc_find_cur = 1
+            .doc_find_note = ""
+            store.DocFindRefresh(true)
+        }
+        .DocReplaceQuery(r) -> {
+            .doc_replace_q = r
+            .doc_find_note = ""
+        }
+        .DocFindToggleCase -> {
+            .doc_find_case = !.doc_find_case
+            .doc_find_cur = 1
+            .doc_find_note = ""
+            store.DocFindRefresh(true)
+        }
+        .DocFindToggleSel -> {
+            .doc_find_in_sel = !.doc_find_in_sel
+            .doc_find_note = ""
+            if .doc_find_in_sel && .src_show && .active_key != "" {
+                var sel_json str = code_editor_get_selection(.active_key)
+                var sf int = doc_json_int(sel_json, "from", 0)
+                var st int = doc_json_int(sel_json, "to", 0)
+                if st > sf {
+                    .doc_find_sel_from = sf
+                    .doc_find_sel_to = st
+                }
+            }
+            .doc_find_cur = 1
+            store.DocFindRefresh(true)
+        }
+        .DocFindToggleReplace -> {
+            if .doc_find_replace {
+                .doc_find_replace = false
+            } else {
+                if .src_show && .active_ro == "" {
+                    .doc_find_replace = true
+                } else {
+                    .doc_find_note = "只读或预览模式下不可替换"
+                }
+            }
+        }
+        .DocFindRefresh(reveal) -> {
+            var matches List = doc_find_matches_in(.active_body, .doc_find_q, .doc_find_case, .doc_find_in_sel, .doc_find_sel_from, .doc_find_sel_to)
+            .doc_find_rev = .active_rev
+            var n int = matches.len()
+            .doc_find_total = n
+            .doc_find_matches_json = doc_matches_json(matches)
+            if n == 0 {
+                .doc_find_cur = 0
+                .doc_find_cur_from = -1
+                .doc_find_cur_to = -1
+                if .active_key != "" && .src_show {
+                    code_editor_set_find_highlights(.active_key, "[]", -1)
+                }
+            } else {
+                var cur int = .doc_find_cur
+                if cur < 1 { cur = 1 }
+                if cur > n { cur = 1 }
+                .doc_find_cur = cur
+                var m = matches[cur - 1]
+                .doc_find_cur_from = m.start
+                .doc_find_cur_to = m.end
+                if .active_key != "" && .src_show {
+                    code_editor_set_find_highlights(.active_key, .doc_find_matches_json, cur - 1)
+                    if reveal {
+                        code_editor_reveal_range(.active_key, .doc_find_cur_from, .doc_find_cur_to, true)
+                    }
+                }
+            }
+        }
+        .DocFindNext -> {
+            if .doc_find_open && .doc_find_q != "" {
+                var matches List = doc_find_matches_in(.active_body, .doc_find_q, .doc_find_case, .doc_find_in_sel, .doc_find_sel_from, .doc_find_sel_to)
+                .doc_find_rev = .active_rev
+                var n int = matches.len()
+                .doc_find_total = n
+                .doc_find_matches_json = doc_matches_json(matches)
+                if n == 0 {
+                    .doc_find_cur = 0
+                    .doc_find_cur_from = -1
+                    .doc_find_cur_to = -1
+                    if .active_key != "" && .src_show {
+                        code_editor_set_find_highlights(.active_key, "[]", -1)
+                    }
+                } else {
+                    var nxt int = .doc_find_cur + 1
+                    if nxt > n || nxt < 1 {
+                        nxt = 1
+                    }
+                    .doc_find_cur = nxt
+                    var m = matches[nxt - 1]
+                    .doc_find_cur_from = m.start
+                    .doc_find_cur_to = m.end
+                    if .active_key != "" && .src_show {
+                        code_editor_set_find_highlights(.active_key, .doc_find_matches_json, nxt - 1)
+                        code_editor_reveal_range(.active_key, .doc_find_cur_from, .doc_find_cur_to, true)
+                    }
+                }
+            }
+        }
+        .DocFindPrev -> {
+            if .doc_find_open && .doc_find_q != "" {
+                var matches List = doc_find_matches_in(.active_body, .doc_find_q, .doc_find_case, .doc_find_in_sel, .doc_find_sel_from, .doc_find_sel_to)
+                .doc_find_rev = .active_rev
+                var n int = matches.len()
+                .doc_find_total = n
+                .doc_find_matches_json = doc_matches_json(matches)
+                if n == 0 {
+                    .doc_find_cur = 0
+                    .doc_find_cur_from = -1
+                    .doc_find_cur_to = -1
+                    if .active_key != "" && .src_show {
+                        code_editor_set_find_highlights(.active_key, "[]", -1)
+                    }
+                } else {
+                    var prv int = .doc_find_cur - 1
+                    if prv < 1 {
+                        prv = n
+                    }
+                    .doc_find_cur = prv
+                    var m = matches[prv - 1]
+                    .doc_find_cur_from = m.start
+                    .doc_find_cur_to = m.end
+                    if .active_key != "" && .src_show {
+                        code_editor_set_find_highlights(.active_key, .doc_find_matches_json, prv - 1)
+                        code_editor_reveal_range(.active_key, .doc_find_cur_from, .doc_find_cur_to, true)
+                    }
+                }
+            }
+        }
+        .DocReplaceOne -> {
+            var ok bool = true
+            if .tab_count == 0 || .active_key == "" {
+                ok = false
+            }
+            if ok && (!.src_show || .preview || .active_ro != "") {
+                ok = false
+                .doc_find_note = "只读或预览模式禁止替换"
+            }
+            if ok && .doc_find_q == "" {
+                ok = false
+                .doc_find_note = "空查询禁止替换"
+            }
+            if ok && .doc_find_rev != .active_rev {
+                ok = false
+                .doc_find_note = "文档已变更，已刷新匹配（未替换）"
+                .doc_replace_refused = .doc_replace_refused + 1
+                store.DocFindRefresh(false)
+            } else {
+                if ok && (.doc_find_total == 0 || .doc_find_cur < 1 || .doc_find_cur_from < 0 || .doc_find_cur_to <= .doc_find_cur_from) {
+                    ok = false
+                    .doc_find_note = "无匹配项"
+                }
+                if ok {
+                    var cur_slice str = .active_body.substr(.doc_find_cur_from, .doc_find_cur_to - .doc_find_cur_from)
+                    var expected str = .doc_find_q
+                    var actual str = cur_slice
+                    if !.doc_find_case {
+                        expected = expected.to_lower()
+                        actual = actual.to_lower()
+                    }
+                    if actual != expected {
+                        ok = false
+                        .doc_find_note = "匹配区间已过期（未替换）"
+                    }
+                }
+                if ok {
+                    var old_len int = .doc_find_cur_to - .doc_find_cur_from
+                    var new_len int = .doc_replace_q.len()
+                    if .doc_find_in_sel {
+                        .doc_find_sel_to = .doc_find_sel_to + (new_len - old_len)
+                        if .doc_find_sel_to < .doc_find_sel_from {
+                            .doc_find_sel_to = .doc_find_sel_from
+                        }
+                    }
+                    .doc_replace_in_flight = true
+                    var applied bool = code_editor_replace_range(.active_key, .doc_find_cur_from, .doc_find_cur_to, .doc_replace_q)
+                    if applied {
+                        .doc_replace_applied = .doc_replace_applied + 1
+                        .doc_find_note = "已替换 1 处"
+                        console_log("doc-replace-one: " + .active_key)
+                    } else {
+                        .doc_replace_in_flight = false
+                        .doc_replace_refused = .doc_replace_refused + 1
+                        .doc_find_note = "替换未生效"
+                    }
+                } else {
+                    .doc_replace_refused = .doc_replace_refused + 1
+                    console_log("doc-replace-one-refused: " + .doc_find_note)
+                }
+            }
+            .console = console_lines()
+        }
+        .DocReplaceAll -> {
+            var ok bool = true
+            if .tab_count == 0 || .active_key == "" {
+                ok = false
+            }
+            if ok && (!.src_show || .preview || .active_ro != "") {
+                ok = false
+                .doc_find_note = "只读或预览模式禁止替换"
+            }
+            if ok && .doc_find_q == "" {
+                ok = false
+                .doc_find_note = "空查询禁止替换"
+            }
+            if ok && .doc_find_rev != .active_rev {
+                ok = false
+                .doc_find_note = "文档已变更，已刷新匹配（未替换）"
+                .doc_replace_refused = .doc_replace_refused + 1
+                store.DocFindRefresh(false)
+            } else {
+                var matches List = []
+                if ok {
+                    matches = doc_find_matches_in(.active_body, .doc_find_q, .doc_find_case, .doc_find_in_sel, .doc_find_sel_from, .doc_find_sel_to)
+                    if matches.len() == 0 {
+                        ok = false
+                        .doc_find_note = "无匹配项"
+                    }
+                }
+                if ok {
+                    var cnt int = matches.len()
+                    var patches str = doc_reverse_patches_json(matches, .doc_replace_q)
+                    if .doc_find_in_sel {
+                        var delta int = cnt * (.doc_replace_q.len() - .doc_find_q.len())
+                        .doc_find_sel_to = .doc_find_sel_to + delta
+                        if .doc_find_sel_to < .doc_find_sel_from {
+                            .doc_find_sel_to = .doc_find_sel_from
+                        }
+                    }
+                    .doc_replace_in_flight = true
+                    var applied bool = code_editor_replace_batch(.active_key, patches)
+                    if applied {
+                        .doc_replace_applied = .doc_replace_applied + cnt
+                        .doc_find_note = "已替换 " + cnt.str() + " 处（一次撤销）"
+                        console_log("doc-replace-all: " + cnt.str() + " in " + .active_key)
+                    } else {
+                        .doc_replace_in_flight = false
+                        .doc_replace_refused = .doc_replace_refused + 1
+                        .doc_find_note = "批量替换未生效"
+                    }
+                } else {
+                    .doc_replace_refused = .doc_replace_refused + 1
+                    console_log("doc-replace-all-refused: " + .doc_find_note)
+                }
+            }
+            .console = console_lines()
+        }
+        .SaveActiveViewState -> {
+            if .tab >= 0 && .tab < .tabs.len() && .active_key != "" && .src_show {
+                var snap str = code_editor_view_snapshot(.active_key)
+                if snap != "" {
+                    .tabs[.tab].view_saved = true
+                    .tabs[.tab].view_anchor = doc_json_int(snap, "anchor", 0)
+                    .tabs[.tab].view_head = doc_json_int(snap, "head", 0)
+                    .tabs[.tab].view_scroll_top = doc_json_int(snap, "scrollTop", 0)
+                    .tabs[.tab].view_first_line = doc_json_int(snap, "firstVisibleLine", 0)
+                    .tabs[.tab].view_rev = .active_rev
+                }
+            }
+        }
+        .RestoreTabViewState(target_key, expected_gen) -> {
+            if target_key == "" || target_key != .active_key || !.src_show || .tab < 0 || .tab >= .tabs.len() {
+                .view_restore_stale = .view_restore_stale + 1
+                .view_restore_last_status = "stale"
+                console_log("view-restore-stale: " + target_key)
+            } else {
+                var saved bool = .tabs[.tab].view_saved
+                if saved {
+                    var anc int = .tabs[.tab].view_anchor
+                    var hd int = .tabs[.tab].view_head
+                    var st int = .tabs[.tab].view_scroll_top
+                    var fl int = .tabs[.tab].view_first_line
+                    var payload str = "{\"anchor\":" + anc.str() + ",\"head\":" + hd.str() + ",\"scrollTop\":" + st.str() + ",\"firstVisibleLine\":" + fl.str() + "}"
+                    var res str = code_editor_view_restore(target_key, payload, expected_gen)
+                    if res.contains("\"applied\"") {
+                        .view_restore_count = .view_restore_count + 1
+                        .view_restore_last_status = "applied"
+                    } else {
+                        .view_restore_stale = .view_restore_stale + 1
+                        .view_restore_last_status = "stale"
+                    }
+                } else {
+                    .view_restore_last_status = "none"
+                }
+                if .doc_find_open && .doc_find_q != "" {
+                    store.DocFindRefresh(false)
+                }
+            }
         }
         // 说明开关（PLAN-035）：Open = 菜单入口共口（六守卫 handler 同
         // 形置位语义）；Close = 仅清旗标（不清 dirty、不重挂载、不触

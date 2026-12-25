@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-049
-status: drafting
+status: execution_done
 feature_name: 增加文内查找替换和标签视图恢复
 author: [codex]
 created_at: 2026-12-22T08:10:17Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T06:45:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-048]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -94,14 +94,33 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `plan-049-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-049/<repo>`（Wave 2，待 PLAN-048 合入后与 PLAN-052、PLAN-055 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `app.at` 和新搜索条区分文内查询与 `find_panel.at`，auto-ui 验证跳转。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down、auto-jade 在原文范围上完成单次与批量替换，核对历史和版本门。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui、auto-lang、auto-jade 接选区和视口回报，验证切页、旧实例销毁和边界。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `app.at` 和新搜索条区分文内查询与 `find_panel.at`，auto-ui 验证跳转。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down、auto-jade 在原文范围上完成单次与批量替换，核对历史和版本门。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui、auto-lang、auto-jade 接选区和视口回报，验证切页、旧实例销毁和边界。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-049 r2 · `outcome: execution_done` · `next: review`（T-01..T-03 完成）。
+  - **工作树与候选提交（branch `plan-049-dev`）**：
+    - `auto-down`：base `3e3cfd2` → `12118aa`（`selection-map.ts` UTF-8↔UTF-16 映射、反向夹取、字面非重叠搜索与修订绑定逆序批量替换 + Vitest + 重建 `@autodown/engine` `dist/`）。
+    - `auto-ui`：base `2e7ba2de` → `1a6ca777`（`code_editor/core/mod.rs` & `code_editor_provider.rs` 带方向选区 `code_editor_set_selection`、文本截短 UTF-8 夹取、真实视口回报 `code_editor_reveal_range`/`ViewportReport`、未挂载/已销毁/过期修订拒绝、用户滚动取消待执行定位与 5 项 `plan049_*` 单元测试；`auto-ui-tools/src/vue.rs` `CodeEditor.vue` 可滚视口高度修复、`editorBridge.ts` 查找高亮/定位/原子批量替换/视图快照恢复/迟到回调取消、`sourceEol.ts` 多同线变更表修复与 CRLF 偏移互转、`natives.ts` B 层路由）。
+    - `auto-jade`：base `d5b96a8` → 本提交（`src/front/editor_store.at`、`src/front/app.at`、`scripts/regen-vue.mjs` 独立停靠文内查找替换条与每标签视图恢复；`tests/default-editor/049/` 5 案定向测试套件；SD-01/SD-02 规范更新）。
+    - `auto-lang`：只读基线未改（未新增必需语言仓变更，Vue B 层由 `auto-ui-tools/src/vue.rs` 自洽接线）。
+  - **执行环境与验证命令**：
+    - Linux aarch64，Node `v24.24.0`（`/usr/lib/chatgpt/resources`），独立端口 `AUTO_JADE_049_PORT=9497` / `AUTO_JADE_049_FRONT_PORT=4981`，独立 `CARGO_TARGET_DIR=/home/zpm/autostack/.wt/jade-049/target`。
+    - `pnpm --filter @autodown/engine exec vitest run src/editor/engine/__tests__/selection-map-source.test.ts && pnpm --filter @autodown/engine build`：4/4 Vitest 通过，engine dist 重建并通过全部契约守卫。
+    - `CARGO_TARGET_DIR=/home/zpm/autostack/.wt/jade-049/target CARGO_BUILD_JOBS=5 cargo test -p auto-ui-runtime --lib -- plan049_`：5/5 原生单元测试通过。
+    - `AUTO_UI_TOOL_BIN=/home/zpm/autostack/.wt/jade-049/target/debug/auto-ui-tool node scripts/regen-vue.mjs`：`vue-tsc` 0 错，`vite build` 绿。
+    - `AUTO_JADE_049_PORT=9497 AUTO_JADE_049_FRONT_PORT=4981 node scripts/editor-check.mjs --plan 049`：**5/5 用例全部通过，136/136 断言，全部 `wallMs <= 3.4s`**：
+      - `049-v01-native-selection-reveal`：12/12（926 ms）
+      - `049-v02-engine-range-map`：50/50（1 ms）
+      - `049-v01-vue-find`：27/27（1838 ms）— 验证未保存中文/大小写/emoji/跨屏命中、真实视口滚动可见、预览仅查找禁替换、`Escape` 关闭归还焦点、零 `/api/search_wiki`、`Ctrl+Shift+F` 全库搜索独立。
+      - `049-v02-vue-replace`：23/23（3392 ms）— 验证单次替换、选区范围替换、新串含旧串 `"foo"->"foobar"` 与重叠 `"aaaa"` 逆序批量替换、一次 `Ctrl+Z` 整体撤销、空查询/零命中/编辑后过期修订/预览/只读文件零写守卫。
+      - `049-v03-vue-view-restore`：24/24（1337 ms）— 验证长文 A 反向跨屏选区 `anchor > head` → B 滚动 → 回 A 恢复实际可见首行/反向选区/光标且零内容/脏标变更、旧键与旧实例代次回调拒绝、用户滚动取消迟到恢复、磁盘截短重载安全夹取。
+  - **原始证据路径**：`tests/default-editor/049/.results/*.json` 及归档副本 `/home/zpm/autostack/plan-artifacts/plan-049/*.json`。
+  - **未覆盖项（如实保留）**：原生 AV 桌面实机窗口交互（`--desktop-only`）未在无头环境运行；首版不引入正则匹配与跨文件批量替换。
 - 2026-12-25 · `stage: new` · PLAN-049 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，补充界面设计图 `attachments/designs/049-in-doc-find-replace.jpg`，纳入 Wave 2 与 PLAN-052/055 并行实施队列（前置 PLAN-048 不变）。
 - 2026-12-22 · `stage: new` · PLAN-049 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [048](048-ime-history-and-commands.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
