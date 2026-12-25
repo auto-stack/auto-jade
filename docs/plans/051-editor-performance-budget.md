@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-051
-status: execution_done
+status: reviewed
 feature_name: 控制启动、输入、草稿和索引延迟
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-25T07:30:00Z
+updated_at: 2026-12-25T07:32:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-048, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -95,10 +95,16 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `tests/default-editor/051/` 建可复现基准，分段归因并消除单文件启动对整库的依赖。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down 根据帧和解析数据优化输入，更改前后同机比较并验证长文。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。（已完成 F-01/F-02/O-1 定向修复与复验）
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
+
+- 2026-12-25 · `stage: review` · PLAN-051 r2（final Round 2 · T-04）· `outcome: pass` · `next: merge (T-05)` · 详评见 [PLAN-051-review.md](../reviews/PLAN-051-review.md)：
+  - **受审基线**：`auto-jade` `0e0bce4`（base `9c8417d`）、`auto-down` `5e754d0`（base `9f69c39`，Round 1 已零缺陷通过），分支 `plan-051-dev`，工作树 `/home/zpm/autostack/.wt/jade-051/`。
+  - **复跑核验**：`AUTO_JADE_051_PORT=9517 AUTO_JADE_051_FRONT_PORT=5181 node scripts/editor-check.mjs --plan 051` **3/3 PASS（117/117 断言，单案 `4155/7724/1770 ms` 均 ≤10 s）**；刷新后原始样本 `ceil(0.95*N)` 重算与 `bench-baseline.json` 100% 精确一致（冷开 P95 `462.133/450.231 ms`、热开 P95 `32.600/48.400 ms`、100 KiB 输入 P95 `22.954 ms`、30/30 独立冷开 `walkCount===0`、`incTagsMs: 18.884 ms`）。
+  - **缺陷闭环**：F-01（`wsys.at:3039` `i2 = i2 + 1`，探针 P3a 证 48 标签 0 空 `paths`、`性能基准` 200→199 页、增量≡全量）、F-02（`editor_store.at:2078` `SaveSeq` `else` 重置 `draft_state="error"`，探针 P4b 证故障后 30 笔编辑恢复落盘并确认 `conf=33`）、O-1（`lifecycle.at:1707` `lc_pair_old`，`dirty.txt` 零 `\t`）均已关闭。
+  - **规范增量与限制**：SD-01（`release-readiness.md` §8）与 SD-02（`draft-recovery.md` §7）核对一致，零 `specs.json` 写入；原生桌面物理 VSync 时钟（`--desktop-only`）与全量 gate（PLAN-057 T-05）保留为明确未覆盖限制。
 
 - 2026-12-25 · `stage: work` · PLAN-051 r2（T-03 定向修复 F-01 / F-02 / O-1）· `outcome: pass` · `next: review`（分支 `plan-051-dev`，`auto-down` 维持已通过的 `5e754d0` 未改动）：
   - **F-01 修复**：`src/back/wsys.at:3039` `tags_json` pass-2 循环步进恢复 `i2 = i2 + 1`；重建后端二进制 `/home/zpm/autostack/.wt/jade-051/target/debug/auto-jade-e44d1241-back`；`v03-coalesce-and-inc-index.test.mjs` 新增全量与变更后真值断言（200 页语料 0 个空 `paths` 标签、`"性能基准"` 200→198 页、`"daily100k"` 精确映射 100 KiB 档、`inline_inc_051`/`inc-tag-alpha` 精确映射修改页）。
