@@ -16,7 +16,27 @@
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
 use doc_format: strip_doc_ext
-use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin
+use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin, asset_inspect_target, asset_insert, asset_save_as_preview, asset_save_as_apply
+
+// PLAN-054: lightweight scalar JSON field extractors (store-safe on both VM & Vue).
+fn jget_str(raw str, key str) str {
+    var pat str = "\"" + key + "\":\""
+    var p = raw.split(pat)
+    if p.len() < 2 {
+        return ""
+    }
+    var rest str = p[1]
+    var q = rest.split("\"")
+    if q.len() < 1 {
+        return ""
+    }
+    return q[0]
+}
+
+fn jget_bool(raw str, key str) bool {
+    var pat str = "\"" + key + "\":true"
+    return raw.contains(pat)
+}
 
 // PLAN-044 envelope parser.  Backend envelopes are:
 //   status \n version \n note \n content   (content is raw and may contain \n)
@@ -742,6 +762,34 @@ store EditorStore {
         var view_restore_count int = 0
         var view_restore_stale int = 0
         var view_restore_last_status str = ""
+        // —— PLAN-054 相对图片预览、附件插入与另存路径改写预览 ——
+        var asset_open bool = false
+        var asset_filename str = ""
+        var asset_b64 str = ""
+        var asset_sha256 str = ""
+        var asset_is_image bool = true
+        var asset_target_dir str = ""
+        var asset_exists bool = false
+        var asset_same_content bool = false
+        var asset_suggested_name str = ""
+        var asset_policy str = "unique"
+        var asset_error str = ""
+        var asset_untitled_warn bool = false
+        var asset_status str = ""
+        var asset_doc_uid int = 0
+        var asset_doc_rev int = -1
+        var asset_doc_path str = ""
+        var asset_unreferenced_open bool = false
+        var asset_unreferenced_path str = ""
+        var asset_unreferenced_note str = ""
+        var asset_undo_uid int = 0
+        var asset_undo_rev int = -1
+        var asset_undo_prev str = ""
+        var save_as_rw_open bool = false
+        var save_as_rw_dst str = ""
+        var save_as_rw_text str = ""
+        var save_as_rw_rows = []
+        var save_as_rw_count int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -790,6 +838,9 @@ store EditorStore {
         DocFindRefresh(bool), DocFindNext, DocFindPrev,
         DocReplaceOne, DocReplaceAll,
         SaveActiveViewState, RestoreTabViewState(str, int),
+        AssetPrepare(str, str, str, bool), AssetSetPolicy(str), AssetCancel, AssetConfirm,
+        AssetUnreferencedClose, AssetSaveUntitledFirst,
+        SaveAsPreview(str), SaveAsRewriteConfirm, SaveAsRewriteKeepRaw, SaveAsRewriteCancel,
     }
 
     on {
@@ -3031,11 +3082,34 @@ store EditorStore {
         // 明确拒绝写命令，绝不从只读预览或弹窗篡改原文。编辑器拥有历史栈与
         // 选区，宿主不复制历史栈。----
         .ActUndo -> {
-            if .tab_count > 0 && (.src_show || .rich_mode) && .active_ro == "" && .active_key != "" {
-                code_editor_undo(.active_key)
-                console_log("edit: undo " + .active_key)
-            } else {
-                console_log("edit-refused: undo")
+            var did_asset_undo bool = false
+            if .tab >= 0 && .tab < .tabs.len() && .src_show && .active_ro == "" {
+                if .tabs[.tab].tab_uid == .asset_undo_uid && .tabs[.tab].src_rev == .asset_undo_rev {
+                    var prev_body str = .asset_undo_prev
+                    .asset_undo_uid = 0
+                    .asset_undo_rev = -1
+                    .asset_undo_prev = ""
+                    .tabs[.tab].body = prev_body
+                    .tabs[.tab].dirty = prev_body != .tabs[.tab].original_body
+                    .tabs[.tab].src_rev = .tabs[.tab].src_rev + 1
+                    .reload_nonce = .reload_nonce + 1
+                    .tabs[.tab].key = .tabs[.tab].path + "#a" + .reload_nonce.str()
+                    .active_key = .tabs[.tab].key
+                    .active_body = prev_body
+                    .active_dirty = .tabs[.tab].dirty
+                    .active_rev = .tabs[.tab].src_rev
+                    .asset_status = "已撤销附件引用（磁盘附件保留）"
+                    console_log("edit: undo-asset " + .active_key)
+                    did_asset_undo = true
+                }
+            }
+            if !did_asset_undo {
+                if .tab_count > 0 && (.src_show || .rich_mode) && .active_ro == "" && .active_key != "" {
+                    code_editor_undo(.active_key)
+                    console_log("edit: undo " + .active_key)
+                } else {
+                    console_log("edit-refused: undo")
+                }
             }
             .console = console_lines()
         }
@@ -4781,6 +4855,283 @@ store EditorStore {
                 } else {
                     .save_note = "保存失败：" + status + " " + note
                     console_log("history-warn-proceed-failed: " + status + " " + p)
+                }
+            }
+            .console = console_lines()
+        }
+
+        // ---- PLAN-054：附件插入检查、排他落盘、单笔可撤销插入与切页/修订漂移残留提示 ----
+
+        .AssetPrepare(filename, b64, sha256, is_image) -> {
+            .asset_error = ""
+            .asset_untitled_warn = false
+            .asset_exists = false
+            .asset_same_content = false
+            .asset_suggested_name = filename
+            .asset_policy = "unique"
+            .asset_filename = filename
+            .asset_b64 = b64
+            .asset_sha256 = sha256
+            .asset_is_image = is_image
+            if .tab < 0 || .tab >= .tabs.len() {
+                .asset_error = "请先打开文档后再插入附件"
+                .asset_open = true
+            } else {
+                var uid int = .tabs[.tab].tab_uid
+                var rev int = .tabs[.tab].src_rev
+                var doc_path str = .tabs[.tab].path
+                .asset_doc_uid = uid
+                .asset_doc_rev = rev
+                .asset_doc_path = doc_path
+                if doc_path == "" {
+                    .asset_untitled_warn = true
+                    .asset_target_dir = "（未命名文档——请先选择保存位置）"
+                    .asset_error = "未命名文档请先选择保存位置后再插入附件"
+                    .asset_open = true
+                } else {
+                    var raw str = ""
+                    try {
+                        raw = asset_inspect_target(doc_path, "assets", filename, sha256).wait
+                    } catch (e) {
+                        raw = "{\"ok\":false,\"error\":\"transport\",\"reason\":\"无法连接文件服务\"}"
+                    }
+                    if jget_bool(raw, "ok") {
+                        .asset_target_dir = jget_str(raw, "target_dir")
+                        .asset_exists = jget_bool(raw, "exists")
+                        .asset_same_content = jget_bool(raw, "same_content")
+                        .asset_suggested_name = jget_str(raw, "suggested_name")
+                        if .asset_suggested_name == "" {
+                            .asset_suggested_name = filename
+                        }
+                        .asset_policy = "unique"
+                        .asset_open = true
+                    } else {
+                        .asset_error = jget_str(raw, "reason")
+                        if .asset_error == "" {
+                            .asset_error = "检查附件目标失败"
+                        }
+                        .asset_open = true
+                    }
+                }
+            }
+            .console = console_lines()
+        }
+
+        .AssetSetPolicy(pol) -> {
+            .asset_policy = pol
+        }
+
+        .AssetCancel -> {
+            .asset_open = false
+            .asset_b64 = ""
+            .asset_error = ""
+            .asset_untitled_warn = false
+            console_log("asset-insert: cancelled (zero-write)")
+            .console = console_lines()
+        }
+
+        .AssetSaveUntitledFirst -> {
+            .asset_open = false
+            .save_as_error = ""
+            .save_as_open = true
+        }
+
+        .AssetConfirm -> {
+            if .asset_policy == "cancel" {
+                .asset_open = false
+                .asset_b64 = ""
+                .asset_error = ""
+                console_log("asset-insert: cancelled-by-choice (zero-write)")
+            } else {
+                if .asset_untitled_warn {
+                    .asset_error = "未命名文档请先选择保存位置后再插入附件"
+                } else {
+                    var doc_uid int = .asset_doc_uid
+                    var doc_rev int = .asset_doc_rev
+                    var doc_path str = .asset_doc_path
+                    var fname str = .asset_filename
+                    var b64 str = .asset_b64
+                    var pol str = .asset_policy
+                    if pol == "" {
+                        pol = "unique"
+                    }
+                    var raw str = ""
+                    try {
+                        raw = asset_insert(doc_path, "assets", fname, b64, pol).wait
+                    } catch (e) {
+                        raw = "{\"ok\":false,\"error\":\"transport\",\"reason\":\"无法连接文件服务\"}"
+                    }
+                    if !jget_bool(raw, "ok") {
+                        var why str = jget_str(raw, "reason")
+                        if why == "" {
+                            why = "附件写入失败（零插入）"
+                        }
+                        .asset_error = why
+                        console_log("asset-insert-failed: " + why)
+                    } else {
+                        var rel_path str = jget_str(raw, "rel_path")
+                        var full_rel str = jget_str(raw, "full_rel")
+                        var md_ref str = jget_str(raw, "markdown")
+                        var written_flag bool = jget_bool(raw, "written")
+                        .asset_open = false
+                        .asset_b64 = ""
+                        .asset_error = ""
+                        // 核对目标标签与文档修订是否仍在原位（T-03 / AC-03：防跨页误插或插入旧修订）
+                        var match_idx int = -1
+                        if .tab >= 0 && .tab < .tabs.len() {
+                            if .tabs[.tab].tab_uid == doc_uid && .tabs[.tab].src_rev == doc_rev && .tabs[.tab].path == doc_path && .tabs[.tab].src_ro == "" {
+                                match_idx = .tab
+                            }
+                        }
+                        if match_idx >= 0 {
+                            var prev_body str = .tabs[match_idx].body
+                            var sep str = "\n"
+                            if prev_body == "" || prev_body.ends_with("\n") {
+                                sep = ""
+                            }
+                            var next_body str = prev_body + sep + md_ref + "\n"
+                            .asset_undo_uid = doc_uid
+                            .asset_undo_prev = prev_body
+                            .tabs[match_idx].body = next_body
+                            .tabs[match_idx].dirty = next_body != .tabs[match_idx].original_body
+                            .tabs[match_idx].src_rev = .tabs[match_idx].src_rev + 1
+                            .asset_undo_rev = .tabs[match_idx].src_rev
+                            .reload_nonce = .reload_nonce + 1
+                            .tabs[match_idx].key = .tabs[match_idx].path + "#a" + .reload_nonce.str()
+                            .active_key = .tabs[match_idx].key
+                            .active_body = next_body
+                            .active_dirty = .tabs[match_idx].dirty
+                            .active_rev = .tabs[match_idx].src_rev
+                            .preview = false
+                            .src_show = true
+                            .asset_status = "附件已安全落盘"
+                            console_log("asset-inserted: " + full_rel + " -> " + rel_path)
+                        } else {
+                            // 切页 / 关窗 / 修订已变化：绝不误插，也不自动删除可能被共享的文件！
+                            .asset_unreferenced_open = true
+                            .asset_unreferenced_path = full_rel
+                            if written_flag {
+                                .asset_unreferenced_note = "附件已复制到磁盘，但原文档已切页、关闭或修订已变化，未自动插入引用（为防影响共享资源，文件未被删除）：" + full_rel
+                            } else {
+                                .asset_unreferenced_note = "目标文档已切页或修订已变化，已中止自动插入引用：" + full_rel
+                            }
+                            console_log("asset-unreferenced: " + full_rel)
+                        }
+                    }
+                }
+            }
+            .console = console_lines()
+        }
+
+        .AssetUnreferencedClose -> {
+            .asset_unreferenced_open = false
+            .asset_unreferenced_path = ""
+            .asset_unreferenced_note = ""
+        }
+
+        // ---- PLAN-054：另存为跨目录相对路径改写预览与确认 ----
+
+        .SaveAsPreview(target_raw) -> {
+            .save_as_error = ""
+            var dst str = tab_ident(target_raw)
+            if dst == "" {
+                .save_as_error = "请输入有效的目标路径"
+            } else {
+                var old_path str = ""
+                var cur_body str = ""
+                if .tab >= 0 && .tab < .tabs.len() {
+                    old_path = .tabs[.tab].path
+                    cur_body = .tabs[.tab].body
+                }
+                if old_path == "" {
+                    store.SaveAsTo(dst)
+                } else {
+                    var pv str = ""
+                    try {
+                        pv = asset_save_as_preview(old_path, dst, cur_body).wait
+                    } catch (e) {
+                        pv = ""
+                    }
+                    var rows = lc_impact_rows_of(pv)
+                    if rows.len() > 0 {
+                        .save_as_open = false
+                        .save_as_rw_dst = dst
+                        .save_as_rw_text = pv
+                        .save_as_rw_rows = rows
+                        .save_as_rw_count = rows.len()
+                        .save_as_rw_open = true
+                        console_log("save-as-rewrite-preview: " + old_path + " -> " + dst + " (" + rows.len().str() + " edits)")
+                    } else {
+                        store.SaveAsTo(dst)
+                    }
+                }
+            }
+            .console = console_lines()
+        }
+
+        .SaveAsRewriteCancel -> {
+            .save_as_rw_open = false
+            .save_as_rw_dst = ""
+            .save_as_rw_text = ""
+            .save_as_rw_rows = []
+            .save_as_rw_count = 0
+            .save_result = "cancelled"
+            .save_note = "另存已取消（零写入）"
+            console_log("save-as-rewrite: cancelled")
+            .console = console_lines()
+        }
+
+        .SaveAsRewriteKeepRaw -> {
+            var dst str = .save_as_rw_dst
+            .save_as_rw_open = false
+            .save_as_rw_dst = ""
+            .save_as_rw_text = ""
+            .save_as_rw_rows = []
+            .save_as_rw_count = 0
+            store.SaveAsTo(dst)
+        }
+
+        .SaveAsRewriteConfirm -> {
+            var dst str = .save_as_rw_dst
+            .save_as_rw_open = false
+            .save_as_rw_dst = ""
+            .save_as_rw_text = ""
+            .save_as_rw_rows = []
+            .save_as_rw_count = 0
+            if .tab >= 0 && .tab < .tabs.len() {
+                var old_path str = .tabs[.tab].path
+                var orig_buf str = .tabs[.tab].body
+                var res_raw str = ""
+                try {
+                    res_raw = asset_save_as_apply(old_path, dst, orig_buf).wait
+                } catch (e) {
+                    res_raw = "err\ntransport"
+                }
+                if res_raw.starts_with("ok\n") {
+                    var rewritten str = res_raw.substr(3, res_raw.len() - 3)
+                    .tabs[.tab].body = rewritten
+                    .active_body = rewritten
+                    store.SaveAsTo(dst)
+                    if .save_result != "saved" {
+                        // 落盘未成功时回滚内存改写，保持原缓冲不变
+                        if .tab >= 0 && .tab < .tabs.len() {
+                            if .tabs[.tab].path == old_path {
+                                .tabs[.tab].body = orig_buf
+                                .active_body = orig_buf
+                            }
+                        }
+                    } else {
+                        .reload_nonce = .reload_nonce + 1
+                        if .tab >= 0 && .tab < .tabs.len() {
+                            .tabs[.tab].key = .tabs[.tab].path + "#a" + .reload_nonce.str()
+                            .active_key = .tabs[.tab].key
+                        }
+                        .asset_status = "已按新目录改写相对资源路径并另存"
+                    }
+                } else {
+                    .save_result = "failed"
+                    .save_note = "另存路径改写失败（零写入）"
+                    console_log("save-as-rewrite-failed: " + res_raw)
                 }
             }
             .console = console_lines()

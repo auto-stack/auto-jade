@@ -56,6 +56,9 @@ widget StatusBar {
                 if .store.save_note != "" {
                     text .store.save_note { style: status_alt }
                 }
+                if .store.asset_status != "" {
+                    text .store.asset_status { style: "text-[11px] text-emerald-400" }
+                }
                 // 工作区规模警示（PLAN-021；P≤200 试用防线——D-35② 知情
                 // 不禁用口径：纯显示面条件行，功能路径零影响）。
                 if .store.ws_warn != "" {

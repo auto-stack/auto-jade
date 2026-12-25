@@ -131,3 +131,29 @@ PLAN-047 起十类入口在门判定通过之后、提交之前多一步**影响
   store 消息，未单独跑 AV 用例。032 的 vm 臂矩阵与 probe 未随本案重跑。
 - 恢复后的第一次提交固定返回 stale（设计使然，前端重新发起）。
 
+## 7. 相对图片预览、附件安全落盘与路径迁移（PLAN-054 · SD-01）
+
+PLAN-054 起，本地相对图片与附件的预览、插入及跨目录迁移遵循以下统一约束
+（权威实现：`src/back/assets.at`、`src/back/ranges.at::scan_md_in_text`、
+`src/back/api.at` `asset_read`/`asset_inspect_target`/`asset_insert`/
+`asset_save_as_preview`/`asset_save_as_apply`、`src/front/editor_store.at`
+与 `app.at`，以及 `auto-down` `markdown_parser.at`/`source_map.at`/
+`render-node.ts`、`auto-ui` `autodown_render.rs`、`auto-lang` `a2r-std::fs`）：
+
+| 面 | 规则 |
+| --- | --- |
+| 相对解析与范围守卫 | 本地图片地址一律以**当前活动文档所在目录**为基准解析（不同目录同名图片严格区分像素与规范路径），并校验规范路径不越出工作区根（独立单文件限自身目录树）且拒绝符号链接。远程 `http(s)://` / `//` 地址在未授权时绝不自动联网，仅展示原地址与提示占位。 |
+| 格式校验与失败占位 | 首批支持本地 PNG 与 JPEG 预览（含中文、空格、括号、尖括号 `<...>` 与 `"title"` 标题，渲染严格区分 `title` 与 `alt`）。缺失、无权限、越界或损坏图片不抛错崩溃、不破坏源码，就地渲染占位卡片并保留 `alt`、原路径、标题与可定位失败原因。原生 `autodown_render` 接入 `image_pipeline` 并在切页/关闭时释放会话（`release_document_image_session`）。 |
+| 附件排他落盘 | 插入图片或普通附件前先经 `asset_inspect_target` 纯读检查目标目录（默认 `<doc_dir>/assets/`；未命名文档须先选择保存位置）。写入统一走 OS 级排他新建（`OpenOptions::create_new(true)` / `O_EXCL` + `sync_all` + 读回 SHA-256 校验）：同名不同内容禁止覆盖，默认自动生成唯一文件名（`stem-2.ext`）或取消（零写入）；同名且 SHA-256 相同可显式复用（不重复写入）。 |
+| 单笔可撤销与共享保护 | 仅在磁盘读回校验通过后，才向匹配的文档实例与修订插入一条相对 Markdown 引用；一次撤销仅移除该条引用，绝不删除可能被其他文档共享的磁盘附件。 |
+| 切页 / 修订漂移残留 | 若附件已落盘但目标文档在等待期切页、关闭或修订前进，禁止误插到错误标签或过期修订，亦禁止静默删除文件；应用必须明确弹出「检测到未引用附件副本」并展示精确落盘路径，由用户决定保留或清理。 |
+| 移动与另存路径改写 | 047 移动（`lc_impact_b`/`lc_commit_b`）与 050 另存为跨目录（`asset_save_as_preview`/`asset_save_as_apply`）均在写入前预览所有相对图片/附件/链接改写（UTF-8 字节区间），支持取消（零写入）或确认后仅改写目标地址片段，逐字节保留 `alt`、`"title"`、转义、代码块、frontmatter 与未编辑区间。 |
+
+证据：`tests/default-editor/054`（`054-v01-native-engine`、`054-v01-assets-backend`、
+`054-v02-v03-vue-assets`），`node scripts/editor-check.mjs --plan 054`。
+
+已知边界（如实分列）：
+- 原生桌面真机系统剪贴板图片位图（`clipboard_media_provider.rs` 仅支持 Windows）与真实 OS 文件管理器拖入图片需在真机桌面会话经 `--desktop-only` 另行核验；无头环境已验证 Vue 浏览器粘贴/拖放/选择桥、后端排他落盘与原生 `autodown_render` + `image_pipeline` 路径。
+- 损坏图片/权限不足/复制失败等异常由真实损坏 PNG、真实符号链接/越界路径及后端 `AUTO_JADE_ASSET_FAULT=perm-denied|copy-fail` 故障注入双轨验证。
+
+

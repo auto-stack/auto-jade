@@ -663,6 +663,278 @@ fn tok_none() Tok {
     return Tok { tok_a: 0, tok_b: 0, astart: 0, aend: 0, addr: "", kind: "md" }
 }
 
+/// PLAN-054: Scan standard Markdown links & images (`[t](dest)` / `![alt](dest "title")`)
+/// across a full document, skipping frontmatter, fenced/indented code, inline code
+/// spans, and backslash-escaped openers (`\[`, `\!`), while preserving backslash escapes
+/// inside alt/label text (`![a \[b\]](dest)`), `<...>` angle-bracket destinations with
+/// spaces/parens, and balanced parentheses in destinations. Only the destination bytes
+/// sit in `[astart, aend)`.
+pub fn scan_md_in_text(text str, md bool) List<Tok> {
+    var toks List<Tok> = []
+    var lines List<str> = text.split("\n")
+    var fm_end int = -1
+    if lines.len() > 0 {
+        var first str = lines[0]
+        if first.trim() == "---" {
+            var j int = 1
+            while j < lines.len() {
+                var lj str = lines[j]
+                if lj.trim() == "---" {
+                    fm_end = j
+                    j = lines.len()
+                }
+                j = j + 1
+            }
+        }
+    }
+    var in_fence bool = false
+    var fence_ch str = ""
+    var prev_code bool = true
+    var line_base int = 0
+    var li int = 0
+    while li < lines.len() {
+        var line str = lines[li]
+        var t str = line.trim()
+        var whole_excl bool = false
+        var is_fence bool = false
+        if t.starts_with("```") || t.starts_with("~~~") {
+            is_fence = true
+            var c0 str = ch(t, 0)
+            if !in_fence {
+                in_fence = true
+                fence_ch = c0
+            } else {
+                if c0 == fence_ch {
+                    in_fence = false
+                }
+            }
+        }
+        if fm_end >= 0 {
+            if li <= fm_end {
+                whole_excl = true
+            }
+        }
+        if in_fence || is_fence {
+            whole_excl = true
+            prev_code = false
+        } else {
+            if md {
+                if !whole_excl {
+                    if is_indent(line) {
+                        if prev_code {
+                            whole_excl = true
+                        }
+                    }
+                }
+            }
+            if t == "" {
+                prev_code = true
+            } else {
+                if whole_excl {
+                    prev_code = true
+                } else {
+                    prev_code = false
+                }
+            }
+        }
+        if !whole_excl {
+            var more List<Tok> = scan_md_line(line, line_base)
+            var mi int = 0
+            while mi < more.len() {
+                toks.push(more[mi])
+                mi = mi + 1
+            }
+        }
+        line_base = line_base + blen(line) + 1
+        li = li + 1
+    }
+    return toks
+}
+
+fn scan_md_line(line str, base int) List<Tok> {
+    var out List<Tok> = []
+    var n int = blen(line)
+    var i int = 0
+    while i < n {
+        var c str = ch(line, i)
+        if c == "\\" {
+            var nxt int = i + 1
+            if nxt < n {
+                var nw int = cw(line, nxt)
+                if nw == 0 {
+                    nw = 1
+                }
+                i = nxt + nw
+            } else {
+                i = n
+            }
+        } else {
+            if c == "`" {
+                var r int = 0
+                while ch(line, i + r) == "`" {
+                    r = r + 1
+                }
+                var k int = i + r
+                var found int = -1
+                var scanning bool = true
+                while k < n {
+                    if scanning {
+                        if ch(line, k) == "`" {
+                            var r2 int = 0
+                            while ch(line, k + r2) == "`" {
+                                r2 = r2 + 1
+                            }
+                            if r2 == r {
+                                found = k + r2
+                                scanning = false
+                            } else {
+                                k = k + r2
+                            }
+                        } else {
+                            var kw int = cw(line, k)
+                            if kw == 0 {
+                                kw = 1
+                            }
+                            k = k + kw
+                        }
+                    } else {
+                        k = n
+                    }
+                }
+                if found >= 0 {
+                    i = found
+                } else {
+                    i = i + r
+                }
+            } else {
+                var is_opener bool = false
+                var bstart int = i
+                var tok_start int = i
+                if c == "[" {
+                    if line.sub(i, i + 2) != "[[" {
+                        is_opener = true
+                    }
+                } else {
+                    if c == "!" {
+                        if line.sub(i + 1, i + 2) == "[" {
+                            is_opener = true
+                            bstart = i + 1
+                            tok_start = i
+                        }
+                    }
+                }
+                if is_opener {
+                    // Find matching ']', skipping backslash escapes and inline code spans.
+                    var j int = bstart + 1
+                    var depth int = 1
+                    var close int = -1
+                    while j < n {
+                        var cj str = ch(line, j)
+                        if cj == "\\" {
+                            var jn int = j + 1
+                            if jn < n {
+                                var jw int = cw(line, jn)
+                                if jw == 0 {
+                                    jw = 1
+                                }
+                                j = jn + jw
+                            } else {
+                                j = n
+                            }
+                        } else {
+                            if cj == "`" {
+                                var cr int = 0
+                                while ch(line, j + cr) == "`" {
+                                    cr = cr + 1
+                                }
+                                var ck int = j + cr
+                                var cfound int = -1
+                                var cscan bool = true
+                                while ck < n {
+                                    if cscan {
+                                        if ch(line, ck) == "`" {
+                                            var cr2 int = 0
+                                            while ch(line, ck + cr2) == "`" {
+                                                cr2 = cr2 + 1
+                                            }
+                                            if cr2 == cr {
+                                                cfound = ck + cr2
+                                                cscan = false
+                                            } else {
+                                                ck = ck + cr2
+                                            }
+                                        } else {
+                                            var ckw int = cw(line, ck)
+                                            if ckw == 0 {
+                                                ckw = 1
+                                            }
+                                            ck = ck + ckw
+                                        }
+                                    } else {
+                                        ck = n
+                                    }
+                                }
+                                if cfound >= 0 {
+                                    j = cfound
+                                } else {
+                                    j = j + cr
+                                }
+                            } else {
+                                if cj == "[" {
+                                    depth = depth + 1
+                                    j = j + 1
+                                } else {
+                                    if cj == "]" {
+                                        depth = depth - 1
+                                        if depth == 0 {
+                                            close = j
+                                            j = n
+                                        } else {
+                                            j = j + 1
+                                        }
+                                    } else {
+                                        var cwj int = cw(line, j)
+                                        if cwj == 0 {
+                                            cwj = 1
+                                        }
+                                        j = j + cwj
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    var matched bool = false
+                    if close >= 0 {
+                        if line.sub(close + 1, close + 2) == "(" {
+                            var rest str = line.sub(close + 2, n)
+                            var tk = md_token(rest, base + tok_start, base + close)
+                            if tk.tok_b > 0 {
+                                out.push(tk)
+                                i = tk.tok_b - base
+                                matched = true
+                            }
+                        }
+                    }
+                    if !matched {
+                        var w0 int = cw(line, i)
+                        if w0 == 0 {
+                            w0 = 1
+                        }
+                        i = i + w0
+                    }
+                } else {
+                    var w1 int = cw(line, i)
+                    if w1 == 0 {
+                        w1 = 1
+                    }
+                    i = i + w1
+                }
+            }
+        }
+    }
+    return out
+}
+
 /// A typed empty edit list.
 pub fn no_edits() List<Edit> {
     var out List<Edit> = []

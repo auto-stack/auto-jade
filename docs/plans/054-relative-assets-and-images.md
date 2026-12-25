@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-054
-status: drafting
+status: execution_done
 feature_name: 支持相对图片预览、粘贴与附件管理
 author: [codex]
 created_at: 2026-12-22T08:13:23Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T07:08:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-047, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -92,14 +92,35 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `plan-054-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-054/<repo>`（Wave 3 与 PLAN-053、PLAN-051 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-jade、auto-ui 打通相对资源解析与图片显示，在 047 文件操作中接地址预览。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui、auto-lang 在 `assets.at` 与文件服务实现先确认文件再插入，验证同名及撤销。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-ui 增加占位、残留说明和会话释放，对错误资源与切页做定向验收。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-jade、auto-ui 打通相对资源解析与图片显示，在 047 文件操作中接地址预览。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui、auto-lang 在 `assets.at` 与文件服务实现先确认文件再插入，验证同名及撤销。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-ui 增加占位、残留说明和会话释放，对错误资源与切页做定向验收。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-054 r2 · `outcome: execution_done` · `current_step: 3` · `next: review`（T-04）。
+  - **工作树与分支**：`/home/zpm/autostack/.wt/jade-054/<repo>`，分支 `plan-054-dev`。
+  - **跨仓基点与候选提交**：
+    - `auto-lang`：`261030ba6a` → `8109129de5`（`crates/a2r-std/src/fs.rs` 新增 `read_file_b64`、`b64_inspect`、`write_b64_exclusive`（OS 级 `create_new(true)` / `O_EXCL` + `sync_all` + 读回 SHA-256 核验 + PNG/JPEG 结构校验与 `plan054_` 单测）、`crates/auto-host-runtime/src/a2r_std.rs` 重导出、`stdlib/auto/fs.at` 声明）
+    - `auto-down`：`3e3cfd2` → `cbfd093`（`auto/parser/markdown_parser.at` 修复 `imageNode` 保留 `title` 及 `scanLink` 尖括号/平衡括号/转义、`auto/parser/source_map.at` 增强图片地址区间、同步更新 `src/parser/markdown-parser.ts` / `source-map.ts` 与 `rust/src/markdown_parser.rs` / `source_map.rs`、`src/render/render-node.ts` 修复 `title` 错用 `alt` 并新增 `ImageAssetPolicy` / `ImageNodeView`（相对路径解析、缺失/损坏占位、远程 URL 零联网占位）与 `image-relative-assets.test.ts`，重建 `@autodown/engine` dist 并通过 `assert-parser-pure` / `assert-dist-fresh`）
+    - `auto-ui`：`2e7ba2de` → `320597c4`（`crates/auto-ui-runtime/src/ui/autodown_render.rs` 新增 `ImageRenderContext`、`resolve_relative_asset`、`open_document_image_session`、`release_document_image_session`、`render_document_with_assets`，行内 `Mark::Image` 接入 `View::Image` + `image_pipeline` 并在远程/缺失/越界/损坏态渲染保留 `alt`/路径/原因的占位卡片，补齐 4 组 `plan054_` Rust 单测）
+    - `auto-jade`：`1c425d9` → `plan-054-dev` HEAD（新增 `src/back/assets.at`，更新 `src/back/api.at`、`src/back/ranges.at`、`src/back/lifecycle.at`、`src/front/editor_store.at`、`src/front/app.at`、`src/front/status_bar.at`、`scripts/regen-vue.mjs`、`docs/specs/document-lifecycle.md`（SD-01）、`tests/default-editor/054/`）
+  - **实跑命令与实测结果**（Node v24.24.0，后端端口 `9547`，前端端口 `5481`）：
+    - `cargo test -p a2r-std -- plan054_`：**1/1 passed**
+    - `cargo test -p auto-ui-runtime --features autodown --lib -- plan054_`：**4/4 passed**
+    - `pnpm test` (`@autodown/engine` `image-relative-assets` + `markdown-parity` + `render` + `serializer-roundtrip` + `source-map-042`)：**5/5 files, 262/262 passed**；`pnpm build` 通过（`assert-parser-pure ok`、`assert-no-tiptap ok`、`assert-editor-gen ok`、`dist-stamp` 刷新）
+    - `PATH="/usr/lib/chatgpt/resources:$PATH" AUTO_JADE_054_PORT=9547 AUTO_JADE_054_FRONT_PORT=5481 node scripts/editor-check.mjs --plan 054`：**3/3 cases PASS，125/125 assertions passed**（全部 `wallMs <= 10000`）：
+      - `054-v01-native-engine`：**14/14**（期望 >=12），`1499 ms`
+      - `054-v01-assets-backend`：**73/73**（期望 >=42），`202 ms`
+      - `054-v02-v03-vue-assets`：**38/38**（期望 >=35），`1990 ms`（含外部网络请求数 `externalRequests === 0` 实测）
+  - **原始证据路径**：
+    - `/home/zpm/autostack/plan-artifacts/plan-054/054-v01-native-engine.json`
+    - `/home/zpm/autostack/plan-artifacts/plan-054/054-v01-assets-backend.json`
+    - `/home/zpm/autostack/plan-artifacts/plan-054/054-v02-v03-vue-assets.json`
+    - `/home/zpm/autostack/plan-artifacts/plan-054/v02-insert-conflict-dialog.png`
+  - **未覆盖 / 平台限制**：真机桌面会话下的系统剪贴板图片位图（`clipboard_media_provider.rs` 当前仅实现 Windows）与原生 OS 文件管理器拖放图片未在本无头环境中执行 `--desktop-only`，留待真机桌面会话核验。
 - 2026-12-25 · `stage: new` · PLAN-054 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，改 `depends_on: [PLAN-047, PLAN-050]`（纳入 Wave 3 与 053/051 并行开发），补充界面设计图 `attachments/designs/054-relative-images-and-assets.jpg`。
 - 2026-12-22 · `stage: new` · PLAN-054 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [053](053-outline-anchors-and-reading.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 

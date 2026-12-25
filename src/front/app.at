@@ -1721,6 +1721,9 @@ widget App {
         ActHistory, HistoryRefresh, HistoryPick(str), HistoryDiffClose,
         HistoryRestoreCopy, HistoryWriteBackOpen, HistoryWriteBackCancel, HistoryWriteBackGo,
         HistoryWarnCancel, HistoryWarnProceed,
+        ActAssetPick, AssetSetPolicy(str), AssetCancel, AssetConfirm,
+        AssetSaveUntitledFirst, AssetUnreferencedClose,
+        SaveAsRewriteConfirm, SaveAsRewriteKeepRaw, SaveAsRewriteCancel,
     }
 
     model {
@@ -1926,6 +1929,7 @@ widget App {
         var save_as_q str = ""
         var dnd_hover_path str = ""
         var web_import_seq int = 0
+        var asset_pick_seq int = 0
         // —— PLAN-055 本地版本历史列表与只读双栏差异行（App 模型承载 json.to_value 产物）——
         var history_rows List = []
         var history_diff_rows List = []
@@ -2167,6 +2171,7 @@ widget App {
                             menubar-separator
                             menubar-item (title: "查找…", icon: "search", shortcut: "Ctrl+F", enabled: .store.tab_count > 0) { onclick: .ActDocFind }
                             menubar-item (title: "替换…", icon: "replace", shortcut: "Ctrl+H", enabled: .store.tab_count > 0) { onclick: .ActDocReplace }
+                            menubar-item (title: "插入图片 / 附件…", icon: "image", enabled: .edit_can_write) { onclick: .ActAssetPick }
                         }
                     }
                     menubar-menu (value: "view") {
@@ -2424,6 +2429,10 @@ widget App {
                                         onclick: .RichFallbackDismiss
                                     }
                                 }
+                            }
+                            button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground") {
+                                text "插入附件" {}
+                                onclick: .ActAssetPick
                             }
                             button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground ml-auto") {
                                 text "版本历史" {}
@@ -3672,6 +3681,146 @@ widget App {
                 }
             }
 
+            // —— 插入附件 / 图片弹层（PLAN-054 T-02；先核验冲突与落盘，再插入单笔相对引用）——
+            dialog (open: .store.asset_open) {
+                dialog-content {
+                    dialog-header {
+                        dialog-title "插入附件 / 图片"
+                        dialog-description "先落盘校验，再向当前修订插入单笔相对链接（可一次撤销）"
+                    }
+                    col (style: "gap-3 py-1") {
+                        text "目标目录：${.store.asset_target_dir}" { style: "text-[12px] text-muted-foreground" }
+                        text "待插入文件：${.store.asset_filename}" { style: "text-[12px] font-mono text-foreground" }
+                        if .store.asset_untitled_warn {
+                            row (style: "items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2") {
+                                text "未命名文档请先选择保存位置后再插入附件" { style: "text-[12px] text-amber-300" }
+                                button (text: "先另存文档…", variant: "outline") {
+                                    onclick: .AssetSaveUntitledFirst
+                                    style: "h-7 px-2 text-[12px]"
+                                }
+                            }
+                        }
+                        if .store.asset_exists && !.store.asset_same_content {
+                            col (style: "gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2") {
+                                text "同名文件 ${.store.asset_filename} 已存在（内容不同）" { style: "text-[12px] font-medium text-amber-300" }
+                                row (style: "gap-2 items-center") {
+                                    if .store.asset_policy == "unique" {
+                                        button (text: "● 自动生成唯一文件名（${.store.asset_suggested_name}）", variant: "default") {
+                                            onclick: .AssetSetPolicy("unique")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                    if .store.asset_policy != "unique" {
+                                        button (text: "○ 自动生成唯一文件名（${.store.asset_suggested_name}）", variant: "outline") {
+                                            onclick: .AssetSetPolicy("unique")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                    if .store.asset_policy == "cancel" {
+                                        button (text: "● 取消（零写入）", variant: "default") {
+                                            onclick: .AssetSetPolicy("cancel")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                    if .store.asset_policy != "cancel" {
+                                        button (text: "○ 取消（零写入）", variant: "outline") {
+                                            onclick: .AssetSetPolicy("cancel")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if .store.asset_exists && .store.asset_same_content {
+                            col (style: "gap-2 rounded border border-sky-500/40 bg-sky-500/10 px-3 py-2") {
+                                text "同名文件 ${.store.asset_filename} 已存在（内容相同）" { style: "text-[12px] font-medium text-sky-300" }
+                                row (style: "gap-2 items-center flex-wrap") {
+                                    if .store.asset_policy == "reuse" {
+                                        button (text: "● 复用相同内容（${.store.asset_filename}）", variant: "default") {
+                                            onclick: .AssetSetPolicy("reuse")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                    if .store.asset_policy != "reuse" {
+                                        button (text: "○ 复用相同内容（${.store.asset_filename}）", variant: "outline") {
+                                            onclick: .AssetSetPolicy("reuse")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                    if .store.asset_policy == "unique" {
+                                        button (text: "● 自动生成唯一文件名（${.store.asset_suggested_name}）", variant: "default") {
+                                            onclick: .AssetSetPolicy("unique")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                    if .store.asset_policy != "unique" {
+                                        button (text: "○ 自动生成唯一文件名（${.store.asset_suggested_name}）", variant: "outline") {
+                                            onclick: .AssetSetPolicy("unique")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                    if .store.asset_policy == "cancel" {
+                                        button (text: "● 取消（零写入）", variant: "default") {
+                                            onclick: .AssetSetPolicy("cancel")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                    if .store.asset_policy != "cancel" {
+                                        button (text: "○ 取消（零写入）", variant: "outline") {
+                                            onclick: .AssetSetPolicy("cancel")
+                                            style: "h-7 px-2 text-[12px]"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if .store.asset_error != "" {
+                            text .store.asset_error { style: "text-[12px] text-destructive" }
+                        }
+                    }
+                    dialog-footer {
+                        button (text: "取消", variant: "outline") { onclick: .AssetCancel }
+                        if !.store.asset_untitled_warn {
+                            button (text: "确认插入", variant: "default") { onclick: .AssetConfirm }
+                        }
+                    }
+                }
+            }
+
+            // —— 切页/修订漂移未引用附件副本提示（PLAN-054 T-03；绝不误插，也不静默删除）——
+            alert-dialog (open: .store.asset_unreferenced_open) {
+                alert-dialog-content {
+                    alert-dialog-header {
+                        alert-dialog-title "检测到未引用附件副本"
+                        alert-dialog-description .store.asset_unreferenced_note
+                    }
+                    text .store.asset_unreferenced_path { style: "text-[12px] font-mono text-foreground px-1 break-all" }
+                    alert-dialog-footer {
+                        alert-dialog-action "知道了（保留磁盘文件）" { onclick: .AssetUnreferencedClose }
+                    }
+                }
+            }
+
+            // —— 另存为跨目录相对路径改写预览弹层（PLAN-054 T-01；预览可取消零写，确认仅改目标片段）——
+            dialog (open: .store.save_as_rw_open) {
+                dialog-content {
+                    dialog-header {
+                        dialog-title "另存为 · 相对资源路径改写预览"
+                        dialog-description "另存目录变化将影响 ${.store.save_as_rw_count} 处相对图片 / 附件 / 链接地址；确认后仅调整目标片段，保留标题、替代文本与转义。"
+                    }
+                    col (style: "max-h-56 overflow-y-auto gap-1 border rounded p-2") {
+                        for r in .store.save_as_rw_rows {
+                            text r.label { style: "text-[12px] font-mono text-foreground break-all" }
+                        }
+                    }
+                    dialog-footer {
+                        button (text: "取消（零写入）", variant: "outline") { onclick: .SaveAsRewriteCancel }
+                        button (text: "保持原文另存", variant: "ghost") { onclick: .SaveAsRewriteKeepRaw }
+                        button (text: "应用路径改写并另存", variant: "default") { onclick: .SaveAsRewriteConfirm }
+                    }
+                }
+            }
+
             StatusBar()
         }
     }
@@ -4170,7 +4319,7 @@ widget App {
             store.SaveAsDialogClose()
         }
         .SaveAsGo -> {
-            store.SaveAsTo(.save_as_q)
+            store.SaveAsPreview(.save_as_q)
         }
         // —— Vue 浏览器真实文件导入与导出副本（PLAN-050 T-02）——
         .ActWebImport -> {
@@ -5659,7 +5808,7 @@ widget App {
             store.SaveAsDialogClose()
         }
         .SaveAsGo -> {
-            store.SaveAsTo(.save_as_q)
+            store.SaveAsPreview(.save_as_q)
         }
         // —— Vue 浏览器真实文件导入与导出副本（PLAN-050 T-02）——
         .ActWebImport -> {
@@ -7144,6 +7293,39 @@ widget App {
             if .store.history_open {
                 .HistoryRefresh()
             }
+        }
+
+        // —— PLAN-054 附件插入、未引用副本提示与另存为相对路径改写 ——
+        .ActAssetPick -> {
+            .asset_pick_seq = .asset_pick_seq + 1
+        }
+        .AssetSetPolicy(pol) -> {
+            store.AssetSetPolicy(pol)
+        }
+        .AssetCancel -> {
+            store.AssetCancel()
+        }
+        .AssetConfirm -> {
+            store.AssetConfirm()
+            .TreeRefresh()
+        }
+        .AssetSaveUntitledFirst -> {
+            .save_as_q = "untitled.md"
+            store.AssetSaveUntitledFirst()
+        }
+        .AssetUnreferencedClose -> {
+            store.AssetUnreferencedClose()
+        }
+        .SaveAsRewriteCancel -> {
+            store.SaveAsRewriteCancel()
+        }
+        .SaveAsRewriteKeepRaw -> {
+            store.SaveAsRewriteKeepRaw()
+            .TreeRefresh()
+        }
+        .SaveAsRewriteConfirm -> {
+            store.SaveAsRewriteConfirm()
+            .TreeRefresh()
         }
     }
 }

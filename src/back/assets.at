@@ -1,0 +1,947 @@
+// back/assets.at — PLAN-054 relative image preview, exclusive attachment
+// creation, conflict/reuse inspection, and Save-As relative path rewrite.
+//
+// Invariants (AC-01, AC-02, AC-03):
+// 1. Local relative images resolve against the active document's own directory
+//    (distinguishing same-named files in different directories), validated
+//    strictly within the allowed scope (workspace root or standalone doc dir).
+// 2. Remote URLs (http://, https://, //, ftp://) are NEVER auto-fetched.
+// 3. New attachments are created exclusively (`fs.write_b64_exclusive` / O_EXCL)
+//    with disk readback SHA-256 verification BEFORE returning the receipt; an
+//    existing different-content file is NEVER overwritten.
+// 4. Save As across directories previews every relative image/attachment/doc
+//    link rewrite as exact UTF-8 byte ranges, preserving alt, title, escapes,
+//    code blocks, frontmatter, and every untouched byte.
+
+use wsys
+use util
+use ranges: Edit, Tok, no_edits, scan_md_in_text, apply_edits, regions_bad, blen
+use document_catalog: doc_ext_of
+
+fn as_json_str(s str) str {
+    var s0 str = s
+    var out str = "\""
+    var n int = blen(s0)
+    var i int = 0
+    while i < n {
+        var c str = s0.sub(i, i + 1)
+        if c == "" {
+            // multi-byte UTF-8 character: advance by its byte width
+            var w int = 2
+            if s0.sub(i, i + 2) != "" {
+                w = 2
+            } else {
+                if s0.sub(i, i + 3) != "" {
+                    w = 3
+                } else {
+                    w = 4
+                }
+            }
+            out = out + s0.sub(i, i + w)
+            i = i + w
+        } else {
+            if c == "\\" {
+                out = out + "\\\\"
+            } else {
+                if c == "\"" {
+                    out = out + "\\\""
+                } else {
+                    if c == "\n" {
+                        out = out + "\\n"
+                    } else {
+                        if c == "\r" {
+                            out = out + "\\r"
+                        } else {
+                            if c == "\t" {
+                                out = out + "\\t"
+                            } else {
+                                out = out + c
+                            }
+                        }
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+    return out + "\""
+}
+
+fn as_is_abs(p str) bool {
+    var p0 str = p
+    if p0.starts_with("/") {
+        return true
+    }
+    if p0.starts_with("\\") {
+        return true
+    }
+    if p0.len() > 1 {
+        if p0.slice(1, 2) == ":" {
+            return true
+        }
+    }
+    return false
+}
+
+fn as_is_remote(href str) bool {
+    var h0 str = href.trim()
+    var slash2 str = "/" + "/"
+    if h0.starts_with(slash2) {
+        return true
+    }
+    var low str = h0.lower()
+    if low.starts_with("http:") {
+        return true
+    }
+    if low.starts_with("https:") {
+        return true
+    }
+    if low.starts_with("ftp:") {
+        return true
+    }
+    if low.starts_with("file:") {
+        return true
+    }
+    if low.starts_with("data:") {
+        return true
+    }
+    return false
+}
+
+fn as_strip_backslash_escapes(s str) str {
+    var s0 str = s
+    var parts List<str> = s0.split("\\")
+    if parts.len() <= 1 {
+        return s0
+    }
+    var out str = parts[0]
+    var i int = 1
+    while i < parts.len() {
+        out = out + parts[i]
+        i = i + 1
+    }
+    return out
+}
+
+fn as_clean_href(raw str) str {
+    var r0 str = raw.trim()
+    if r0.starts_with("<") {
+        if r0.ends_with(">") {
+            var n int = blen(r0)
+            if n >= 2 {
+                r0 = r0.sub(1, n - 1)
+            }
+        }
+    }
+    var hp = util.split_once(r0, "#")
+    if hp.len() == 2 {
+        r0 = hp[0]
+    }
+    var qp = util.split_once(r0, "?")
+    if qp.len() == 2 {
+        r0 = qp[0]
+    }
+    return as_strip_backslash_escapes(r0)
+}
+
+fn as_slash_norm(p str) str {
+    var p0 str = p
+    var parts List<str> = p0.split("\\")
+    if parts.len() <= 1 {
+        return p0
+    }
+    var out str = parts[0]
+    var i int = 1
+    while i < parts.len() {
+        out = out + "/" + parts[i]
+        i = i + 1
+    }
+    return out
+}
+
+fn as_dir_of(path str) str {
+    var p0 str = as_slash_norm(path)
+    var segs List<str> = p0.split("/")
+    if segs.len() <= 1 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    while i < segs.len() - 1 {
+        if i > 0 {
+            out = out + "/"
+        }
+        out = out + segs[i]
+        i = i + 1
+    }
+    if p0.starts_with("/") {
+        if !out.starts_with("/") {
+            out = "/" + out
+        }
+    }
+    return out
+}
+
+fn as_join_norm(base str, rel str) str {
+    var b0 str = as_slash_norm(base)
+    var r0 str = as_slash_norm(rel)
+    var abs_lead bool = b0.starts_with("/")
+    var joined str = r0
+    if b0 != "" {
+        if b0 == "/" {
+            joined = "/" + r0
+        } else {
+            joined = b0 + "/" + r0
+        }
+    }
+    var segs List<str> = joined.split("/")
+    var stack List<str> = []
+    var i int = 0
+    while i < segs.len() {
+        var s str = segs[i]
+        if s == ".." {
+            if stack.len() == 0 {
+                return ""
+            }
+            stack.pop()
+        } else {
+            if s != "." {
+                if s != "" {
+                    stack.push(s)
+                }
+            }
+        }
+        i = i + 1
+    }
+    var out str = ""
+    var j int = 0
+    while j < stack.len() {
+        if j > 0 {
+            out = out + "/"
+        }
+        out = out + stack[j]
+        j = j + 1
+    }
+    if abs_lead {
+        out = "/" + out
+    }
+    return out
+}
+
+fn as_relpath(dir_from str, dir_to str) str {
+    var f0 str = as_slash_norm(dir_from)
+    var t0 str = as_slash_norm(dir_to)
+    if f0 == t0 {
+        return ""
+    }
+    var fsegs List<str> = f0.split("/")
+    var tsegs List<str> = t0.split("/")
+    if f0 == "" {
+        return t0
+    }
+    if t0 == "" {
+        tsegs = []
+    }
+    var lim int = fsegs.len()
+    if tsegs.len() < lim {
+        lim = tsegs.len()
+    }
+    var common int = 0
+    var k int = 0
+    while k < lim {
+        var fs1 str = fsegs[k]
+        var ts1 str = tsegs[k]
+        if fs1 == ts1 {
+            common = common + 1
+        } else {
+            k = lim
+        }
+        k = k + 1
+    }
+    var ups List<str> = []
+    var u int = common
+    while u < fsegs.len() {
+        ups.push("..")
+        u = u + 1
+    }
+    var v int = common
+    while v < tsegs.len() {
+        ups.push(tsegs[v])
+        v = v + 1
+    }
+    var out str = ""
+    var q int = 0
+    while q < ups.len() {
+        if q > 0 {
+            out = out + "/"
+        }
+        out = out + ups[q]
+        q = q + 1
+    }
+    return out
+}
+
+/// Canonical scope root for a document: workspace root when document is relative
+/// or inside workspace; otherwise the standalone document's own parent directory.
+fn as_scope_root_for(doc_path str) str {
+    var d0 str = doc_path
+    var ws_raw str = wsys.root_dir()
+    var ws_canon str = fs.canonical(ws_raw)
+    if ws_canon == "" {
+        ws_canon = as_slash_norm(ws_raw)
+    } else {
+        ws_canon = as_slash_norm(ws_canon)
+    }
+    if d0 == "" {
+        return ws_canon
+    }
+    if !as_is_abs(d0) {
+        return ws_canon
+    }
+    var full_doc str = as_slash_norm(d0)
+    var doc_dir str = as_dir_of(full_doc)
+    var doc_dir_canon str = fs.canonical(doc_dir)
+    if doc_dir_canon != "" {
+        doc_dir_canon = as_slash_norm(doc_dir_canon)
+    } else {
+        doc_dir_canon = doc_dir
+    }
+    if ws_canon != "" {
+        if doc_dir_canon == ws_canon {
+            return ws_canon
+        }
+        if doc_dir_canon.starts_with(ws_canon + "/") {
+            return ws_canon
+        }
+    }
+    return doc_dir_canon
+}
+
+/// Absolute directory of a document path.
+fn as_abs_doc_dir(doc_path str) str {
+    var d0 str = doc_path
+    if d0 == "" {
+        return as_slash_norm(wsys.root_dir())
+    }
+    var full str = wsys.resolve_path(d0)
+    return as_dir_of(full)
+}
+
+fn as_within_scope(cand str, scope str) bool {
+    var c0 str = as_slash_norm(cand)
+    var s0 str = as_slash_norm(scope)
+    if s0 == "" {
+        return false
+    }
+    if c0 == s0 {
+        return true
+    }
+    return c0.starts_with(s0 + "/")
+}
+
+fn as_ext_lower(name str) str {
+    var n0 str = name.lower()
+    var segs List<str> = n0.split(".")
+    if segs.len() < 2 {
+        return ""
+    }
+    return segs[segs.len() - 1]
+}
+
+fn as_is_image_name(name str) bool {
+    var fext str = as_ext_lower(name)
+    if fext == "png" {
+        return true
+    }
+    if fext == "jpg" {
+        return true
+    }
+    if fext == "jpeg" {
+        return true
+    }
+    return false
+}
+
+fn as_mime_for(kind str, name str) str {
+    var k0 str = kind
+    var n0 str = name
+    if k0 == "png" {
+        return "image/png"
+    }
+    if k0 == "jpeg" {
+        return "image/jpeg"
+    }
+    var fext str = as_ext_lower(n0)
+    if fext == "png" {
+        return "image/png"
+    }
+    if fext == "jpg" {
+        return "image/jpeg"
+    }
+    if fext == "jpeg" {
+        return "image/jpeg"
+    }
+    return "application/octet-stream"
+}
+
+fn as_split_lines(raw str, count int) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < count - 1 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn as_err_json(code str, reason str, href str) str {
+    var c0 str = code
+    var r0 str = reason
+    var h0 str = href
+    return "{\"ok\":false,\"error\":" + as_json_str(c0) + ",\"reason\":" + as_json_str(r0) + ",\"href\":" + as_json_str(h0) + "}"
+}
+
+/// Read a relative local image for preview (PLAN-054 V-01/V-03).
+/// Resolves strictly against `doc_path`'s directory, enforces scope containment,
+/// refuses symlinks & remote URLs, and validates PNG/JPEG structure.
+pub fn asset_read_impl(doc_path str, href str) str {
+    var d0 str = doc_path
+    var h0 str = href
+    var trimmed str = h0.trim()
+    if trimmed == "" {
+        return as_err_json("empty-path", "图片地址为空，原文与替代文本已保留", h0)
+    }
+    if as_is_remote(trimmed) {
+        return as_err_json("remote-blocked", "远程图片未获授权，仅显示地址（不自动联网）", trimmed)
+    }
+    var clean str = as_clean_href(trimmed)
+    if clean == "" {
+        return as_err_json("empty-path", "图片地址为空，原文与替代文本已保留", h0)
+    }
+    var scope str = as_scope_root_for(d0)
+    var doc_dir str = as_abs_doc_dir(d0)
+    var target_abs str = ""
+    if as_is_abs(clean) {
+        target_abs = as_join_norm("", clean)
+    } else {
+        target_abs = as_join_norm(doc_dir, clean)
+    }
+    if target_abs == "" {
+        return as_err_json("out-of-scope", "路径超出允许访问范围，原文与替代文本已保留", h0)
+    }
+    var ws_raw str = as_slash_norm(wsys.root_dir())
+    var in_lexical bool = as_within_scope(target_abs, scope)
+    if !in_lexical {
+        if as_within_scope(target_abs, ws_raw) {
+            in_lexical = true
+        }
+    }
+    if !in_lexical {
+        return as_err_json("out-of-scope", "路径超出允许访问范围，原文与替代文本已保留", h0)
+    }
+    var env_raw str = fs.read_file_b64(target_abs)
+    var f List<str> = as_split_lines(env_raw, 6)
+    var status str = f[0]
+    var sz str = f[1]
+    var sha str = f[2]
+    var kind str = f[3]
+    var note str = f[4]
+    var b64 str = f[5]
+    if status == "not-found" {
+        return as_err_json("not-found", "文件不存在，原文与替代文本已保留", h0)
+    }
+    if status == "perm-denied" {
+        return as_err_json("perm-denied", "无权限读取资源，原文与替代文本已保留", h0)
+    }
+    if status == "symlink" {
+        return as_err_json("out-of-scope", "拒绝读取符号链接，原文与替代文本已保留", h0)
+    }
+    if status == "is-dir" {
+        return as_err_json("not-a-file", "目标为目录而非图片，原文与替代文本已保留", h0)
+    }
+    if status == "too-large" {
+        return as_err_json("too-large", "图片超过 25 MiB 限制，原文与替代文本已保留", h0)
+    }
+    if status != "ok" {
+        return as_err_json("io-error", "读取失败（" + note + "），原文与替代文本已保留", h0)
+    }
+    var canon str = fs.canonical(target_abs)
+    if canon == "" {
+        return as_err_json("out-of-scope", "无法校验规范路径，原文与替代文本已保留", h0)
+    }
+    if !as_within_scope(canon, scope) {
+        return as_err_json("out-of-scope", "规范路径超出允许访问范围，原文与替代文本已保留", h0)
+    }
+    var is_img_ext bool = as_is_image_name(clean)
+    if kind == "corrupt-png" || kind == "corrupt-jpeg" {
+        return as_err_json("corrupt-image", "图片已损坏或无法解码，原文与替代文本已保留", h0)
+    }
+    if is_img_ext {
+        if kind != "png" && kind != "jpeg" {
+            return as_err_json("corrupt-image", "图片内容与格式不匹配或已损坏，原文与替代文本已保留", h0)
+        }
+    } else {
+        if kind != "png" && kind != "jpeg" {
+            return as_err_json("unsupported-format", "仅支持本地 PNG / JPEG 预览，原文与替代文本已保留", h0)
+        }
+    }
+    var mime str = as_mime_for(kind, clean)
+    var rel_disp str = as_slash_norm(canon)
+    if rel_disp.starts_with(scope + "/") {
+        rel_disp = rel_disp.sub(blen(scope) + 1, blen(rel_disp))
+    }
+    return "{\"ok\":true,\"mime\":" + as_json_str(mime) + ",\"resolved_path\":" + as_json_str(rel_disp) + ",\"size\":" + sz + ",\"sha256\":" + as_json_str(sha) + ",\"data_b64\":" + as_json_str(b64) + "}"
+}
+
+fn as_clean_filename(raw str) str {
+    var r0 str = raw.trim()
+    var segs List<str> = as_slash_norm(r0).split("/")
+    var base str = segs[segs.len() - 1].trim()
+    if base == "" || base == "." || base == ".." {
+        return ""
+    }
+    // Strip characters unsafe in filenames while preserving CJK, spaces, parens, dots, hyphens.
+    var out str = ""
+    var n int = blen(base)
+    var i int = 0
+    while i < n {
+        var c str = base.sub(i, i + 1)
+        if c == "" {
+            var w int = 2
+            if base.sub(i, i + 2) != "" {
+                w = 2
+            } else {
+                if base.sub(i, i + 3) != "" {
+                    w = 3
+                } else {
+                    w = 4
+                }
+            }
+            out = out + base.sub(i, i + w)
+            i = i + w
+        } else {
+            if c == ":" || c == "*" || c == "?" || c == "\"" || c == "<" || c == ">" || c == "|" || c == "\n" || c == "\r" {
+                out = out + "-"
+            } else {
+                out = out + c
+            }
+            i = i + 1
+        }
+    }
+    return out.trim()
+}
+
+fn as_split_stem_ext(filename str) List<str> {
+    var f0 str = filename
+    var out List<str> = []
+    var segs List<str> = f0.split(".")
+    if segs.len() <= 1 {
+        out.push(f0)
+        out.push("")
+        return out
+    }
+    var fext str = "." + segs[segs.len() - 1]
+    var stem str = f0.sub(0, blen(f0) - blen(fext))
+    if stem == "" {
+        out.push(f0)
+        out.push("")
+        return out
+    }
+    out.push(stem)
+    out.push(fext)
+    return out
+}
+
+fn as_norm_target_subdir(raw str) str {
+    var r0 str = as_slash_norm(raw.trim())
+    if r0 == "" || r0 == "." {
+        return "assets"
+    }
+    var segs List<str> = r0.split("/")
+    var out List<str> = []
+    var i int = 0
+    while i < segs.len() {
+        var s str = segs[i].trim()
+        if s == ".." {
+            return ""
+        }
+        if s != "" && s != "." {
+            out.push(s)
+        }
+        i = i + 1
+    }
+    if out.len() == 0 {
+        return "assets"
+    }
+    var res str = ""
+    var j int = 0
+    while j < out.len() {
+        if j > 0 {
+            res = res + "/"
+        }
+        res = res + out[j]
+        j = j + 1
+    }
+    return res
+}
+
+fn as_unique_name(dir_abs str, filename str) str {
+    var d0 str = dir_abs
+    var f0 str = filename
+    var cand str = f0
+    if !File.exists(d0 + "/" + cand) {
+        return cand
+    }
+    var se List<str> = as_split_stem_ext(f0)
+    var stem str = se[0]
+    var fext str = se[1]
+    var n int = 2
+    cand = stem + "-" + n.str() + fext
+    while File.exists(d0 + "/" + cand) {
+        n = n + 1
+        cand = stem + "-" + n.str() + fext
+    }
+    return cand
+}
+
+fn as_display_target_dir(doc_path str, subdir str) str {
+    var d0 str = as_slash_norm(doc_path)
+    var s0 str = subdir
+    var dd str = as_dir_of(d0)
+    if dd == "" {
+        return s0 + "/"
+    }
+    return dd + "/" + s0 + "/"
+}
+
+fn as_format_markdown_ref(filename str, rel_path str, is_img bool) str {
+    var f0 str = filename
+    var r0 str = rel_path
+    var se List<str> = as_split_stem_ext(f0)
+    var alt str = se[0]
+    if alt == "" {
+        alt = f0
+    }
+    var dest str = r0
+    if r0.contains(" ") {
+        dest = "<" + r0 + ">"
+    }
+    if is_img {
+        return "![" + alt + "](" + dest + ")"
+    }
+    return "[" + f0 + "](" + dest + ")"
+}
+
+/// Inspect target directory & conflict/reuse state before inserting an attachment
+/// (PLAN-054 T-02). Pure read — zero disk writes!
+pub fn asset_inspect_target_impl(doc_path str, target_dir str, filename str, content_sha256 str) str {
+    var d0 str = doc_path.trim()
+    var td0 str = target_dir
+    var fn0 str = filename
+    var sha0 str = content_sha256.trim().lower()
+    if d0 == "" {
+        return "{\"ok\":false,\"error\":\"untitled-doc\",\"reason\":\"未命名文档请先选择保存位置后再插入附件\"}"
+    }
+    var clean_name str = as_clean_filename(fn0)
+    if clean_name == "" {
+        return "{\"ok\":false,\"error\":\"invalid-filename\",\"reason\":\"附件文件名无效\"}"
+    }
+    var subdir str = as_norm_target_subdir(td0)
+    if subdir == "" {
+        return "{\"ok\":false,\"error\":\"out-of-scope\",\"reason\":\"目标目录不能越出文档所在范围\"}"
+    }
+    var doc_dir_abs str = as_abs_doc_dir(d0)
+    var dir_abs str = as_join_norm(doc_dir_abs, subdir)
+    var dst_abs str = dir_abs + "/" + clean_name
+    var disp_dir str = as_display_target_dir(d0, subdir)
+    var exists_flag bool = File.exists(dst_abs)
+    var same_content bool = false
+    var existing_sha str = ""
+    var suggested_name str = clean_name
+    if exists_flag {
+        try {
+            existing_sha = Hash.file_sha256(dst_abs).lower()
+        } catch (e) {
+            existing_sha = ""
+        }
+        if sha0 != "" && existing_sha != "" && existing_sha == sha0 {
+            same_content = true
+        }
+        suggested_name = as_unique_name(dir_abs, clean_name)
+    }
+    var rel_orig str = "./" + subdir + "/" + clean_name
+    var rel_sugg str = "./" + subdir + "/" + suggested_name
+    var full_rel str = disp_dir + clean_name
+    var exists_s str = "false"
+    if exists_flag {
+        exists_s = "true"
+    }
+    var same_s str = "false"
+    if same_content {
+        same_s = "true"
+    }
+    return "{\"ok\":true,\"target_dir\":" + as_json_str(disp_dir) + ",\"filename\":" + as_json_str(clean_name) + ",\"exists\":" + exists_s + ",\"same_content\":" + same_s + ",\"existing_sha\":" + as_json_str(existing_sha) + ",\"suggested_name\":" + as_json_str(suggested_name) + ",\"rel_from_doc\":" + as_json_str(rel_orig) + ",\"suggested_rel\":" + as_json_str(rel_sugg) + ",\"full_rel\":" + as_json_str(full_rel) + "}"
+}
+
+/// Exclusive-create attachment write + disk verification (PLAN-054 T-02/T-03).
+/// `policy` ∈ {"unique", "reuse", "fail-if-exists"}.
+/// NEVER overwrites an existing different-content file.
+pub fn asset_insert_impl(doc_path str, target_dir str, filename str, b64_bytes str, policy str) str {
+    var d0 str = doc_path.trim()
+    var td0 str = target_dir
+    var fn0 str = filename
+    var b64 str = b64_bytes
+    var pol str = policy.trim()
+    if pol == "" {
+        pol = "unique"
+    }
+    if pol != "unique" && pol != "reuse" && pol != "fail-if-exists" {
+        return "{\"ok\":false,\"error\":\"invalid-policy\",\"reason\":\"不支持的冲突处理策略\"}"
+    }
+    if d0 == "" {
+        return "{\"ok\":false,\"error\":\"untitled-doc\",\"reason\":\"未命名文档请先选择保存位置后再插入附件\"}"
+    }
+    var clean_name str = as_clean_filename(fn0)
+    if clean_name == "" {
+        return "{\"ok\":false,\"error\":\"invalid-filename\",\"reason\":\"附件文件名无效\"}"
+    }
+    var subdir str = as_norm_target_subdir(td0)
+    if subdir == "" {
+        return "{\"ok\":false,\"error\":\"out-of-scope\",\"reason\":\"目标目录不能越出文档所在范围\"}"
+    }
+    // Fault injection hook for deterministic testing of permission-denied & copy-fail.
+    var fault str = wsys.env_lookup("AUTO_JADE_ASSET_FAULT")
+    if fault == "perm-denied" {
+        return "{\"ok\":false,\"error\":\"perm-denied\",\"reason\":\"目标目录无写入权限（零写入）\"}"
+    }
+    if fault == "copy-fail" {
+        return "{\"ok\":false,\"error\":\"copy-fail\",\"reason\":\"附件复制落盘失败，已中止插入（零写入）\"}"
+    }
+    // Validate base64 & media format BEFORE touching disk.
+    var insp_raw str = fs.b64_inspect(b64)
+    var ip List<str> = insp_raw.split("|")
+    if ip.len() < 4 || ip[0] != "ok" {
+        return "{\"ok\":false,\"error\":\"invalid-bytes\",\"reason\":\"附件字节数据无效或为空\"}"
+    }
+    var byte_size str = ip[1]
+    var content_sha str = ip[2]
+    var media_kind str = ip[3]
+    var is_img bool = as_is_image_name(clean_name)
+    if is_img {
+        if media_kind != "png" && media_kind != "jpeg" {
+            return "{\"ok\":false,\"error\":\"corrupt-image\",\"reason\":\"图片内容已损坏或格式无效，已中止写入\"}"
+        }
+    }
+    var doc_dir_abs str = as_abs_doc_dir(d0)
+    var dir_abs str = as_join_norm(doc_dir_abs, subdir)
+    var scope str = as_scope_root_for(d0)
+    var ws_raw str = as_slash_norm(wsys.root_dir())
+    if !as_within_scope(dir_abs, scope) && !as_within_scope(dir_abs, ws_raw) {
+        return "{\"ok\":false,\"error\":\"out-of-scope\",\"reason\":\"目标目录超出允许范围\"}"
+    }
+    var disp_dir str = as_display_target_dir(d0, subdir)
+
+    // Policy: reuse identical existing content without writing.
+    if pol == "reuse" {
+        var target_abs str = dir_abs + "/" + clean_name
+        if !File.exists(target_abs) {
+            return "{\"ok\":false,\"error\":\"not-found\",\"reason\":\"目标文件不存在，无法复用\"}"
+        }
+        var disk_sha str = ""
+        try {
+            disk_sha = Hash.file_sha256(target_abs).lower()
+        } catch (e) {
+            disk_sha = ""
+        }
+        if disk_sha == "" || disk_sha != content_sha {
+            return "{\"ok\":false,\"error\":\"conflict-different-content\",\"reason\":\"同名文件内容不同，禁止覆盖或误复用\"}"
+        }
+        var rel_reuse str = "./" + subdir + "/" + clean_name
+        var md_reuse str = as_format_markdown_ref(clean_name, rel_reuse, is_img)
+        var img_s str = "false"
+        if is_img {
+            img_s = "true"
+        }
+        return "{\"ok\":true,\"reused\":true,\"written\":false,\"filename\":" + as_json_str(clean_name) + ",\"rel_path\":" + as_json_str(rel_reuse) + ",\"full_rel\":" + as_json_str(disp_dir + clean_name) + ",\"abs_path\":" + as_json_str(target_abs) + ",\"sha256\":" + as_json_str(disk_sha) + ",\"size\":" + byte_size + ",\"is_image\":" + img_s + ",\"markdown\":" + as_json_str(md_reuse) + "}"
+    }
+
+    // Policy: fail-if-exists (strict single O_EXCL attempt).
+    if pol == "fail-if-exists" {
+        var dst_abs str = dir_abs + "/" + clean_name
+        var wr_raw str = fs.write_b64_exclusive(dst_abs, b64)
+        var wf List<str> = as_split_lines(wr_raw, 4)
+        if wf[0] == "exists" {
+            return "{\"ok\":false,\"error\":\"target-exists\",\"reason\":\"同名附件已存在，禁止覆盖\"}"
+        }
+        if wf[0] == "perm-denied" {
+            return "{\"ok\":false,\"error\":\"perm-denied\",\"reason\":\"目标目录无写入权限\"}"
+        }
+        if wf[0] != "ok" {
+            return "{\"ok\":false,\"error\":\"copy-fail\",\"reason\":\"附件落盘校验失败：" + wf[3] + "\"}"
+        }
+        var rel_f str = "./" + subdir + "/" + clean_name
+        var md_f str = as_format_markdown_ref(clean_name, rel_f, is_img)
+        var img_sf str = "false"
+        if is_img {
+            img_sf = "true"
+        }
+        return "{\"ok\":true,\"reused\":false,\"written\":true,\"filename\":" + as_json_str(clean_name) + ",\"rel_path\":" + as_json_str(rel_f) + ",\"full_rel\":" + as_json_str(disp_dir + clean_name) + ",\"abs_path\":" + as_json_str(dst_abs) + ",\"sha256\":" + as_json_str(wf[2]) + ",\"size\":" + wf[1] + ",\"is_image\":" + img_sf + ",\"markdown\":" + as_json_str(md_f) + "}"
+    }
+
+    // Policy: unique — race-safe O_EXCL retry loop (`name`, `stem-2.ext`, `stem-3.ext`, ...).
+    var se List<str> = as_split_stem_ext(clean_name)
+    var stem str = se[0]
+    var fext str = se[1]
+    var attempt int = 1
+    while attempt <= 200 {
+        var cand_name str = clean_name
+        if attempt > 1 {
+            cand_name = stem + "-" + attempt.str() + fext
+        }
+        var cand_abs str = dir_abs + "/" + cand_name
+        var wr str = fs.write_b64_exclusive(cand_abs, b64)
+        var wf List<str> = as_split_lines(wr, 4)
+        if wf[0] == "ok" {
+            var rel_u str = "./" + subdir + "/" + cand_name
+            var md_u str = as_format_markdown_ref(cand_name, rel_u, is_img)
+            var img_su str = "false"
+            if is_img {
+                img_su = "true"
+            }
+            return "{\"ok\":true,\"reused\":false,\"written\":true,\"filename\":" + as_json_str(cand_name) + ",\"rel_path\":" + as_json_str(rel_u) + ",\"full_rel\":" + as_json_str(disp_dir + cand_name) + ",\"abs_path\":" + as_json_str(cand_abs) + ",\"sha256\":" + as_json_str(wf[2]) + ",\"size\":" + wf[1] + ",\"is_image\":" + img_su + ",\"markdown\":" + as_json_str(md_u) + "}"
+        }
+        if wf[0] == "perm-denied" {
+            return "{\"ok\":false,\"error\":\"perm-denied\",\"reason\":\"目标目录无写入权限\"}"
+        }
+        if wf[0] != "exists" {
+            return "{\"ok\":false,\"error\":\"copy-fail\",\"reason\":\"附件落盘校验失败：" + wf[3] + "\"}"
+        }
+        attempt = attempt + 1
+    }
+    return "{\"ok\":false,\"error\":\"copy-fail\",\"reason\":\"未能生成唯一附件名\"}"
+}
+
+// ===== Save-As Relative Path Rewrite Preview & Apply (PLAN-054 T-01) =====
+
+fn as_compute_save_as_edits(old_doc_path str, new_doc_path str, text str) List<Edit> {
+    var o0 str = as_slash_norm(old_doc_path.trim())
+    var n0 str = as_slash_norm(new_doc_path.trim())
+    var t0 str = text
+    var edits List<Edit> = no_edits()
+    if o0 == "" || n0 == "" {
+        return edits
+    }
+    var old_dir str = as_dir_of(o0)
+    var new_dir str = as_dir_of(n0)
+    if old_dir == new_dir {
+        return edits
+    }
+    var is_md bool = doc_ext_of(o0).ends_with("md")
+    if regions_bad(t0, is_md) {
+        return edits
+    }
+    var toks List<Tok> = scan_md_in_text(t0, is_md)
+    var i int = 0
+    while i < toks.len() {
+        var tk Tok = toks[i]
+        var addr str = tk.addr
+        var path_part str = addr
+        var anchor str = ""
+        var hp = util.split_once(addr, "#")
+        if hp.len() == 2 {
+            path_part = hp[0]
+            anchor = "#" + hp[1]
+        }
+        var skip bool = false
+        if path_part == "" {
+            skip = true
+        }
+        if !skip {
+            if as_is_remote(path_part) {
+                skip = true
+            }
+        }
+        if !skip {
+            if path_part.starts_with("/") {
+                skip = true
+            }
+        }
+        if !skip {
+            var resolved str = as_join_norm(old_dir, path_part)
+            if resolved != "" {
+                var rsegs List<str> = resolved.split("/")
+                var base str = rsegs[rsegs.len() - 1]
+                var target_dir str = as_dir_of(resolved)
+                var rel_dir str = as_relpath(new_dir, target_dir)
+                var newp str = base
+                if rel_dir != "" {
+                    newp = rel_dir + "/" + base
+                }
+                if path_part.starts_with("./") {
+                    if !newp.starts_with("../") {
+                        newp = "./" + newp
+                    }
+                }
+                var now_addr str = newp + anchor
+                if now_addr != addr {
+                    edits.push(Edit { a0: tk.astart, b0: tk.aend, was: addr, now: now_addr })
+                }
+            }
+        }
+        i = i + 1
+    }
+    return edits
+}
+
+/// Preview relative link/image rewrites when Save As changes the base directory.
+/// Output format matches 047 `lc_impact_b`:
+///   `S|ok|<count>`
+///   `E|<old_path>|<start>|<end>|<old_addr>|<new_addr>`
+pub fn asset_save_as_preview_impl(old_doc_path str, new_doc_path str, text str) str {
+    var o0 str = old_doc_path
+    var n0 str = new_doc_path
+    var t0 str = text
+    var is_md bool = doc_ext_of(o0).ends_with("md")
+    if regions_bad(t0, is_md) {
+        return "S|reject|unclosed-fence"
+    }
+    var edits List<Edit> = as_compute_save_as_edits(o0, n0, t0)
+    var out str = "S|ok|" + edits.len().str()
+    var i int = 0
+    while i < edits.len() {
+        var ed Edit = edits[i]
+        out = out + "\nE|" + o0 + "|" + ed.a0.str() + "|" + ed.b0.str() + "|" + ed.was + "|" + ed.now
+        i = i + 1
+    }
+    return out
+}
+
+/// Apply the exact targeted byte-range rewrites for Save As across directories.
+/// Returns `ok\n<new_text>` or `err\n<reason>`.
+pub fn asset_save_as_apply_impl(old_doc_path str, new_doc_path str, text str) str {
+    var o0 str = old_doc_path
+    var n0 str = new_doc_path
+    var t0 str = text
+    var is_md bool = doc_ext_of(o0).ends_with("md")
+    if regions_bad(t0, is_md) {
+        return "err\nunclosed-fence"
+    }
+    var edits List<Edit> = as_compute_save_as_edits(o0, n0, t0)
+    if edits.len() == 0 {
+        return "ok\n" + t0
+    }
+    var res List<str> = apply_edits(t0, edits)
+    if res[1] != "" {
+        return "err\n" + res[1]
+    }
+    return "ok\n" + res[0]
+}

@@ -1,0 +1,44 @@
+{
+  "plan": "054",
+  "cases": [
+    {
+      "id": "054-v01-native-engine",
+      "plan": "054",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01/AC-03: auto-down parser/serializer/source-map/render-node image title preservation, CJK/space/parens/angle-bracket paths, remote-URL block & broken placeholder + auto-ui-runtime autodown_render View::Image & image_pipeline relative resolution + a2r-std exclusive binary fs",
+      "track": "native Rust (auto-ui-runtime + a2r-std) & @autodown/engine Vitest",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/054/v01-native-engine.test.mjs"],
+      "expected_assertions": 12,
+      "result_file": "tests/default-editor/054/.results/054-v01-native-engine.json"
+    },
+    {
+      "id": "054-v01-assets-backend",
+      "plan": "054",
+      "repo": "auto-jade",
+      "case": "V-01/V-02/V-03 backend: same-name distinct-dir PNG/JPEG reads, CJK/space/parens/title/escape paths, 047 Move & 050 Save-As relative path rewrite preview & targeted apply, O_EXCL unique naming & identical-hash reuse without overwrite, remote/out-of-scope/symlink/corrupt/perm-denied/copy-fail fault guards",
+      "track": "generated Rust backend (prebuilt binary, HTTP)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/054/v01-assets-backend.test.mjs"],
+      "expected_assertions": 42,
+      "result_file": "tests/default-editor/054/.results/054-v01-assets-backend.json"
+    },
+    {
+      "id": "054-v02-v03-vue-assets",
+      "plan": "054",
+      "repo": "auto-jade",
+      "case": "V-01/V-02/V-03 Vue Chromium: same-name distinct-pixel relative preview across dirs, broken placeholder keeping alt/src/reason, remote URL zero-network-request assertion, Insert Attachment conflict dialog (cancel zero-write, unique rename, ordinary attachment, single-undo preserving disk & shared refs), Save-As rewrite preview cancel/confirm, stale-tab unreferenced copy notice",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/054/v02-v03-vue-assets.test.mjs"],
+      "expected_assertions": 35,
+      "result_file": "tests/default-editor/054/.results/054-v02-v03-vue-assets.json"
+    }
+  ]
+}

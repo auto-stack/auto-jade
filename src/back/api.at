@@ -28,6 +28,7 @@ use drafts: d_alloc, d_alloc_ext, d_begin, d_ckpt, d_list, d_pending, d_read, d_
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl, lc_preview_b_impl, lc_recover_impl, lc_raw_delete, lc_raw_delete_dir, lc_raw_linkify, lc_raw_move, lc_raw_move_dir, lc_raw_purge, lc_raw_rename, lc_raw_rename_dir, lc_raw_restore
 use versioned_save: read_source_versioned_impl, write_source_versioned_impl
 use history: h_diff, h_list, h_pin, h_prune, h_read, h_status
+use assets: asset_read_impl, asset_inspect_target_impl, asset_insert_impl, asset_save_as_preview_impl, asset_save_as_apply_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -687,4 +688,41 @@ pub fn history_prune() str {
 #[api(method = "GET", path = "/api/history_status")]
 pub fn history_status() str {
     return h_status()
+}
+
+// ---- 相对图片预览、附件安全落盘与另存路径改写契约（PLAN-054；实现 src/back/assets.at） ----
+
+/// 按活动文档所在目录解析并校验本地 PNG/JPEG 图片，返回 base64 与校验信息；拒绝越界与远程联网。
+/// POST /api/asset_read
+#[api(method = "POST", path = "/api/asset_read")]
+pub fn asset_read(doc_path str, href str) str {
+    return asset_read_impl(doc_path, href)
+}
+
+/// 纯读检查附件目标目录与同名冲突（相同内容可显式复用，不同内容给唯一文件名建议，绝不覆盖）。
+/// POST /api/asset_inspect_target
+#[api(method = "POST", path = "/api/asset_inspect_target")]
+pub fn asset_inspect_target(doc_path str, target_dir str, filename str, content_sha256 str) str {
+    return asset_inspect_target_impl(doc_path, target_dir, filename, content_sha256)
+}
+
+/// 排他落盘并读回校验二进制附件（policy ∈ unique|reuse|fail-if-exists），返回精确相对路径与 Markdown 片段。
+/// POST /api/asset_insert
+#[api(method = "POST", path = "/api/asset_insert")]
+pub fn asset_insert(doc_path str, target_dir str, filename str, b64_bytes str, policy str) str {
+    return asset_insert_impl(doc_path, target_dir, filename, b64_bytes, policy)
+}
+
+/// 另存为跨目录时预览相对图片/附件/链接改写清单（纯读，UTF-8 字节区间）。
+/// POST /api/asset_save_as_preview
+#[api(method = "POST", path = "/api/asset_save_as_preview")]
+pub fn asset_save_as_preview(old_path str, new_path str, body str) str {
+    return asset_save_as_preview_impl(old_path, new_path, body)
+}
+
+/// 另存为跨目录时按精确字节区间改写相对引用，保留标题、alt、转义及未编辑区间。
+/// POST /api/asset_save_as_apply
+#[api(method = "POST", path = "/api/asset_save_as_apply")]
+pub fn asset_save_as_apply(old_path str, new_path str, body str) str {
+    return asset_save_as_apply_impl(old_path, new_path, body)
 }

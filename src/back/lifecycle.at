@@ -32,7 +32,7 @@
 use wsys
 use wsys: AdPage
 use util
-use ranges: Edit, Tok, no_edits, mention_edits, split_regions, regions_bad, scan_wiki, scan_md, linkify_edits, apply_edits, blen
+use ranges: Edit, Tok, no_edits, mention_edits, split_regions, regions_bad, scan_wiki, scan_md, scan_md_in_text, linkify_edits, apply_edits, blen
 use document_catalog: doc_ext_of, doc_stem_of, cat_dir_of
 use xfer: xfer, recover_run
 use history: h_remap
@@ -1032,24 +1032,24 @@ fn lc_link_edits(moves List<str>) str {
                             ti = ti + 1
                         }
                     }
-                    var t2 = scan_md(chunk, base)
-                    var ui int = 0
-                    while ui < t2.len() {
-                        var mu Tok = t2[ui]
-                        var nm str = lc_md_new(mu.addr, rel, m0, rels)
-                        if lc_is_prob(nm) {
-                            rows = jline_add(rows, nm)
-                        } else {
-                            if nm != "" {
-                            edits.push(Edit { a0: mu.astart, b0: mu.aend, was: mu.addr, now: nm })
-                            }
-                        }
-                        ui = ui + 1
-                    }
                 }
                 base = base + blen(chunk)
                 allowed = !allowed
                 ci = ci + 1
+            }
+            var t2 = scan_md_in_text(text, is_md)
+            var ui int = 0
+            while ui < t2.len() {
+                var mu Tok = t2[ui]
+                var nm str = lc_md_new(mu.addr, rel, m0, rels)
+                if lc_is_prob(nm) {
+                    rows = jline_add(rows, nm)
+                } else {
+                    if nm != "" {
+                        edits.push(Edit { a0: mu.astart, b0: mu.aend, was: mu.addr, now: nm })
+                    }
+                }
+                ui = ui + 1
             }
             if edits.len() > 0 {
                 var np str = rel
