@@ -63,6 +63,8 @@ front/desktop VM twin 副本）的教训不在此重演。溯源（全新应用�
 
 **北标演进修订（2026-12-25，用户确认）**：PLAN-041～057 交付默认编辑器可靠地基后，产品体验演进正式收口为 **「Obsidian（本地知识库） + 飞书文档 / Notion（块级无损富文本编辑）」**，明确所见即所得方向不是 Typora 行内 Live Preview，而是基于 `auto-down` 块模型与 PLAN-042/052 原文字节区间补丁（`SrcPatch`）的块级编辑体验（块手柄 `+`/`⋮⋮`、`/` 斜杠命令、选区浮动格式条与多类块级无损局部补丁）。详细差距分析与二期路线（PLAN-058～061）见 [2026-12-25 体验差距与二期演进路线](analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md)。
 
+**双应用与 ACS 双向能力裁定（SD-6101，2026-12-25 用户确认）**：`auto-jade` 与 `auto-pub` 保持两个独立主应用（不合并巨石 App，不在 `auto-jade` 内重复造 PDF 排版引擎），遵循 AutoOS ACS 体系（[11-autoos-capability-system.md](../../auto-os/docs/design/11-autoos-capability-system.md)）双向互供能力：`auto-jade` 以可选 `publishing` OS Service / APE 扩展口消费 `auto-pub` 的出版级导出与模板能力（未安装时优雅降级）；同时将 `auto-jade` 无损块级/源码编辑内核抽为可嵌入的构建期 `JadeEditor Brick`（含双向块 ID 定位），供 `auto-pub` 复用。契约见 [publishing-and-editor-brick.md](specs/publishing-and-editor-brick.md)。
+
 ## 2. 单工程双轨机制（T-00 R-1 裁定 A'）
 
 pac.at 单声明 `render: ["vm","vue"]` + **双命令分工**：

@@ -1,0 +1,112 @@
+---
+plan_id: PLAN-061
+status: drafting
+feature_name: 出版能力消费口（publishing）、JadeEditor Brick 抽取与前端模块化
+author: [codex]
+created_at: 2026-12-25T20:55:00Z
+updated_at: 2026-12-25T20:55:00Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-060]
+affects: [auto-jade]
+supersedes_spec_components:
+  - docs/specs/publishing-and-editor-brick.md
+  - docs/specs/editor-host-capabilities.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-061
+---
+
+# PLAN-061 · P2 · 出版能力消费口（`publishing`）、`JadeEditor Brick` 抽取与前端模块化
+
+## 0. 变更摘要
+
+**auto-jade 牵头（本计划先行落地 `auto-jade` 侧能力与契约，为后续 `auto-pub` 双向装配做好完整准备）。** 遵循 SD-6101 与 AutoOS ACS 体系（[契约](../specs/publishing-and-editor-brick.md)）：
+1. 在 `auto-jade` 落地 `publishing` Capability 消费口（`src/back/publishing.at` + `/api/pub_{status,export,handoff}` + 可嵌入 `PublishExport Brick` 界面 + APE 扩展贡献清单），支持自动发现已安装 `auto-pub` / 伴随出版提供方、带 `base_dir` 的内存脏快照只读出版导出（零改写源文档）、无提供方时优雅降级（保留原文副本导出与打印），以及「在 AutoPub 中深入精排」版本化交接；
+2. 抽取可被 `auto-pub` 复用的 **`JadeEditor Brick`**（独立模块与正式 Brick 描述符）及 **双向块 ID 定位接口（`RevealBlockId`）**，同步拆解 `app.at` 巨石文件中的新增/高频展示块（出版导出面板、独立纯函数助手与属性/命令渲染单元），保持 058/059/060 零回归。
+
+前置为 [060](archived/060-pkm-efficiency-workflow.md)。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-061)移交 `auto-pub` 侧联合装配。
+
+## 1. 目标
+
+让 `auto-jade` 在不重复造出版排版引擎的前提下，即刻拥有优雅的「出版级导出 / 精排交接」能力边界；同时把 `auto-jade` 已经打磨成熟的块级/源码无损编辑面封装为清晰可复用的 `JadeEditor Brick` 契约，为 `auto-pub` 嵌入高质量编辑器铺平道路。
+
+## 2. 架构方案
+
+| 仓库 / 模块 | 交付责任 |
+| --- | --- |
+| `src/back/publishing.at` + `src/back/api.at` | 提供 `GET /api/pub_status`（纯读发现 `AUTO_JADE_PUB_PROVIDER` / 伴随 `auto-down/autodown/prototypes/publishing/host/publish.mjs` / `auto-pub`）、`POST /api/pub_export`（隔离临时目录只读快照导出，带 `base_dir` 支持相对图片，输出文件存在+非空+SHA-256 核验，失败/缺席零残留、源文档逐字节不动）与 `POST /api/pub_handoff`（生成携带 `doc_path`/`base_dir`/`doc_rev`/`expected_version`/`template` 的只读精排交接回执）。 |
+| `src/front/publish_panel.at` + `src/front/app.at` + `src/front/editor_store.at` | 交付可复用的 `PublishExport Brick` 弹层（`文件 → 出版级导出…`、`Ctrl+Shift+P` 命令面板入口）：展示服务状态胶囊（已连接 vs 未安装优雅降级）、5 类出版模板卡片（`academic`/`office_book`/`press_book`/`news`/`lecture`）、纸张/栏数/字号/输出格式选择、导出结果（路径/SHA-256/诊断）与「在 AutoPub 中精排」交接回执。 |
+| `src/front/bricks/` + `src/front/jade_editor_brick.at` + `scripts/regen-vue.mjs` | 落地 ACS 规范描述符（`jade-editor.brick.json`、`publish-export.brick.json`、`publishing-ape-contrib.json`），抽取独立 `JadeEditor Brick` 契约与双向块定位桥（`RevealBlockId` 支持按 `data-block-id` / `data-outline-id` / 源行号精确滚动并柔和脉冲高亮目标块，零改写原文），并拆出独立纯函数/面板模块减轻 `app.at` 体积。 |
+
+## 3. 技术栈
+
+AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing.fpack/1`、AutoUI 语义主题令牌（零改 `vendor/themes`）、PLAN-044 `expected_version` 原子防冲突与 PLAN-054 `base_dir` 相对资源约定。
+
+## 4. 需求分析与背景调查
+
+2026-12-25 架构讨论确认：`auto-down/autodown/prototypes/publishing/` 已交付 5 类 Auto 模板与 Typst 0.15.1 分页导出原型（PLAN-082～086），独立出版应用 `auto-pub` 负责专业排版发行；`auto-jade` 已交付现代写作壳（058）、飞书/Notion 块级无损编辑（059）与 Obsidian 效率工作流（060）。双方通过 ACS 双向能力互供（而非合并巨石 App）既能守住单写权威与启动性能，又能实现“写作 → 一键出版导出 / 精排交接”与“出版预览 ↔ 无损块编辑双向定位”的闭环。
+
+## 5. 详细设计
+
+### 界面设计图
+
+![PLAN-061 AutoJade 出版能力消费口（PublishExport Brick）与优雅降级设计图](attachments/designs/061-publishing-capability-and-brick.jpg)
+
+### 核心规格
+
+1. **`publishing` 能力发现与优雅降级**
+   - 仅在用户打开「出版级导出…」或显式查询时调用 `GET /api/pub_status`，**绝不进入冷启动关键路径**。
+   - **已连接态**：显示绿色提供方胶囊（如 `AutoPub 出版能力已连接 · publishing.fpack/1`），展示 5 张可选模板卡片、纸张（`A4`/`A5`/`B5`/`US Letter`）、栏数（`1`–`3`）、字号（`10pt`–`14pt`）、输出格式（`PDF`/`HTML`/`SVG`）与输出路径输入框，点击「开始出版导出」执行隔离快照导出并回显产物路径、字节数与 SHA-256；支持一键「在 AutoPub 中精排」生成带 `expected_version` 的交接回执。
+   - **未安装 / 不可用态（优雅降级）**：显示清晰琥珀色说明卡片（「未检测到 AutoPub 出版服务」+ 原因），禁用需要外部服务的导出按钮，同时在同面板内提供零依赖回退操作：**「导出原文副本」**与**「系统打印预览」**，绝不崩溃或写入残留文件。
+2. **严格只读快照导出与零源文档污染**
+   - `POST /api/pub_export` 接受前端传入的当前活动缓冲 `source_text`（允许未保存脏稿直接试排导出！）、`doc_path` 与 `base_dir`；后端将快照写入隔离临时目录供提供方脚本/CLI 消费，完成后立即清理临时快照，**原始文档路径与工作区目录（除用户显式指定的 `out_path` 外）零写入、零改写**。
+   - 严格校验 `template` / `paper` / `columns` / `font_size` / `format` 与目标输出路径（拒绝路径穿越 `..`、拒绝覆盖源 `.ad`/`.md` 文件本身！）。
+3. **`JadeEditor Brick` 抽取与双向块定位（`RevealBlockId`）**
+   - 抽取可复用组件与纯函数模块（`src/front/publish_panel.at`、`src/front/jade_editor_brick.at`、`src/front/pkm_util.at`），并交付正式 ACS 声明文件：
+     - `src/front/bricks/jade-editor.brick.json`
+     - `src/front/bricks/publish-export.brick.json`
+     - `src/front/bricks/publishing-ape-contrib.json`
+   - 在前端与 `editorBridge` 提供 `RevealBlockId(blockId)`（兼容 `auto-pub` PLAN-085 预览点击回跳）：在块级富文本、阅读或源码模式下定位到指定 `blockId` / 标题 / 字节区间，平滑滚入视口并触发 1.5s 柔和边框脉冲高亮（`.jade-block-pulse`），**零改写正文、零修订递增、零写盘**，同时在 `window.__autoJadeEditorBrick` 暴露标准宿主契约供 `auto-pub` 与自动化集成验证。
+
+### 规范增量
+
+- SD-01 · `docs/specs/publishing-and-editor-brick.md` · 冻结已交付的 `publishing.fpack/1` 消费端点、`JadeEditor Brick` 宿主契约与 APE 扩展贡献清单。对应 AC-01、AC-02、AC-03。
+- SD-02 · `docs/specs/editor-host-capabilities.md` · 新增 §1.16（`auto-jade` 侧出版能力消费、优雅降级与 `JadeEditor Brick` 双向块定位）。对应 AC-01、AC-02。
+
+## 6. 测试设计
+
+在 `tests/default-editor/061/` 新增清单与无头用例，通过 `node scripts/editor-check.mjs --plan 061` 执行（每案 `wallMs <= 10000 ms`）：
+
+| 用例 | 输入及生产入口 | 断言与证据 |
+| --- | --- | --- |
+| V-01 → AC-01 | 后端实测 `/api/pub_status`（无提供方降级态 + 隔离模拟提供方可用态）、`/api/pub_export`（未保存脏快照 + `base_dir` 传参 + SHA-256 读回校验 + 非法模板/路径穿越/覆写源文件拒绝 + 失败零残留）、`/api/pub_handoff`（携带 `expected_version`）。 | 断言源文档逐字节恒等、失败与越界零写盘、输出文件与 SHA-256 精确一致、冷启动零主动拉起服务。 |
+| V-02 → AC-02 | 无头 Chromium 分别在「提供方已连接」与「提供方未安装」两种状态下通过菜单与 `Ctrl+Shift+P` 打开 `PublishExport Brick` 弹窗，切换模板/纸张/栏数执行导出与精排交接，并验证未安装态降级按钮（导出原文副本）与 `Escape` 焦点归还。 | 两态 UI 清晰可读无崩溃、明暗主题截图核验、零源文档改写与零修订递增。 |
+| V-03 → AC-03 | 校验 `src/front/bricks/*.json` ACS 契约完整性；验证 `JadeEditor Brick` 的 `RevealBlockId` 在块级富文本与源码模式下精准定位并高亮目标块且零改写；复核 058/059/060 零回归。 | 契约字段完整、`RevealBlockId` 真实滚入视口并触发 `.jade-block-pulse`、零写盘与零修订变化。 |
+
+## 7. 验收标准
+
+- AC-01（work，V-01）`publishing` 后端发现、只读脏快照导出、越界拒绝与 `expected_version` 精排交接全部成立，未安装态优雅降级。
+- AC-02（work，V-02）`PublishExport Brick` 界面在已连接态与降级态均完整可用，明暗主题无瑕疵，`Escape` 归还焦点。
+- AC-03（work，V-03）`JadeEditor Brick` 抽取、ACS 声明清单、模块拆分与双向 `RevealBlockId` 定位成立，058/059/060 零回归。
+- AC-04（review）独立终审复核 AC-01..AC-03、视觉截图与边界探针。
+- AC-05（merge）归档版本与受审版本一致，清理 `.wt/jade-061`。
+
+## 8. 执行步骤
+
+拟用分支 `plan-061-dev`，隔离工作树 `/home/zpm/autostack/.wt/jade-061/<repo>`，测试端口 `9617`/`6181`。
+
+- [ ] T-01（work · 核对前置 · V-01/AC-01）实现 `src/back/publishing.at` 与 `/api/pub_{status,export,handoff}` 能力消费与隔离只读快照导出/交接。
+- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）实现 `src/front/publish_panel.at`（`PublishExport Brick`）并接入菜单与 `Ctrl+Shift+P` 命令面板，覆盖已连接态与未安装优雅降级态。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、截图与 SD-01/SD-02。
+- [ ] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-061-review.md`。
+- [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-061`。
+
+## 9. 复审记录
+
+- 2026-12-25 · `stage: new` · PLAN-061 r1 · `outcome: pass` · `next: work`。依据 SD-6101（AutoJade ↔ AutoPub ACS 双向能力裁定）编制，先行推进 `auto-jade` 侧实施。
+
+## 10. 待澄清事项
+
+`auto-pub` 主应用仓库侧的正式 `publishing-service` 进程注册与 `JadeEditor Brick` 宿主挂载，待本计划 `auto-jade` 侧契约与 Brick 交付后在 `auto-pub` / `auto-os` 侧跟进联合验收。
