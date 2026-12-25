@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 历史版本可以定位、比较和恢复，清理历史不影响任何待恢复草稿。
 
-前置为 [047](archived/047-safe-workspace-mutations.md) 与 [050](050-standalone-open-and-save-as.md) 的交付回执（承接 044 原子保存、045 稳定身份、047 改名继承与 050 另存新身份，与 049/052 正交，Wave 2 可并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-055)移交。
+前置为 [047](archived/047-safe-workspace-mutations.md) 与 [050](archived/050-standalone-open-and-save-as.md) 的交付回执（承接 044 原子保存、045 稳定身份、047 改名继承与 050 另存新身份，与 049/052 正交，Wave 2 可并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-055)移交。
 
 ## 1. 目标
 

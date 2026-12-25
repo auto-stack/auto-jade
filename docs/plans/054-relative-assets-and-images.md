@@ -23,7 +23,7 @@ touched_goals:
 
 **auto-jade、auto-ui 牵头。** 相对图片可预览，插入附件不覆盖同名资源，失败不留下无效链接。
 
-前置为 [047](archived/047-safe-workspace-mutations.md) 与 [050](050-standalone-open-and-save-as.md) 的交付回执（承接 047 移动预览与 050 另存基准目录变更，Wave 3 可与 053、051 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-054)移交。
+前置为 [047](archived/047-safe-workspace-mutations.md) 与 [050](archived/050-standalone-open-and-save-as.md) 的交付回执（承接 047 移动预览与 050 另存基准目录变更，Wave 3 可与 053、051 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-054)移交。
 
 ## 1. 目标
 

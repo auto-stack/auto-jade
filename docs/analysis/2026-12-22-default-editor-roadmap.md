@@ -68,7 +68,7 @@
 | --- | --- | --- | --- |
 | <a id="plan-048"></a>[048 打通中文输入、跨段选择、撤销与剪贴板命令](../plans/048-ime-history-and-commands.md) | Wave 1 · 047 | auto-ui、auto-down | 一次组合输入只提交一次，六个编辑命令可从菜单和快捷键正确操作当前选区。 |
 | <a id="plan-049"></a>[049 增加文内查找替换和标签视图恢复](../plans/049-document-search-and-view-state.md) | Wave 2 · 048 | auto-jade、auto-ui | 查找定位到可见文字，全部替换可一次撤销，切页恢复光标和视口。 |
-| <a id="plan-050"></a>[050 接通独立文件、桌面打开与另存为](../plans/050-standalone-open-and-save-as.md) | Wave 1 · 047 | auto-jade | 隔离安装后可双击、再次打开、拖放和另存，两个后缀可独立撤销关联。 |
+| <a id="plan-050"></a>[050 接通独立文件、桌面打开与另存为](../plans/archived/050-standalone-open-and-save-as.md) | Wave 1 · 已归档交付 5/5（2026-12-25，[评审](../reviews/PLAN-050-review.md) pass） | auto-jade | 隔离安装后可双击、再次打开、拖放和另存，两个后缀可独立撤销关联。 |
 | <a id="plan-051"></a>[051 控制启动、输入、草稿和索引延迟](../plans/051-editor-performance-budget.md) | Wave 3 · 048、050 | auto-jade | 200 页基准下有可复跑的冷开、热开和按键到可见的 P95 数据。 |
 
 **阶段出口**　按平台和后缀开放自选试用。拟议基准为 200 页、日常文件至 100 KiB，输入至可见、热开、冷开 P95 依次不超过 50 ms、500 ms、2 s。1 MiB 另记压力结果。未达标的组合记录原因，保留原程序。

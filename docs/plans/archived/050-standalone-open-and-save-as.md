@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-050
-status: reviewed
+status: archived
 feature_name: 接通独立文件、桌面打开与另存为
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-25T06:08:00Z
+updated_at: 2026-12-25T06:15:00Z
 plan_revision: 2
-current_step: 4
+completion_kind: delivered
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-047]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade 牵头。** 隔离安装后可双击、再次打开、拖放和另存，两个后缀可独立撤销关联。
 
-前置为 [047](archived/047-safe-workspace-mutations.md)（已交付，涵盖 044 版本保存与 045 稳定身份；与 048/049 功能正交，Wave 1 可与 048 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-050)移交。
+前置为 [047](047-safe-workspace-mutations.md)（已交付，涵盖 044 版本保存与 045 稳定身份；与 048/049 功能正交，Wave 1 可与 048 并行开发）。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-050)移交。
 
 ## 1. 目标
 
@@ -59,7 +60,7 @@ touched_goals:
 
 ### 界面设计图
 
-![PLAN-050 独立文件模式、拖放与另存为设计图](attachments/designs/050-standalone-and-save-as.jpg)
+![PLAN-050 独立文件模式、拖放与另存为设计图](../attachments/designs/050-standalone-and-save-as.jpg)
 
 应用入口优先消费显式文件，重复请求复用现有脏页，不自动扫描或创建知识库。增加菜单和 Ctrl+Shift+S，取消、权限拒绝和并发新建失败保留旧绑定。成功后更新最近列表和新路径草稿，旧文件不变。Vue 提供真实导入及下载副本，无写回权限时明确区分导出与已保存。外部对齐 `auto-os/apps.manifest`、独立及随系统的 `auto-explorer/src/front/components/fs_util.at::app_for_ext`，记录安装、冷暖路由和恢复原处理器。全程用隔离账户或虚拟机。
 
@@ -102,11 +103,16 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 从菜单和快捷键接入另存，auto-ui、auto-down 验证选择、取消与字节，补 Vue 实际导入导出。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 整理外部版本和回滚脚本或操作说明，在隔离账户验证逐后缀安装、选择和卸载。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · PLAN-050 r2 · `review_scope: final` · `outcome: pass` · `next: merge`（T-04 独立终审，详证见 [PLAN-050-review.md](../reviews/PLAN-050-review.md)）。
+- 2026-12-25 · `stage: merge` · PLAN-050 r2 · checkpoints `prepared` / `landed` / `canonical_verified` / `archived` / `cleaned` · `outcome: pass` · 关闭回执。
+  - **受审与合入**：独立终审 [PLAN-050-review](../../reviews/PLAN-050-review.md) 通过（`reviewed_commit: b69a137`，docs-only 评审提交 `c228735`）；`auto-jade main` `e564c8a → c228735`（`--ff-only`）；跨仓合入 `auto-lang master` `1f185ec173`（变基后 `cargo test -p a2r-std process` 2/2 复验通过）、`auto-ui master` `cead509c`、`auto-os main` `7585020`、`auto-explorer main` `2d2d609`。
+  - **规范与归档**：SD-01 落 `docs/specs/release-readiness.md` §7，SD-02 落 `docs/specs/editor-safety.md` §7；本计划 `git mv` 至 `docs/plans/archived/050-standalone-open-and-save-as.md`，`docs/ARCHITECTURE.md` 与路线表同步更新；legacy `specs.json` 未写。
+  - **清理**：工作树 `/home/zpm/autostack/.wt/jade-050`、已合入分支 `plan-050-dev`（五仓）及暂存范围 `/home/zpm/autostack/plan-artifacts/plan-050` 全部核验清理。未验边界（真机桌面双击、原生 `rfd` 对话框交互、Windows 关联）如实留待真机验证。
+
+- 2026-12-25 · `stage: review` · PLAN-050 r2 · `review_scope: final` · `outcome: pass` · `next: merge`（T-04 独立终审，详证见 [PLAN-050-review.md](../../reviews/PLAN-050-review.md)）。
   - 受审基线：`reviewed_commit: b69a137`（base `e564c8a`）；跨仓 `auto-lang` `a67ac0c233`、`auto-ui` `cead509c`、`auto-os` `7585020`、`auto-explorer` `2d2d609`，五仓均干净。
   - 独立实跑：`node scripts/editor-check.mjs --plan 050` **4/4 PASS**（143/143 断言，各案本体 89–1987 ms，均 ≤ 10 s：`050-v01-backend` 32/32 131 ms、`050-v02-save-as-store` 53/53 89 ms、`050-v02-vue` 19/19 1987 ms、`050-v03-assoc-rollback` 39/39 911 ms）；跨仓单测 `a2r-std` 2/2、`auto-ui-compiler` 1/1、`auto-ui-runtime` 1/1、`auto-os` 9/9 全绿；自设探针 4 组 28/28 全绿。
   - 范围核对：AC-01..AC-03 与 SD-01/SD-02 逐句成立，零 legacy `specs.json` 写入，无阻断发现（4 项非阻断观察见评审文档 §6）；真实桌面文件管理器双击冷/暖拉起原生 AV 窗口、系统 `rfd` 原生模态框交互及 Windows 关联按无头边界如实留待真机桌面会话。
