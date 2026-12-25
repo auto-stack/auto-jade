@@ -1690,6 +1690,23 @@ fn lc_execute(p Plan) str {
     if errs.len() > 0 {
         status = "partial"
     }
+    var im int = 0
+    while im < dmoves.len() {
+        var mp str = dmoves[im]
+        wsys.index_invalidate_path(lc_pair_old(mp))
+        wsys.index_invalidate_path(lc_pair_new(mp))
+        im = im + 1
+    }
+    var ir int = 0
+    while ir < rews.len() {
+        wsys.index_invalidate_path(rews[ir])
+        ir = ir + 1
+    }
+    var it int = 0
+    while it < dtrash.len() {
+        wsys.index_invalidate_path(dtrash[it])
+        it = it + 1
+    }
     return lc_rc(status, p0.dir, dmoves, rews, dtrash, errs, "")
 }
 

@@ -55,6 +55,7 @@ fn resolve(path str) str {
 
 /// 目录树 JSON（front 侧 json.to_value 解析；该内建 vue 转译吸收）
 pub fn tree_json(path str, depth int) str {
+    idx_record_walk()
     return fs.tree(resolve(path), depth)
 }
 
@@ -222,7 +223,11 @@ pub fn write_body(path str, body str) bool {
     } catch {
         return false
     }
-    return File.exists(full)
+    if File.exists(full) {
+        index_invalidate_path(path)
+        return true
+    }
+    return false
 }
 
 /// updated_at 键行值替换（write_body 专用单行件——fm_set_line 的「仅改
@@ -507,6 +512,7 @@ fn json_str_array(items List<str>) str {
 /// document_catalog（fs.tree 同源：忽略面/depth 钳制/walk 序）。ext =
 /// "ad" / "md"；stem 由 catalog 统一剥离。
 pub fn collect_documents(path str, depth int) List<AdPage> {
+    idx_record_walk()
     var docs List<DocPage> = collect_documents_in_tree(fs.tree(resolve(path), depth))
     var pages List<AdPage> = []
     var i int = 0
@@ -570,37 +576,36 @@ pub fn collect_ad_pages(path str, depth int) List<AdPage> {
 /// 零漂移回归承载）。
 pub fn links_json(path str, depth int) str {
     var pages List<AdPage> = collect_documents(path, depth)
+    var can_prune bool = false
+    if path == "" {
+        if depth >= 8 {
+            can_prune = true
+        }
+    }
+    var entries List<IdxEntry> = idx_load_and_sync(pages, can_prune)
     var stems List<str> = []
     var rels List<str> = []
     var aliases List<List<str>> = []
     var dtitles List<str> = []
-    var bodies List<str> = []
     var i int = 0
     while i < pages.len() {
         var p = pages[i]
+        var e = entries[i]
         stems.push(p.stem)
         rels.push(p.rel)
-        // PLAN-023 单读两剖：全文一次读入，fm 域与 body 域同源剖切。
-        var text str = File.read_text(resolve(p.rel))
-        var fm str = frontmatter_of(text)
-        aliases.push(page_aliases(fm))
-        dtitles.push(page_fm_value(fm, "title"))
-        bodies.push(body_of(text))
+        aliases.push(idx_unpack_list(e.aliases_enc))
+        dtitles.push(e.dtitle)
         i = i + 1
     }
     var sb str = ""
     var j int = 0
     while j < rels.len() {
-        // 平行 bodies 表索引取（原每页 read_body 再读一趟磁盘——收口）。
-        var body str = bodies[j]
         var links str = ""
-        // PLAN-046：Markdown 默认保留字面双链——`.md` 页不出链（库扩展
-        // 须显式选择，本案未启用）；出链面仍可指向 `.md` 文档。
+        // PLAN-046：Markdown 默认保留字面双链——`.md` 页不出链；出链面仍可指向 `.md` 文档。
         if pages[j].fmt == "ad" {
-            links = extract_links_json(body, stems, aliases, rels)
+            var e2 = entries[j]
+            links = idx_resolve_links_json(e2.links_enc, stems, aliases, rels)
         }
-        // dtitle 缺省 = stem（page_fm_value 空 → stem——front 侧 fallback
-        // 双保险口径，back 侧装配即定值）。
         var dt str = dtitles[j]
         if dt == "" {
             dt = stems[j]
@@ -758,20 +763,19 @@ pub fn search_json(query str, limit int) str {
 /// ——零 D-19 暴露面：CJK 值在响应 body，UTF-8 直通）。
 pub fn page_names_json() str {
     var pages List<AdPage> = collect_documents("", 8)
+    var entries List<IdxEntry> = idx_load_and_sync(pages, true)
     var sb str = ""
     var i int = 0
     while i < pages.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再取字段。
         var p = pages[i]
+        var e = entries[i]
         var rel str = p.rel
         var stem str = p.stem
-        var text str = File.read_text(resolve(rel))
-        var fm str = frontmatter_of(text)
-        var dt str = page_fm_value(fm, "title")
+        var dt str = e.dtitle
         if dt == "" {
             dt = stem
         }
-        var als List<str> = page_aliases(fm)
+        var als List<str> = idx_unpack_list(e.aliases_enc)
         if sb.len() > 0 {
             sb = sb + ","
         }
@@ -782,7 +786,6 @@ pub fn page_names_json() str {
             if a > 0 {
                 sb = sb + ","
             }
-            // ⚠ D-20②：列表元素先拷局部变量再调方法。
             var al str = als[a]
             sb = sb + "\"" + json_esc_x(al) + "\""
             a = a + 1
@@ -941,6 +944,7 @@ pub fn create_document_impl(title str, format str) str {
     var res List<str> = versioned_env(fs.versioned_write(full, "", "# " + title + "\n\n", "create"))
     var st str = res[0]
     if st == "saved" {
+        index_invalidate_path(safe)
         return safe
     }
     if st == "exists" {
@@ -2048,6 +2052,7 @@ pub fn daily_note_impl() str {
     var seg str = "---\ncreated_at: " + stamp + "\nupdated_at: " + stamp + "\n---\n\n# " + day + "\n\n"
     File.write_text(full, seg)
     if File.exists(full) {
+        index_invalidate_path(safe)
         return safe
     }
     return ""
@@ -2626,6 +2631,7 @@ pub fn set_page_meta_impl(path str, title str, tags str, aliases str) str {
     // ⑤落盘 + 复核。
     File.write_text(full, out)
     if File.exists(full) {
+        index_invalidate_path(path)
         return "ok"
     }
     return ""
@@ -2973,13 +2979,19 @@ fn page_tag_set(rel str) List<str> {
 /// 契约形状/触发面零变化（PLAN-008 定文不变——仅逐页聚合源 +1）。
 pub fn tags_json(path str, depth int) str {
     var pages List<AdPage> = collect_documents(path, depth)
+    var can_prune bool = false
+    if path == "" {
+        if depth >= 8 {
+            can_prune = true
+        }
+    }
+    var entries List<IdxEntry> = idx_load_and_sync(pages, can_prune)
     var tags List<str> = []
     var ptags_all List<List<str>> = []
     var i int = 0
     while i < pages.len() {
-        var p = pages[i]
-        var rel str = p.rel
-        var ptags List<str> = page_tag_set(rel)
+        var e = entries[i]
+        var ptags List<str> = idx_unpack_list(e.tags_enc)
         var k int = 0
         while k < ptags.len() {
             var tag str = ptags[k]
@@ -3009,8 +3021,6 @@ pub fn tags_json(path str, depth int) str {
         while i2 < pages.len() {
             var p2 = pages[i2]
             var rel2 str = p2.rel
-            // ⚠ D-20②：pass2 数据源 = pass1 平行集（PLAN-022 单趟化——
-            // 原 page_tag_set(rel2) 磁盘重读点清零）。
             var has_fm bool = false
             var k2 int = 0
             while k2 < ptags_all[i2].len() {
@@ -3026,7 +3036,7 @@ pub fn tags_json(path str, depth int) str {
                 }
                 psb = psb + "\"" + json_esc(rel2) + "\""
             }
-            i2 = i2 + 1
+            i2 = i + 1
         }
         if sb.len() > 0 {
             sb = sb + ","
@@ -3272,4 +3282,612 @@ pub fn recent_paths_set_impl(paths str) bool {
     }
     File.write_text(full, paths)
     return File.exists(full)
+}
+
+// ===== PLAN-051 T-01 / T-03：增量工作区索引缓存与目录遍历统计 =====
+//
+// 缓存位置：工作区 `.auto-jade/index-cache/v1/`（点前缀目录 fs.tree 自动忽略，
+// 独立单文件模式严禁创建）。每文件按 `(rel, mtime, size, fmt)` 键入缓存：
+//   - 未变更文件直接复用缓存中的 dtitle / aliases / tags / raw_links（零磁盘读）；
+//   - 保存 / 改名 / 删除 / 元数据修改通过 `index_invalidate_path` 写 `dirty.txt`
+//     并递增 `gen.txt`，确保同秒同字节修改亦强制重读；
+//   - 缓存缺失 / 截断 / 格式损坏时自动安全回退全量重建，并记录 `corrupt_recovered`；
+//   - 构建期若 `gen.txt` 变化（并发更新），拒绝用旧结果回写缓存并标 `stale: true`。
+
+pub type IdxEntry = {
+    rel: str
+    mtime: int
+    size: int
+    fmt: str
+    dtitle: str
+    aliases_enc: str
+    tags_enc: str
+    links_enc: str
+}
+
+fn idx_cache_dir() str {
+    return resolve(".auto-jade/index-cache/v1")
+}
+
+fn idx_walk_file() str {
+    if is_standalone_env() {
+        var base str = user_data_dir()
+        if base == "" {
+            return ""
+        }
+        return base + "/walk-count.txt"
+    }
+    return idx_cache_dir() + "/walk_count.txt"
+}
+
+fn idx_record_walk() {
+    var wf str = idx_walk_file()
+    if wf == "" {
+        return
+    }
+    try {
+        var pd str = parent_dir_of(wf)
+        if pd != "" {
+            fs.create_dir(pd)
+        }
+        var prev int = 0
+        if File.exists(wf) {
+            var raw str = File.read_text(wf).trim()
+            if raw != "" {
+                prev = util.parse_int(raw)
+            }
+        }
+        var nxt int = prev + 1
+        File.write_text(wf, nxt.str())
+    } catch (ew) {
+        // 只读目录容错：不阻断正常读取
+    }
+}
+
+fn idx_walk_count() int {
+    var wf str = idx_walk_file()
+    if wf == "" {
+        return 0
+    }
+    if !File.exists(wf) {
+        return 0
+    }
+    var raw str = File.read_text(wf).trim()
+    if raw == "" {
+        return 0
+    }
+    return util.parse_int(raw)
+}
+
+fn idx_esc(s str) str {
+    var r str = s.replace("%", "%25")
+    r = r.replace("|", "%7C")
+    r = r.replace(";", "%3B")
+    r = r.replace("\t", "%09")
+    r = r.replace("\n", "%0A")
+    r = r.replace("\r", "%0D")
+    return r
+}
+
+fn idx_unesc(s str) str {
+    var r str = s.replace("%0D", "\r")
+    r = r.replace("%0A", "\n")
+    r = r.replace("%09", "\t")
+    r = r.replace("%3B", ";")
+    r = r.replace("%7C", "|")
+    r = r.replace("%25", "%")
+    return r
+}
+
+fn idx_pack_list(items List<str>) str {
+    var out str = ""
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if i > 0 {
+            out = out + ";"
+        }
+        out = out + idx_esc(it)
+        i = i + 1
+    }
+    return out
+}
+
+fn idx_unpack_list(raw str) List<str> {
+    var out List<str> = []
+    if raw == "" {
+        return out
+    }
+    var parts = raw.split(";")
+    var i int = 0
+    while i < parts.len() {
+        var p str = parts[i]
+        if p != "" {
+            out.push(idx_unesc(p))
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// 从单页 body 提取原始 [[target#anchor]] 对（与 extract_links_json 完全同规则）。
+fn idx_extract_raw_links(body str) str {
+    var masked str = mask_code_regions(body)
+    var out str = ""
+    var segs = masked.split("[[")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        var pair = util.split_once(seg, "]]")
+        if pair.len() == 2 {
+            var cand str = pair[0]
+            var nl = cand.split("\n")
+            if nl.len() < 2 {
+                var trimmed str = cand.trim()
+                if trimmed.len() > 0 {
+                    var target str = trimmed
+                    var anchor str = ""
+                    var hp = util.split_once(trimmed, "#")
+                    if hp.len() == 2 {
+                        var t0 str = hp[0]
+                        var a0 str = hp[1]
+                        target = t0
+                        anchor = a0
+                    }
+                    if target.len() > 0 {
+                        if out != "" {
+                            out = out + ";"
+                        }
+                        out = out + idx_esc(target) + "\t" + idx_esc(anchor)
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// 将缓存中的 links_enc 针对最新工作区 (stems, aliases, rels) 解析为与 extract_links_json
+/// 逐字节等价的 JSON 片段。
+fn idx_resolve_links_json(links_enc str, stems List<str>, aliases List<List<str>>, rels List<str>) str {
+    if links_enc == "" {
+        return ""
+    }
+    var sb str = ""
+    var items = links_enc.split(";")
+    var i int = 0
+    while i < items.len() {
+        var item str = items[i]
+        if item != "" {
+            var hp = util.split_once(item, "\t")
+            var target str = ""
+            var anchor str = ""
+            if hp.len() == 2 {
+                target = idx_unesc(hp[0])
+                anchor = idx_unesc(hp[1])
+            } else {
+                target = idx_unesc(item)
+            }
+            if target.len() > 0 {
+                var cands List<str> = resolve_candidates(stems, aliases, rels, target)
+                var tp str = ""
+                if cands.len() == 1 {
+                    tp = cands[0]
+                }
+                if sb.len() > 0 {
+                    sb = sb + ","
+                }
+                sb = sb + "{\"target\":\"" + json_esc(target) + "\",\"anchor\":\"" + json_esc(anchor)
+                sb = sb + "\",\"exists\":"
+                if tp != "" {
+                    sb = sb + "true,\"target_path\":\"" + json_esc(tp) + "\""
+                } else {
+                    sb = sb + "false,\"target_path\":\"\""
+                }
+                sb = sb + ",\"ambiguous\":"
+                if cands.len() > 1 {
+                    sb = sb + "true"
+                } else {
+                    sb = sb + "false"
+                }
+                sb = sb + ",\"candidates\":[" + json_str_array(cands) + "]}"
+            }
+        }
+        i = i + 1
+    }
+    return sb
+}
+
+fn idx_tags_of_text(text str) List<str> {
+    var out List<str> = page_tags(frontmatter_of(text))
+    var itags List<str> = page_inline_tags(body_of(text))
+    var i int = 0
+    while i < itags.len() {
+        var tag str = itags[i]
+        var seen bool = false
+        var j int = 0
+        while j < out.len() {
+            var oj str = out[j]
+            if oj == tag {
+                seen = true
+            }
+            j = j + 1
+        }
+        if !seen {
+            out.push(tag)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn idx_parse_one(rel str, fmt str, mt int, sz int) IdxEntry {
+    var text str = File.read_text(resolve(rel))
+    var fm str = frontmatter_of(text)
+    var dt str = page_fm_value(fm, "title")
+    var als List<str> = page_aliases(fm)
+    var tgs List<str> = idx_tags_of_text(text)
+    var lenc str = ""
+    if fmt == "ad" {
+        lenc = idx_extract_raw_links(body_of(text))
+    }
+    return IdxEntry {
+        rel: rel,
+        mtime: mt,
+        size: sz,
+        fmt: fmt,
+        dtitle: dt,
+        aliases_enc: idx_pack_list(als),
+        tags_enc: idx_pack_list(tgs),
+        links_enc: lenc,
+    }
+}
+
+fn idx_read_gen() int {
+    if is_standalone_env() {
+        return 0
+    }
+    var gf str = idx_cache_dir() + "/gen.txt"
+    if !File.exists(gf) {
+        return 0
+    }
+    var raw str = File.read_text(gf).trim()
+    if raw == "" {
+        return 0
+    }
+    return util.parse_int(raw)
+}
+
+fn idx_bump_gen() int {
+    if is_standalone_env() {
+        return 0
+    }
+    var nxt int = idx_read_gen() + 1
+    try {
+        var cdir str = idx_cache_dir()
+        fs.create_dir(cdir)
+        File.write_text(cdir + "/gen.txt", nxt.str())
+    } catch (eg) {
+    }
+    return nxt
+}
+
+/// 标记单路径索引失效（保存/改名/删除/新建/元数据写回调用；独立模式零副作用）。
+pub fn index_invalidate_path(path str) {
+    if is_standalone_env() {
+        return
+    }
+    if path == "" {
+        return
+    }
+    var rel str = path
+    var root str = root_dir() + "/"
+    if rel.starts_with(root) {
+        rel = rel.substr(root.len(), rel.len() - root.len())
+    }
+    try {
+        var cdir str = idx_cache_dir()
+        fs.create_dir(cdir)
+        var df str = cdir + "/dirty.txt"
+        var prev str = ""
+        if File.exists(df) {
+            prev = File.read_text(df)
+        }
+        var next str = append_unique_line(prev, rel)
+        File.write_text(df, next + "\n")
+        idx_bump_gen()
+    } catch (ei) {
+    }
+}
+
+pub fn index_invalidate_all() {
+    index_invalidate_path("*")
+}
+
+fn idx_list_contains(items List<str>, target str) bool {
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if it == target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn idx_write_status(gen int, mode str, stale bool, cached_files int, hits int, misses int, corrupt_recovered bool) {
+    if is_standalone_env() {
+        return
+    }
+    try {
+        var cdir str = idx_cache_dir()
+        fs.create_dir(cdir)
+        var stale_s str = "false"
+        if stale {
+            stale_s = "true"
+        }
+        var cr_s str = "false"
+        if corrupt_recovered {
+            cr_s = "true"
+        }
+        var wc int = idx_walk_count()
+        var js str = "{\"gen\":" + gen.str()
+        js = js + ",\"mode\":\"" + json_esc(mode) + "\""
+        js = js + ",\"stale\":" + stale_s
+        js = js + ",\"cached_files\":" + cached_files.str()
+        js = js + ",\"last_hits\":" + hits.str()
+        js = js + ",\"last_misses\":" + misses.str()
+        js = js + ",\"corrupt_recovered\":" + cr_s
+        js = js + ",\"walk_count\":" + wc.str() + "}"
+        File.write_text(cdir + "/status.json", js)
+    } catch (es) {
+    }
+}
+
+pub fn index_status_json() str {
+    var wc int = idx_walk_count()
+    if is_standalone_env() {
+        return "{\"gen\":0,\"mode\":\"standalone\",\"stale\":false,\"cached_files\":0,\"last_hits\":0,\"last_misses\":0,\"corrupt_recovered\":false,\"walk_count\":" + wc.str() + "}"
+    }
+    var sf str = idx_cache_dir() + "/status.json"
+    if File.exists(sf) {
+        var raw str = File.read_text(sf).trim()
+        if raw.starts_with("{") {
+            return raw
+        }
+    }
+    var g int = idx_read_gen()
+    return "{\"gen\":" + g.str() + ",\"mode\":\"none\",\"stale\":false,\"cached_files\":0,\"last_hits\":0,\"last_misses\":0,\"corrupt_recovered\":false,\"walk_count\":" + wc.str() + "}"
+}
+
+/// 加载并增量同步工作区索引缓存：
+///   - 未变化文件按 (mtime, size, fmt) 直接命中缓存，零 File.read_text；
+///   - 变更/新增/失效文件仅重解析变更项；
+///   - 缓存缺失或损坏时自动回退全量重建；
+///   - 若构建期间 generation 变化则标 stale 且不以旧结果覆盖新缓存。
+fn idx_load_and_sync(pages List<AdPage>, can_prune bool) List<IdxEntry> {
+    var out List<IdxEntry> = []
+    if is_standalone_env() {
+        var si int = 0
+        while si < pages.len() {
+            var sp = pages[si]
+            var sfull str = resolve(sp.rel)
+            out.push(idx_parse_one(sp.rel, sp.fmt, fs.mtime(sfull), fs.size(sfull)))
+            si = si + 1
+        }
+        return out
+    }
+    var cdir str = idx_cache_dir()
+    var ef str = cdir + "/entries.idx"
+    var df str = cdir + "/dirty.txt"
+    var gen_before int = idx_read_gen()
+
+    var dirty_raw str = ""
+    var dirty_all bool = false
+    var dirty_paths List<str> = []
+    if File.exists(df) {
+        dirty_raw = File.read_text(df).trim()
+        if dirty_raw != "" {
+            var dlines = dirty_raw.split("\n")
+            var di int = 0
+            while di < dlines.len() {
+                var dl str = dlines[di].trim()
+                if dl == "*" {
+                    dirty_all = true
+                } else {
+                    if dl != "" {
+                        dirty_paths.push(dl)
+                    }
+                }
+                di = di + 1
+            }
+        }
+    }
+
+    var cached List<IdxEntry> = []
+    var had_cache bool = false
+    var corrupt_recovered bool = false
+    if File.exists(ef) {
+        had_cache = true
+        var raw str = File.read_text(ef)
+        var lines = raw.split("\n")
+        var valid bool = true
+        var expected_count int = -1
+        var saw_end bool = false
+        if lines.len() < 2 {
+            valid = false
+        } else {
+            var hdr str = lines[0].trim()
+            var hparts = hdr.split("|")
+            if hparts.len() != 3 {
+                valid = false
+            } else {
+                if hparts[0] != "IDX1" {
+                    valid = false
+                } else {
+                    expected_count = util.parse_int(hparts[2])
+                }
+            }
+        }
+        if valid {
+            var li int = 1
+            while li < lines.len() {
+                var ln str = lines[li]
+                if ln != "" {
+                    if ln.starts_with("END|") {
+                        var eparts = ln.split("|")
+                        if eparts.len() == 2 {
+                            if util.parse_int(eparts[1]) == expected_count {
+                                saw_end = true
+                            } else {
+                                valid = false
+                            }
+                        } else {
+                            valid = false
+                        }
+                    } else {
+                        var cols = ln.split("|")
+                        if cols.len() == 9 {
+                            if cols[0] == "E" {
+                                cached.push(IdxEntry {
+                                    rel: idx_unesc(cols[1]),
+                                    mtime: util.parse_int(cols[2]),
+                                    size: util.parse_int(cols[3]),
+                                    fmt: cols[4],
+                                    dtitle: idx_unesc(cols[5]),
+                                    aliases_enc: cols[6],
+                                    tags_enc: cols[7],
+                                    links_enc: cols[8],
+                                })
+                            } else {
+                                valid = false
+                            }
+                        } else {
+                            valid = false
+                        }
+                    }
+                }
+                li = li + 1
+            }
+        }
+        if !saw_end {
+            valid = false
+        }
+        if cached.len() != expected_count {
+            valid = false
+        }
+        if !valid {
+            corrupt_recovered = true
+            cached = []
+        }
+    }
+
+    var hits int = 0
+    var misses int = 0
+    var pi int = 0
+    while pi < pages.len() {
+        var p = pages[pi]
+        var rel str = p.rel
+        var fmt str = p.fmt
+        var full str = resolve(rel)
+        var mt int = fs.mtime(full)
+        var sz int = fs.size(full)
+        var is_dirty bool = dirty_all
+        if !is_dirty {
+            if dirty_paths.len() > 0 {
+                if idx_list_contains(dirty_paths, rel) {
+                    is_dirty = true
+                }
+            }
+        }
+        var found int = -1
+        if !is_dirty {
+            if !corrupt_recovered {
+                var ci int = 0
+                while ci < cached.len() {
+                    var ce = cached[ci]
+                    if ce.rel == rel {
+                        if ce.mtime == mt {
+                            if ce.size == sz {
+                                if ce.fmt == fmt {
+                                    found = ci
+                                }
+                            }
+                        }
+                    }
+                    ci = ci + 1
+                }
+            }
+        }
+        if found >= 0 {
+            out.push(cached[found])
+            hits = hits + 1
+        } else {
+            out.push(idx_parse_one(rel, fmt, mt, sz))
+            misses = misses + 1
+        }
+        pi = pi + 1
+    }
+
+    var pruned bool = false
+    if can_prune {
+        if cached.len() != out.len() {
+            pruned = true
+        }
+    }
+
+    var gen_after int = idx_read_gen()
+    if gen_after != gen_before {
+        // 并发更新发生：拒绝用过期结果覆盖新缓存并标 stale
+        idx_write_status(gen_after, "stale-aborted", true, out.len(), hits, misses, corrupt_recovered)
+        return out
+    }
+
+    var mode str = "hit"
+    if corrupt_recovered {
+        mode = "rebuild-after-corrupt"
+    } else {
+        if !had_cache {
+            mode = "full"
+        } else {
+            if misses > 0 || pruned {
+                if hits > 0 {
+                    mode = "incremental"
+                } else {
+                    mode = "full"
+                }
+            }
+        }
+    }
+
+    var need_write bool = false
+    if can_prune {
+        if !had_cache || corrupt_recovered || misses > 0 || pruned || dirty_raw != "" {
+            need_write = true
+        }
+    }
+    if need_write {
+        try {
+            fs.create_dir(cdir)
+            var buf str = "IDX1|" + gen_before.str() + "|" + out.len().str() + "\n"
+            var wi int = 0
+            while wi < out.len() {
+                var we = out[wi]
+                buf = buf + "E|" + idx_esc(we.rel) + "|" + we.mtime.str() + "|" + we.size.str()
+                buf = buf + "|" + we.fmt + "|" + idx_esc(we.dtitle)
+                buf = buf + "|" + we.aliases_enc + "|" + we.tags_enc + "|" + we.links_enc + "\n"
+                wi = wi + 1
+            }
+            buf = buf + "END|" + out.len().str() + "\n"
+            File.write_text(ef, buf)
+            if dirty_raw != "" {
+                File.write_text(df, "")
+            }
+        } catch (ew2) {
+        }
+    }
+    idx_write_status(gen_before, mode, false, out.len(), hits, misses, corrupt_recovered)
+    return out
 }

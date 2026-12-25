@@ -23,7 +23,7 @@
 // 实现模块名 wsys（非 fs/ws）：与内建 fs 对象同名会在限定调用处遮蔽冲突
 // （auto-edit T-03 实勘同款）。
 
-use wsys: create_dir_impl, create_document_impl, create_page_impl, daily_note_impl, env_lookup, is_standalone_env, links_json, open_queue_drain_impl, open_queue_push_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, startup_open_paths_impl, tags_json, trash_list_json, tree_json, write_body
+use wsys: create_dir_impl, create_document_impl, create_page_impl, daily_note_impl, env_lookup, index_status_json, is_standalone_env, links_json, open_queue_drain_impl, open_queue_push_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, startup_open_paths_impl, tags_json, trash_list_json, tree_json, write_body
 use drafts: d_alloc, d_alloc_ext, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl, lc_preview_b_impl, lc_recover_impl, lc_raw_delete, lc_raw_delete_dir, lc_raw_linkify, lc_raw_move, lc_raw_move_dir, lc_raw_purge, lc_raw_rename, lc_raw_rename_dir, lc_raw_restore
 use versioned_save: read_source_versioned_impl, write_source_versioned_impl
@@ -725,4 +725,11 @@ pub fn asset_save_as_preview(old_path str, new_path str, body str) str {
 #[api(method = "POST", path = "/api/asset_save_as_apply")]
 pub fn asset_save_as_apply(old_path str, new_path str, body str) str {
     return asset_save_as_apply_impl(old_path, new_path, body)
+}
+
+/// 增量工作区索引缓存状态与目录遍历统计（PLAN-051 T-01/T-03）。
+/// GET /api/index_status
+#[api(method = "GET", path = "/api/index_status")]
+pub fn index_status() str {
+    return index_status_json()
 }

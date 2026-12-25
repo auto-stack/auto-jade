@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-051
-status: drafting
+status: execution_done
 feature_name: 控制启动、输入、草稿和索引延迟
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T07:20:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-048, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -92,14 +92,42 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `plan-051-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-051/<repo>`（Wave 3 与 PLAN-053、PLAN-054 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `tests/default-editor/051/` 建可复现基准，分段归因并消除单文件启动对整库的依赖。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down 根据帧和解析数据优化输入，更改前后同机比较并验证长文。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `tests/default-editor/051/` 建可复现基准，分段归因并消除单文件启动对整库的依赖。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down 根据帧和解析数据优化输入，更改前后同机比较并验证长文。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-051 r2 (T-01..T-03) · `outcome: pass` · `next: review`（分支 `plan-051-dev`，工作树 `/home/zpm/autostack/.wt/jade-051/`）：
+  - **候选提交与基点**：
+    - `auto-down`：base `9f69c39` → `5e754d0`（新增 `src/editor/engine/parse-cache.ts`、`src/editor/engine/__tests__/parse-cache.test.ts` 与导出，重建 `dist/`，未触碰 `markdown_parser.at` / `outline.ts`）。
+    - `auto-jade`：base `9c8417d` → 本次提交（`src/back/{wsys,api,versioned_save,lifecycle}.at`、`src/front/{app,editor_store}.at`、`scripts/regen-vue.mjs`、`tests/default-editor/051/`、`docs/specs/{release-readiness,draft-recovery}.md`）。
+    - `auto-ui` / `auto-lang`：只读复用基线，无源码改动（使用工作树构建的 `auto-ui-tool` 与预构建 `auto` CLI）。
+  - **锁定测试环境与语料指纹**：
+    - 主机：`spark-805f` · Linux `6.11.0-1014-nvidia` (`arm64`) · 20 核 · `121.7 GiB` RAM · 电源 `AC/desktop(no-battery-sysfs)` · 显示环境 `x11(:1)` · Node `v24.24.0` · pnpm `12.29.0`。
+    - 固定 200 页深度 8 语料（`120 .ad` + `80 .md`，总计 `446,563 B`）：SHA-256 `e468482358239ff9e0943e4deee94810c5650f9c91a814a2fba68db8de68bc55`；100 KiB 日常上界（`d1/d2/d3/d4/d5/d6/d7/日常上界-100k.ad`，`104,617 B`）：`862f257be712544d4690611e3e72a108a1c60f313eec4015c31a36a7d55af8fb`；1 MiB 压力文档（`1,052,866 B`）：`20a88b976fc4b336108ebfc29154e0926276f5739303acdbbe5563508892e62d`。
+  - **实测 P95 与 1 MiB 观察数据（Vue + 编译生成 Rust 后端；无头 Chromium `requestAnimationFrame` 代理帧时钟；逐组按 `ceil(0.95N)` 计算，零离群剔除）**：
+    - 独立单文件冷开（N=30）：P50 `432.683 ms` · **P95 `478.686 ms`**（预算 ≤2000 ms，max `1314.127 ms`），`walk_count === 0`（零工作区遍历、零 `.auto-jade/`）。
+    - 200 页深度 8 工作区冷开 100 KiB 文档（N=30）：P50 `433.244 ms` · **P95 `465.180 ms`**（预算 ≤2000 ms，max `481.946 ms`），关闭面板时 `link_index`/`tags_index`/`trash_list` 零请求。
+    - 独立单文件热开（N=50）：P50 `31.500 ms` · **P95 `32.200 ms`**（预算 ≤500 ms，max `34.300 ms`）。
+    - 200 页深度 8 工作区热开（N=50）：P50 `31.600 ms` · **P95 `48.200 ms`**（预算 ≤500 ms，max `50.400 ms`）。
+    - 100 KiB 日常文档连续输入（N=500，ASCII+CJK 组合提交，代理帧时钟）：P50 `16.667 ms` · **P95 `23.332 ms`**（预算 ≤50 ms，max `28.184 ms`），零丢字、零键入期全库索引。
+    - 1 MiB 压力文档单列观察（`1,052,866 B`）：打开 `532.390 ms`、输入（N=15）P95 `162.969 ms`、保存 `2842.262 ms`、重开 `134.853 ms`；磁盘保存与重开 **100% 逐字节恒等**；后端峰值 RSS `30.32 MiB`、浏览器 JS Heap `87.45 MiB`、Harness Node RSS `670.60 MiB`。
+    - `auto-down` `ParseSession` 前后同机对照（100% 结构与字节等价）：100 KiB P95 `17.149 ms → 1.657 ms`（10.3×）；1 MiB P95 `153.976 ms → 12.694 ms`（12.1×）；Vitest `parse-cache.test.ts` 5/5 PASS。
+    - 200 页增量索引对照（编辑/保存/改名/删除后与删缓存独立重建 100% 字节一致）：`link_index` 全量 `230.719 ms` → 单档修改增量 `140.050 ms`（`last_hits=199, last_misses=1`），`tags_index` 缓存 `12.688 ms`，`page_names` 缓存 `13.430 ms`；损坏缓存自动回退 `rebuild-after-corrupt` 且结果逐字节一致。
+  - **定向验证命令与通过回执**：
+    - `pnpm exec vitest run src/editor/engine/__tests__/parse-cache.test.ts && pnpm build`（`auto-down`）：5/5 PASS，dist 构建与 freshness 校验通过。
+    - `PATH="/usr/lib/chatgpt/resources:$PATH" AUTO_JADE_051_PORT=9517 AUTO_JADE_051_FRONT_PORT=5181 node tests/default-editor/051/run-bench.mjs`：`ALL BUDGETS MET: true`。
+    - `PATH="/usr/lib/chatgpt/resources:$PATH" AUTO_JADE_051_PORT=9517 AUTO_JADE_051_FRONT_PORT=5181 node scripts/editor-check.mjs --plan 051`：3/3 PASS（101/101 断言，单项均 ≤10 s）：
+      - `051-v01-open-and-zero-walk`：31/31 assertions（`4237 ms`）
+      - `051-v02-typing-and-1mib`：26/26 assertions（`7870 ms`）
+      - `051-v03-coalesce-and-inc-index`：44/44 assertions（`1685 ms`）
+  - **原始证据路径与未覆盖项说明**：
+    - 基准汇总：`tests/default-editor/051/bench-baseline.json` 与 `/home/zpm/autostack/plan-artifacts/plan-051/bench-baseline.json`；
+    - 原始样本：`/home/zpm/autostack/plan-artifacts/plan-051/samples/{cold-standalone-30,cold-workspace-200-30,warm-standalone-50,warm-workspace-200-50,input-100k-500,stress-1mib,parse-incremental}.json`；
+    - **时钟诚实性注记（未覆盖项）**：本次输入与首开可见计时来自 Vue 轨无头 Chromium 的 `performance.now()` + `requestAnimationFrame` 代理帧时钟，未与原生桌面（AV/Iced）物理显示呈现时钟（VSync/SwapBuffers）混算；原生桌面实机呈现时钟待带图形会话的独立 `--desktop-only` 复验单独出表。
 - 2026-12-25 · `stage: new` · PLAN-051 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，明确 `depends_on: [PLAN-048, PLAN-050]`（纳入 Wave 3），确认无界面布局改动无需设计图。
 - 2026-12-22 · `stage: new` · PLAN-051 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [050](050-standalone-open-and-save-as.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 

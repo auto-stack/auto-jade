@@ -20,7 +20,7 @@
 //      verify readable before quota pruning.  On any save failure/conflict, abort
 //      the staged entry so zero bogus history record is ever published.
 
-use wsys: resolve_path
+use wsys: resolve_path, index_invalidate_path
 use util
 use history: h_abort_stage, h_commit_stage, h_enabled, h_stage_before_save
 
@@ -73,13 +73,19 @@ pub fn write_source_versioned_impl(path str, expected_version str, body str, mod
         var raw_nh str = fs.versioned_write(full, expected_version, body, "replace")
         var pf_nh List<str> = vs_split_env(raw_nh)
         if pf_nh[0] == "saved" {
+            index_invalidate_path(path)
             return "saved\n" + pf_nh[1] + "\nhistory-warn:本次无历史保护\n" + pf_nh[3]
         }
         return raw_nh
     }
     // 新建 / 另存为（mode=create）不继承旧历史、无旧内容可暂存
     if mode == "create" {
-        return fs.versioned_write(full, expected_version, body, "create")
+        var raw_cr str = fs.versioned_write(full, expected_version, body, "create")
+        var pf_cr List<str> = vs_split_env(raw_cr)
+        if pf_cr[0] == "saved" {
+            index_invalidate_path(path)
+        }
+        return raw_cr
     }
     // mode == "replace": 检查是否启用历史且确实有版本匹配的内容变更
     var staged_entry str = ""
@@ -104,6 +110,7 @@ pub fn write_source_versioned_impl(path str, expected_version str, body str, mod
     var raw str = fs.versioned_write(full, expected_version, body, "replace")
     var pf List<str> = vs_split_env(raw)
     if pf[0] == "saved" {
+        index_invalidate_path(path)
         if staged_entry != "" {
             var cm str = h_commit_stage(staged_entry)
             if cm.starts_with("ok:") {

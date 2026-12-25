@@ -790,13 +790,20 @@ store EditorStore {
         var save_as_rw_text str = ""
         var save_as_rw_rows = []
         var save_as_rw_count int = 0
+        // —— PLAN-051 T-03：草稿检查点合并观测与强制排空 ——
+        // draft_coalesced_count：快速输入期间被合并跳过的未提交中间快照次数（绝不回退已确认版本）；
+        // draft_checkpoint_writes：实际发起 draft_checkpoint 后端写入的次数；
+        // draft_force_drains：Save / Close / Quit 强制排空未提交草稿的次数。
+        var draft_coalesced_count int = 0
+        var draft_checkpoint_writes int = 0
+        var draft_force_drains int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
     msg {
         Open(str), Edit(str), Save, Reload,
         RequestReload, ReloadCancel, ReloadDiscard, ReloadReadOf,
-        DraftDrainOf(str), DraftSettleOf(str, int, str, int, str), DraftRecover(str, int, int, str, int),
+        DraftDrainOf(str), DraftForceDrain, DraftSettleOf(str, int, str, int, str), DraftRecover(str, int, int, str, int),
         RecoverHint(int),
         CloseTab(int), RemoveAt(int), ConfirmClose, ConfirmCancel, ConfirmKeepClose,
         QuitKeepClose,
@@ -1110,11 +1117,31 @@ store EditorStore {
                             }
                         }
                         if .tabs[j].doc_id != "" {
-                            if .tabs[j].draft_state != "sending" {
-                                store.DraftDrainOf(.tabs[j].doc_id)
+                            if .tabs[j].draft_state == "sending" || .tabs[j].draft_state == "pending" {
+                                // PLAN-051 T-03：已有在途写入或待写合并快照——仅覆盖未提交中间快照并计数。
+                                .draft_coalesced_count = .draft_coalesced_count + 1
+                                if .tabs[j].draft_state == "pending" {
+                                    var unconf int = .tabs[j].draft_erev - .tabs[j].draft_conf
+                                    if unconf >= 24 {
+                                        store.DraftDrainOf(.tabs[j].doc_id)
+                                    } else {
+                                        console_log("draft-coalesce-schedule: " + .tabs[j].doc_id)
+                                    }
+                                }
+                            } else {
+                                if .tabs[j].draft_seq == 0 {
+                                    // 首次未保护编辑立即落首检，确保单次编辑即时受保护。
+                                    store.DraftDrainOf(.tabs[j].doc_id)
+                                } else {
+                                    // 已有已确认版本：进入合并待写窗口，暂停或 Save/Close/Quit 时一次排空。
+                                    .tabs[j].draft_state = "pending"
+                                    console_log("draft-coalesce-schedule: " + .tabs[j].doc_id)
+                                }
                             }
                         } else {
-                            if !.draft_allocating {
+                            if .draft_allocating {
+                                .draft_coalesced_count = .draft_coalesced_count + 1
+                            } else {
                                 .save_note = "草稿身份分配失败——正文未保护"
                                 console_log("draft-error: alloc failed")
                             }
@@ -1684,9 +1711,11 @@ store EditorStore {
                             stop = true
                         } else {
                             .tabs[f].draft_state = "sending"
+                            console_log("draft-drain-start: " + doc_id)
                             var erev int = .tabs[f].draft_erev
                             var bodySnap str = .tabs[f].body
                             var origSnap str = .tabs[f].original_body
+                            .draft_checkpoint_writes = .draft_checkpoint_writes + 1
                             var r str = ""
                             var rok bool = true
                             try {
@@ -1713,8 +1742,12 @@ store EditorStore {
                                 if okhead {
                                     var seqv int = str_to_int(r.substr(3, r.len() - 3))
                                     var first_ack bool = .tabs[g].draft_seq == 0
-                                    .tabs[g].draft_seq = seqv
-                                    .tabs[g].draft_conf = erev
+                                    if seqv >= .tabs[g].draft_seq {
+                                        .tabs[g].draft_seq = seqv
+                                    }
+                                    if erev >= .tabs[g].draft_conf {
+                                        .tabs[g].draft_conf = erev
+                                    }
                                     console_log("draft-saved: " + doc_id + ":" + erev.str())
                                     if .tabs[g].key == .active_key {
                                         .save_note = "草稿已保护"
@@ -1764,6 +1797,68 @@ store EditorStore {
                         .tabs[f2].draft_state = "saved"
                     }
                 }
+            }
+        }
+
+        // ---- PLAN-051 T-03：强制排空全部待写合并草稿（Save / Close / Quit 及显式测试入口）----
+        .DraftForceDrain -> {
+            var idx int = 0
+            while idx < .tabs.len() {
+                if .tabs[idx].dirty {
+                    if .tabs[idx].doc_id != "" {
+                        if .tabs[idx].draft_erev > .tabs[idx].draft_conf || .tabs[idx].draft_state != "saved" {
+                            var doc str = .tabs[idx].doc_id
+                            var erev int = .tabs[idx].draft_erev
+                            var bsnap str = .tabs[idx].body
+                            var osnap str = .tabs[idx].original_body
+                            var pth str = .tabs[idx].path
+                            var ttl str = .tabs[idx].title
+                            .tabs[idx].draft_state = "sending"
+                            console_log("draft-drain-start: " + doc)
+                            .draft_force_drains = .draft_force_drains + 1
+                            .draft_checkpoint_writes = .draft_checkpoint_writes + 1
+                            var r str = ""
+                            var rok bool = true
+                            try {
+                                r = draft_checkpoint(doc, .draft_epoch, erev, pth, ttl, bsnap, osnap).wait
+                            } catch (efd) {
+                                rok = false
+                            }
+                            if !rok {
+                                r = "err:transport"
+                            }
+                            var g int = -1
+                            var k int = 0
+                            while k < .tabs.len() {
+                                if .tabs[k].doc_id == doc {
+                                    g = k
+                                }
+                                k = k + 1
+                            }
+                            if g >= 0 {
+                                if r.starts_with("ok:") {
+                                    var seqv int = str_to_int(r.substr(3, r.len() - 3))
+                                    if seqv >= .tabs[g].draft_seq {
+                                        .tabs[g].draft_seq = seqv
+                                    }
+                                    if erev >= .tabs[g].draft_conf {
+                                        .tabs[g].draft_conf = erev
+                                    }
+                                    if .tabs[g].draft_erev <= .tabs[g].draft_conf {
+                                        .tabs[g].draft_state = "saved"
+                                    } else {
+                                        .tabs[g].draft_state = "pending"
+                                    }
+                                    console_log("draft-saved: " + doc + ":" + erev.str())
+                                } else {
+                                    .tabs[g].draft_state = "error"
+                                    console_log("draft-error: " + doc + " " + r)
+                                }
+                            }
+                        }
+                    }
+                }
+                idx = idx + 1
             }
         }
 
@@ -1988,6 +2083,52 @@ store EditorStore {
                             .save_note = "保存进行中——请等待本次写入完成"
                             console_log("save-busy: " + uid.str())
                         } else {
+                            // PLAN-051 T-03：Save / QuitSaveClose 前强制排空已合并的待写草稿检查点，
+                            // 确保即使保存取消/冲突/失败，最新未保存修订仍完整落盘保护。
+                            if .tabs[j].dirty && .tabs[j].doc_id != "" && .tabs[j].draft_erev > .tabs[j].draft_conf {
+                                var fd_doc str = .tabs[j].doc_id
+                                var fd_erev int = .tabs[j].draft_erev
+                                var fd_body str = .tabs[j].body
+                                var fd_orig str = .tabs[j].original_body
+                                var fd_path str = .tabs[j].path
+                                var fd_title str = .tabs[j].title
+                                .tabs[j].draft_state = "sending"
+                                console_log("draft-drain-start: " + fd_doc)
+                                .draft_force_drains = .draft_force_drains + 1
+                                .draft_checkpoint_writes = .draft_checkpoint_writes + 1
+                                var fdr str = ""
+                                try {
+                                    fdr = draft_checkpoint(fd_doc, .draft_epoch, fd_erev, fd_path, fd_title, fd_body, fd_orig).wait
+                                } catch (esfd) {
+                                    fdr = "err:transport"
+                                }
+                                var gj int = -1
+                                var ki int = 0
+                                while ki < .tabs.len() {
+                                    if .tabs[ki].tab_uid == uid {
+                                        gj = ki
+                                    }
+                                    ki = ki + 1
+                                }
+                                if gj >= 0 {
+                                    j = gj
+                                    if fdr.starts_with("ok:") {
+                                        var fd_seq int = str_to_int(fdr.substr(3, fdr.len() - 3))
+                                        if fd_seq >= .tabs[j].draft_seq {
+                                            .tabs[j].draft_seq = fd_seq
+                                        }
+                                        if fd_erev >= .tabs[j].draft_conf {
+                                            .tabs[j].draft_conf = fd_erev
+                                        }
+                                        if .tabs[j].draft_erev <= .tabs[j].draft_conf {
+                                            .tabs[j].draft_state = "saved"
+                                        } else {
+                                            .tabs[j].draft_state = "pending"
+                                        }
+                                        console_log("draft-saved: " + fd_doc + ":" + fd_erev.str())
+                                    }
+                                }
+                            }
                             var save_doc str = .tabs[j].doc_id
                             var save_seq int = .tabs[j].draft_seq
                             var save_erev int = .tabs[j].draft_erev
@@ -2969,8 +3110,51 @@ store EditorStore {
                         }
                         f = qf
                         if doc != "" {
-                            if .tabs[f].draft_state != "sending" {
-                                store.DraftDrainOf(doc)
+                            // PLAN-051 T-03：关闭保留草稿前同步内联强制排空（含已合并的 pending 快照）。
+                            if .tabs[f].draft_state != "saved" || .tabs[f].draft_erev > .tabs[f].draft_conf {
+                                var kc_erev int = .tabs[f].draft_erev
+                                var kc_body str = .tabs[f].body
+                                var kc_orig str = .tabs[f].original_body
+                                var kc_path str = .tabs[f].path
+                                var kc_title str = .tabs[f].title
+                                .tabs[f].draft_state = "sending"
+                                console_log("draft-drain-start: " + doc)
+                                .draft_force_drains = .draft_force_drains + 1
+                                .draft_checkpoint_writes = .draft_checkpoint_writes + 1
+                                var kcr str = ""
+                                try {
+                                    kcr = draft_checkpoint(doc, .draft_epoch, kc_erev, kc_path, kc_title, kc_body, kc_orig).wait
+                                } catch (ekc) {
+                                    kcr = "err:transport"
+                                }
+                                var gk int = -1
+                                var kk int = 0
+                                while kk < .tabs.len() {
+                                    if .tabs[kk].doc_id == doc {
+                                        gk = kk
+                                    }
+                                    kk = kk + 1
+                                }
+                                if gk >= 0 {
+                                    if kcr.starts_with("ok:") {
+                                        var kseq int = str_to_int(kcr.substr(3, kcr.len() - 3))
+                                        if kseq >= .tabs[gk].draft_seq {
+                                            .tabs[gk].draft_seq = kseq
+                                        }
+                                        if kc_erev >= .tabs[gk].draft_conf {
+                                            .tabs[gk].draft_conf = kc_erev
+                                        }
+                                        if .tabs[gk].draft_erev <= .tabs[gk].draft_conf {
+                                            .tabs[gk].draft_state = "saved"
+                                        } else {
+                                            .tabs[gk].draft_state = "pending"
+                                        }
+                                        console_log("draft-saved: " + doc + ":" + kc_erev.str())
+                                    } else {
+                                        .tabs[gk].draft_state = "error"
+                                        console_log("draft-error: " + doc + " " + kcr)
+                                    }
+                                }
                             }
                             var g int = -1
                             var k int = 0
@@ -3619,8 +3803,51 @@ store EditorStore {
                         .save_note = "草稿身份分配失败——保持应用"
                         console_log("quit-keep: alloc failed " + k)
                     } else {
-                        if .tabs[f].draft_state != "sending" {
-                            store.DraftDrainOf(doc)
+                        // PLAN-051 T-03：退出保留草稿前同步内联强制排空全部待写合并快照。
+                        if .tabs[f].draft_state != "saved" || .tabs[f].draft_erev > .tabs[f].draft_conf {
+                            var qk_erev int = .tabs[f].draft_erev
+                            var qk_body str = .tabs[f].body
+                            var qk_orig str = .tabs[f].original_body
+                            var qk_path str = .tabs[f].path
+                            var qk_title str = .tabs[f].title
+                            .tabs[f].draft_state = "sending"
+                            console_log("draft-drain-start: " + doc)
+                            .draft_force_drains = .draft_force_drains + 1
+                            .draft_checkpoint_writes = .draft_checkpoint_writes + 1
+                            var qkr str = ""
+                            try {
+                                qkr = draft_checkpoint(doc, .draft_epoch, qk_erev, qk_path, qk_title, qk_body, qk_orig).wait
+                            } catch (eqk) {
+                                qkr = "err:transport"
+                            }
+                            var gq int = -1
+                            var mq int = 0
+                            while mq < .tabs.len() {
+                                if .tabs[mq].doc_id == doc {
+                                    gq = mq
+                                }
+                                mq = mq + 1
+                            }
+                            if gq >= 0 {
+                                if qkr.starts_with("ok:") {
+                                    var qseq int = str_to_int(qkr.substr(3, qkr.len() - 3))
+                                    if qseq >= .tabs[gq].draft_seq {
+                                        .tabs[gq].draft_seq = qseq
+                                    }
+                                    if qk_erev >= .tabs[gq].draft_conf {
+                                        .tabs[gq].draft_conf = qk_erev
+                                    }
+                                    if .tabs[gq].draft_erev <= .tabs[gq].draft_conf {
+                                        .tabs[gq].draft_state = "saved"
+                                    } else {
+                                        .tabs[gq].draft_state = "pending"
+                                    }
+                                    console_log("draft-saved: " + doc + ":" + qk_erev.str())
+                                } else {
+                                    .tabs[gq].draft_state = "error"
+                                    console_log("draft-error: " + doc + " " + qkr)
+                                }
+                            }
                         }
                         var g int = -1
                         var m int = 0

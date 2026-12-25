@@ -207,3 +207,42 @@ auto-down 引擎包），不承诺独立安装包或单独静态 dist 可运行�
      `FileHovered`/`FileDropped`/`FilesHoveredLeft`）。
    - 未实测（保留限制，不冒签）：真实 Linux/Windows 桌面文件管理器双击冷暖拉起与
      系统 `rfd` 原生模态框交互须在带桌面会话的真机隔离账户上另行复验并回填。
+
+## 8. 启动、输入与索引性能预算及大文件观察边界（PLAN-051 · SD-01）
+
+> 状态：**已实现（T-01..T-03），待复审**。权威实现：`src/front/app.at`（独立首开
+> 与工作区延迟索引、去除 `link_index` 双取、`links_seq/gen` 与 `tags_seq/gen` 防旧回填）、
+> `src/back/{wsys,api,versioned_save,lifecycle}.at`（`.auto-jade/index-cache/v1/` 按
+> `mtime+size+fmt` 键入的增量工作区索引缓存、`dirty.txt`/`gen.txt` 变更失效、损坏回退
+> 全量重建与 `/api/index_status` 遍历计数）、`auto-down` `src/editor/engine/parse-cache.ts`
+> （`ParseSession` 修订级可取消增量解析缓存）。验证：`tests/default-editor/051/`
+> （`run-bench.mjs` + `editor-check.mjs --plan 051`）。
+
+1. **固定确定性语料与样本门槛**：
+   - 语料生成器：`tests/default-editor/051/lib/corpus.mjs`，固定生成 **200 页**
+     （`120` `.ad` + `80` `.md`，中英文混合、含 frontmatter/tags/aliases/双链/代码块）、
+     目录深度至 **8 层**，内置 **100 KiB 日常上界文档**（`d1/d2/d3/d4/d5/d6/d7/日常上界-100k.ad`，
+     `104,617 B`），另单列 **1 MiB 压力文档**（`压力测试-1MiB.md`，`1,052,866 B`）及库外独立单文件样本。
+   - 语料 SHA-256 指纹：`e468482358239ff9e0943e4deee94810c5650f9c91a814a2fba68db8de68bc55`
+     （100 KiB：`862f257be712544d4690611e3e72a108a1c60f313eec4015c31a36a7d55af8fb`；
+     1 MiB：`20a88b976fc4b336108ebfc29154e0926276f5739303acdbbe5563508892e62d`）。
+   - 统计口径：冷开 ≥30 次、热开 ≥50 次、日常输入 ≥500 次；逐组按升序第 `ceil(0.95 * N)`
+     项取 P95，**严禁剔除超时或离群样本**，原始样本保留于 `/home/zpm/autostack/plan-artifacts/plan-051/samples/`。
+2. **测量终点与预算门**：
+   - **独立单文件零遍历**：独立文件冷开严禁调用 `/api/tree`、`/api/link_index`、`/api/tags_index`、
+     `/api/page_names`、`/api/trash_list`，后端 `walk_count === 0` 且文件目录/cwd 零 `.auto-jade/`。
+   - **工作区延迟索引**：200 页工作区冷开先打开目标文档并加载树，未打开反链/标签面板时延迟
+     `link_index`/`tags_index`，保存单档走增量缓存（仅重解析变更文件，与独立全量重建逐字节一致，
+     缓存损坏自动全量回退，陈旧响应按 `seq+gen` 拒绝回填）。
+   - **日常预算（单调时钟）**：冷开（无后端进程到内容可见且首键生效）P95 ≤ **2000 ms**；
+     热开（已有进程切开另一文件到内容可见）P95 ≤ **500 ms**；日常 100 KiB 连续输入
+     （含 ASCII + CJK 组合提交到可见代理帧）P95 ≤ **50 ms**。
+3. **1 MiB 大文件单列观察边界（不套小文件时限）**：
+   - 1 MiB 文件（`1,052,866 B`）单独记录打开、输入、保存、重开延迟与进程内存峰值
+     （后端 RSS / 浏览器 JS Heap），硬性要求：**零崩溃、零丢字、零静默改写，保存与重开逐字节恒等**。
+4. **时钟与轨道边界（如实分列，禁止混算）**：
+   - 本轮已实测轨道：**Vue + 编译生成 Rust 后端（无头 Chromium `requestAnimationFrame` 代理帧时钟）**，
+     实测冷开 P95 独立 `478.7 ms` / 工作区 `465.2 ms`、热开 P95 独立 `32.2 ms` / 工作区 `48.2 ms`、
+     100 KiB 500 次输入 P95 `23.3 ms`、1 MiB 打开 `532.4 ms` / 输入 P95 `163.0 ms` / 后端峰值 RSS `30.32 MiB`。
+   - **未覆盖项（保留限制，不混算）**：物理原生桌面（AV/Iced）显示呈现时钟（VSync/SwapBuffers 真实帧呈现）
+     需在带物理显示会话的真机上经 `--desktop-only` 单独测报，不与无头浏览器代理帧时钟混算。

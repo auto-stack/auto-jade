@@ -1,0 +1,44 @@
+{
+  "plan": "051",
+  "cases": [
+    {
+      "id": "051-v01-open-and-zero-walk",
+      "plan": "051",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: deterministic 200-page depth-8 corpus SHA-256 hash; standalone single-file cold open performs zero workspace directory walk (walk_count===0, zero tree/index HTTP calls, zero .auto-jade); deferred workspace panel indexing; cold<=2s, warm<=500ms, first keystroke effective; bench-baseline P95 budgets met",
+      "track": "vue (headless Chromium + compiled generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/051/v01-open-and-zero-walk.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/051/.results/051-v01-open-and-zero-walk.json"
+    },
+    {
+      "id": "051-v02-typing-and-1mib",
+      "plan": "051",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: auto-down incremental/cancellable ParseSession 100% parity & stale cancellation on 100 KiB and 1 MiB docs; rapid typing + CJK commit P95<=50ms with zero workspace index calls; 1 MiB file edit/save/reopen 100% byte-for-byte integrity without crash or drop",
+      "track": "auto-down engine + vue (headless Chromium + compiled generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/051/v02-typing-and-1mib.test.mjs"],
+      "expected_assertions": 23,
+      "result_file": "tests/default-editor/051/.results/051-v02-typing-and-1mib.json"
+    },
+    {
+      "id": "051-v03-coalesce-and-inc-index",
+      "plan": "051",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: rapid typing draft checkpoint coalescing (draft_coalesced_count>0, non-regressing draft_conf); forced drain on QuitKeepClose and Save; crash/restart recovery of latest coalesced revision; 200-page incremental workspace index 100% byte-for-byte parity vs fresh rebuild after edit/save/rename/delete; corrupt cache recovery and stale non-backfill guards",
+      "track": "generated Vue EditorStore + compiled generated Rust backend",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/051/v03-coalesce-and-inc-index.test.mjs"],
+      "expected_assertions": 35,
+      "result_file": "tests/default-editor/051/.results/051-v03-coalesce-and-inc-index.json"
+    }
+  ]
+}

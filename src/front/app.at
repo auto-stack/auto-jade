@@ -1935,6 +1935,14 @@ widget App {
         var history_diff_rows List = []
         var history_diff_headings str = ""
         var history_diff_summary str = ""
+        // —— PLAN-051 T-01 / T-03：延迟索引与请求序号/世代防旧回填 ——
+        var links_seq int = 0
+        var links_gen int = 0
+        var links_stale bool = true
+        var tags_seq int = 0
+        var tags_gen int = 0
+        var tags_stale bool = true
+        var stale_index_dropped int = 0
     }
 
     computed {
@@ -3849,17 +3857,7 @@ widget App {
             } catch (e_so) {
                 startup_raw = ""
             }
-            var rp_raw str = ""
-            var rp_ok bool = true
-            try {
-                rp_raw = recent_paths_get().wait
-            } catch (e) {
-                rp_ok = false
-            }
-            if !rp_ok {
-                console_log("recents: load failed")
-            }
-            .recent_paths = recents_split(rp_raw)
+            // PLAN-051 T-01：先打开并挂载目标文档，再加载次要元数据；独立模式零工作区遍历。
             if startup_raw != "" {
                 var spaths = startup_raw.split("\n")
                 var si int = 0
@@ -3871,13 +3869,51 @@ widget App {
                     }
                     si = si + 1
                 }
+            }
+            var rp_raw str = ""
+            var rp_ok bool = true
+            try {
+                rp_raw = recent_paths_get().wait
+            } catch (e) {
+                rp_ok = false
+            }
+            if !rp_ok {
+                console_log("recents: load failed")
+            }
+            var saved_rp List = recents_split(rp_raw)
+            if startup_raw == "" {
+                .recent_paths = saved_rp
+            } else {
+                var ri int = 0
+                while ri < saved_rp.len() {
+                    var srp str = saved_rp[ri]
+                    var rseen bool = false
+                    var rk int = 0
+                    while rk < .recent_paths.len() {
+                        if .recent_paths[rk] == srp {
+                            rseen = true
+                        }
+                        rk = rk + 1
+                    }
+                    if !rseen && .recent_paths.len() < 10 {
+                        .recent_paths.push(srp)
+                    }
+                    ri = ri + 1
+                }
                 .RecentsPersist()
             }
             if !sa {
                 .TreeRefresh()
-                .LinksRefreshOf("")
-                .TagsRefresh()
-                .MentionsRefreshOf("")
+                // PLAN-051 T-01：工作区冷开延迟非关键面板索引（links/tags），
+                // 仅在对应面板已打开时立即计算，避免阻塞首开可见与首键输入。
+                .links_stale = true
+                .tags_stale = true
+                if .store.backlinks_open || .store.find_open {
+                    .LinksRefreshOf(.store.active_path)
+                }
+                if .store.tags_open {
+                    .TagsRefresh()
+                }
             } else {
                 .status = "standalone"
             }
@@ -4276,10 +4312,17 @@ widget App {
             // **PLAN-033**：名称失效同判（保存可能改 title/aliases 写面
             // ——失败保存的重取无害幂等，TreeRefresh 同判；面板关只失效）。
             if !.store.standalone_mode {
+                .links_gen = .links_gen + 1
+                .tags_gen = .tags_gen + 1
+                .links_stale = true
+                .tags_stale = true
                 .TreeRefresh()
-                .LinksRefreshOf(.store.active_path)
-                .TagsRefresh()
-                .MentionsRefreshOf(.store.active_path)
+                if .store.backlinks_open || (.store.find_open && (.store.find_mode == "wanted" || .store.find_mode == "orphans")) {
+                    .LinksRefreshOf(.store.active_path)
+                }
+                if .store.tags_open {
+                    .TagsRefresh()
+                }
                 .NamesInvalidate()
             }
             if .store.history_open {
@@ -4480,12 +4523,13 @@ widget App {
         // .store 读为陈旧投影（T-03 实勘），其余触点传 .store.active_path
         //（语义同前提）。
         .LinksRefreshOf(active str) -> {
-            var lj str = ""
+            .links_seq = .links_seq + 1
+            var myseq int = .links_seq
+            var mygen int = .links_gen
             var lp List = []
             var lok bool = true
             try {
-                lj = link_index("", 8).wait
-                .links_json = lj
+                // PLAN-051 T-01：消除重复 link_index 双取（原单次刷新请求两次全库索引）。
                 lp = json.to_value(link_index("", 8).wait)
             } catch (e) {
                 lok = false
@@ -4493,22 +4537,19 @@ widget App {
             if !lok {
                 console_log("links: refresh failed")
             }
-            .link_pages = lp
-            // titles 表顺产（PLAN-013——显示名映射随链接索引刷新同鲜度；
-            // 触发集 v5 零扩：本口既有触点全覆盖显示面消费）。
-            .titles = titles_rows_of(.link_pages)
-            .bl_rows = backlink_rows_of(.link_pages, active)
-            .ol_rows = outlink_rows_of(.link_pages, active)
-            // wanted 行重算挂同触点（PLAN-008——link_pages 变化即消缺：
-            // 建页成功后 wanted 行自动消失，G2 闭环）
-            .wanted_rows = wanted_rows_of(.link_pages)
-            // 孤页行重算同段顺产（PLAN-020——link_pages 变即重算，触发集
-            // v5 零扩：本口既有触点全覆盖孤页面消费）
-            .orphan_rows = orphan_rows_of(.link_pages)
-            // 提及重算串联（PLAN-010）：link_pages 就绪后刷新提及，
-            // 确保 mentions_of 消费新鲜的 backlink_rows_of 排重源，
-            // 消除 vue 轨并发 fetch 时序竞态（D-26② 闭环）。
-            .MentionsRefreshOf(active)
+            if .links_seq == myseq && .links_gen == mygen {
+                .link_pages = lp
+                .links_stale = false
+                .titles = titles_rows_of(.link_pages)
+                .bl_rows = backlink_rows_of(.link_pages, active)
+                .ol_rows = outlink_rows_of(.link_pages, active)
+                .wanted_rows = wanted_rows_of(.link_pages)
+                .orphan_rows = orphan_rows_of(.link_pages)
+                .MentionsRefreshOf(active)
+            } else {
+                .stale_index_dropped = .stale_index_dropped + 1
+                console_log("links: stale response dropped")
+            }
         }
 
         // —— 未链接提及重取共享口（PLAN-009 T-02；SD-901 mentions 半）。
@@ -5076,6 +5117,9 @@ widget App {
         // 档）。行 label 派生期拼接（`{tag} · {n}`——双段 ${} 插值
         // avoidance，PLAN-003 先例）。
         .TagsRefresh -> {
+            .tags_seq = .tags_seq + 1
+            var myseq int = .tags_seq
+            var mygen int = .tags_gen
             var rows List = []
             var ok bool = true
             try {
@@ -5086,16 +5130,21 @@ widget App {
             if !ok {
                 console_log("tags: refresh failed")
             }
-            var out List = []
-            var i int = 0
-            while i < rows.len() {
-                // ⚠ D-20②：列表元素先拷局部变量再取字段。
-                var r = rows[i]
-                var paths List = r.paths
-                out.push({ tag: r.tag, label: r.tag + " · " + paths.len().str(), paths: paths })
-                i = i + 1
+            if .tags_seq == myseq && .tags_gen == mygen {
+                var out List = []
+                var i int = 0
+                while i < rows.len() {
+                    var r = rows[i]
+                    var paths List = r.paths
+                    out.push({ tag: r.tag, label: r.tag + " · " + paths.len().str(), paths: paths })
+                    i = i + 1
+                }
+                .tags_rows = out
+                .tags_stale = false
+            } else {
+                .stale_index_dropped = .stale_index_dropped + 1
+                console_log("tags: stale response dropped")
             }
-            .tags_rows = out
         }
         // 标签面板入口（Ctrl+T/菜单/menubar 共口——BacklinksToggle 同构
         // 第三实例）：开 → 重取（触发集：面板开启）。D-25① 纪律：App
@@ -5765,10 +5814,17 @@ widget App {
         .ConflictSaveCopy -> {
             store.ConflictSaveCopy()
             if !.store.standalone_mode {
+                .links_gen = .links_gen + 1
+                .tags_gen = .tags_gen + 1
+                .links_stale = true
+                .tags_stale = true
                 .TreeRefresh()
-                .LinksRefreshOf(.store.active_path)
-                .TagsRefresh()
-                .MentionsRefreshOf(.store.active_path)
+                if .store.backlinks_open || (.store.find_open && (.store.find_mode == "wanted" || .store.find_mode == "orphans")) {
+                    .LinksRefreshOf(.store.active_path)
+                }
+                if .store.tags_open {
+                    .TagsRefresh()
+                }
                 .NamesInvalidate()
             }
             if .store.history_open {

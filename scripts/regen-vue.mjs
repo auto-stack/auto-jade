@@ -486,8 +486,36 @@ console.log('[regen-vue] 补件：src/vm-natives.ts 运行期垫片（console �
     applyOnceRe,
     (m) => m + '\n;(globalThis as any).__autoJadeRichBridge?.insertAtByteRange?.(fb_key, fb_body, fb_start, fb_end, fb_pending);',
   )
+  // ②c-4 补件 5（PLAN-051 T-03）：草稿检查点合并延迟排空调度器（单文档去抖 80ms，
+  // 开始排水/强制排空时立刻取消旧定时器，避免快速输入期间连续落盘，同时保证停顿或退出强制排空）。
+  const coalesceSchedRe = /console_log\(['"]draft-coalesce-schedule: ['"] \+ ([^)\n]+)\);?/g
+  const coalesceMatches = s.match(coalesceSchedRe)?.length ?? 0
+  if (coalesceMatches === 0) {
+    throw new Error('[regen-vue] 补件 "PLAN-051 draft-coalesce-schedule" anchor 未命中')
+  }
+  const createRe = /export function createEditorStore\([^)]*\)[^{]*\{/
+  if (!createRe.test(s)) {
+    throw new Error('[regen-vue] 补件 "PLAN-051 createEditorStore" anchor 未命中')
+  }
+  s = s.replace(
+    createRe,
+    (m) => m + '\n  const __draftCoalesceTimers = new Map<string, ReturnType<typeof setTimeout>>();',
+  )
+  s = s.replace(
+    coalesceSchedRe,
+    (m, docExpr) =>
+      m +
+      `\n{ const __did = String(${docExpr}); const __prev = __draftCoalesceTimers.get(__did); if (__prev) clearTimeout(__prev); __draftCoalesceTimers.set(__did, setTimeout(() => { __draftCoalesceTimers.delete(__did); void DraftDrainOf(__did); }, 80)); }`,
+  )
+  const drainStartRe = /console_log\(['"]draft-drain-start: ['"] \+ ([^)\n]+)\);?/g
+  s = s.replace(
+    drainStartRe,
+    (m, docExpr) =>
+      m +
+      `\n{ const __did = String(${docExpr}); const __prev = __draftCoalesceTimers.get(__did); if (__prev) { clearTimeout(__prev); __draftCoalesceTimers.delete(__did); } }`,
+  )
   fs.writeFileSync(storeTs, s)
-  console.log('[regen-vue] 补件：PLAN-052 受限保真富文本单一历史同步 + 安全回退定位/单次确认应用桥')
+  console.log(`[regen-vue] 补件：PLAN-052 富文本桥 + PLAN-051 草稿检查点合并排空调度 ×${coalesceMatches}`)
 }
 
 // ②d/②e（补件 3/4）已随上游 PLAN-682 delivered 撤除（2026-09-22 回执步，

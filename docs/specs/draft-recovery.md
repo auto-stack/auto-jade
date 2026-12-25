@@ -164,3 +164,24 @@ body="" 非空恒 dirty 需另存）；**空文副本不被 body==original 普�
    - 仅在确认新提交记录可读后才按最旧优先淘汰；正在查看或恢复中的记录通过 `history_pin` 落 `p%05d.pin` 标记免于删除；清理只删除带 `owner=auto-jade-history` 标记且非损坏的自建历史条目，绝不删异物文件、绝不触碰 `.auto-jade/drafts/`、库外草稿库或用户源文件。
    - 损坏条目（SHA-256 失配/截断/畸形元数据）保持诊断可见（`corrupt: true, reason: ...`），不致列表或清理崩溃，读取与对比拒绝返回损坏字节。
    - 历史写入/配额/清理失败（支持 `AUTO_JADE_HISTORY_FAULT=write-fail|quota-fail|stage-crash|prune-fail` 注入）必须如实回报「本次无历史保护」或清理失败警告，提供取消或显式继续（`replace-no-history`），严禁伪造受保护回执。
+
+## 7. 快速输入草稿检查点合并与退出强制排空（PLAN-051 · SD-02）
+
+> 状态：**已实现（T-03），待复审**。权威实现：`src/front/editor_store.at`
+> （`Edit` / `DraftDrainOf` / `DraftForceDrain` / `SaveSeq` / `ConfirmKeepClose` /
+> `QuitKeepClose`、`draft_coalesced_count` / `draft_checkpoint_writes` / `draft_force_drains`）
+> 与 `scripts/regen-vue.mjs`（80 ms 单文档去抖排空调度）。验证：`tests/default-editor/051/v03-coalesce-and-inc-index.test.mjs`。
+
+1. **只丢未提交的中间快照**：
+   - 文档首次进入脏态（`draft_seq == 0`）仍立即写入首条检查点，保证单次编辑即时受保护。
+   - 已有已确认检查点（`draft_seq > 0`）后若快速连续输入：处于 `sending`（在途写）或 `pending`
+     （80 ms 合并窗，且每 24 次修订设保护上限）期间，中间未提交快照仅以最新正文与递增 `draft_erev`
+     覆盖合并，记入 `draft_coalesced_count`，避免逐键触发无界串行落盘。
+2. **已确认版本永不退步**：
+   - 检查点回执仅当 `seqv >= draft_seq`、`erev >= draft_conf` 时前移已确认水位，绝不因并发或
+     乱序回执令已确认修订倒退。
+3. **保存、关闭与退出强制排空**：
+   - `SaveSeq`（保存 / 保存并退出）、`ConfirmKeepClose`（保留草稿并关闭）、`QuitKeepClose`
+     （保留草稿并退出）与 `DraftForceDrain` 在继续前同步内联取消待写定时器并强制排空所有
+     `draft_erev > draft_conf` 的待写快照，确认最新修订落盘后才结算或允许关闭/退出；
+     写入失败保持应用并保留已有恢复记录，崩溃重启后恢复最新已确认修订逐字节一致。
