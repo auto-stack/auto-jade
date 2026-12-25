@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-062
-status: execution_done
+status: reviewed
 feature_name: 可操作知识图谱（全局 + 局部星图）与双链网络分析
 author: [codex]
 created_at: 2026-12-25T22:25:00Z
-updated_at: 2026-12-25T22:45:00Z
+updated_at: 2026-12-25T23:05:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-061]
 affects: [auto-jade]
@@ -61,7 +61,7 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现纯客户端力导向图谱引擎与全局知识图谱视图（`Ctrl+G`、Ribbon、聚类着色、筛选、悬停邻域与搜索）。
 - [x] T-02（work · V-02/AC-02）实现右栏局部星图（1/2 跳深度同步）与点击悬空幽灵节点安全建页链路。
 - [x] T-03（work · V-01..V-02）补齐 `tests/default-editor/062/`、明暗视觉截图与 SD-01/SD-02，确认 `--plan 062` 与 `--plan 060`/`061` 零回归。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-062-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-062-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-062`。
 
 ## 6. 复审记录
@@ -75,3 +75,4 @@ touched_goals:
   - Visual screenshots verified via `read_file`: `/home/zpm/autostack/plan-artifacts/plan-062/{v01-global-graph-dark.png,v01-global-graph-light.png,v02-local-graph-sidebar-dark.png}`.
   - Specs updated: SD-01 (`docs/specs/editor-host-capabilities.md` §1.17) and SD-02 (`docs/specs/wiki-link-navigation.md` §9); zero edits to `vendor/themes` or `specs.json`.
   - Pending gates: `T-04` (`review`), `T-05` (`merge`). `next: review`。
+- 2026-12-25 · `stage: review` · PLAN-062 r1 · `review_scope: final` · `verdict: pass` · `outcome: reviewed` · `reviewed_commit`: `auto-jade@9822892`（base `3ca4664`；上游 `auto-ui@1940ef37` / `auto-down@ec81459` / `auto-lang@da56e1b784` / `auto-web@f5ea253` / `auto-parser@9413f74` 全部干净零改动） · 独立复跑 `--plan 062` **2/2 PASS**（61/61，`4060 ms` / `4064 ms`，200 节点布局 `16.8 ms`）、`--plan 060` **3/3 PASS**（71/71）、`--plan 061` **3/3 PASS**（119/119）、独立对抗探针 **17/17 PASS**，3 张明暗视觉截图与 SD-01/SD-02 核验一致（0 阻断发现）；详见 `docs/reviews/PLAN-062-review.md` · `next: merge`（T-05）。
