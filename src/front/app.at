@@ -29,6 +29,7 @@ use backlinks_panel: BacklinksPanel
 use find_panel: FindPanel
 use tags_panel: TagsPanel
 use history_panel: HistoryPanel
+use outline_panel: OutlinePanel
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1130,7 +1131,11 @@ fn str_list_of(items List) List<str> {
 /// 不进库）。带扩展名 = 显式路径精确匹配；不带 = 该目录下裸名。
 fn rel_link_target(src_path str, href str) List<str> {
     if href.starts_with("#") {
-        return link_out(src_path, "", "self")
+        var self_anc str = ""
+        if href.len() > 1 {
+            self_anc = href.substr(1, href.len() - 1)
+        }
+        return link_out(src_path, self_anc, "self")
     }
     if href.contains("://") {
         return link_out("", "", "external")
@@ -1595,16 +1600,21 @@ fn rich_key_of(key str, uid int) str {
 }
 
 /// PLAN-048：编辑读命令（复制/全选）启用门——必须有打开页且处于源码态（只读源码仍允许复制与全选）。
-fn can_read_edit_of(tab_count int, src_show bool) bool {
+fn can_read_edit_of(tab_count int, src_show bool, read_mode bool, preview bool) bool {
     if tab_count <= 0 {
         return false
     }
-    return src_show
+    return src_show || read_mode || preview
 }
 
 /// PLAN-043：预览实例身份。
 fn preview_key_of(key str, rev int) str {
     return key + "#" + rev.str()
+}
+
+/// PLAN-053：阅读模式实例身份（与 preview_key 区分，避免 Vue 同 key 警告）。
+fn read_key_of(key str, rev int) str {
+    return "read:" + key + "#" + rev.str()
 }
 
 /// PLAN-055：字节数人类可读格式化（B / KiB / MiB）。
@@ -1670,6 +1680,143 @@ fn doc_find_toggle_cls(active bool) str {
     return "h-6 px-1.5 text-[11px] rounded text-muted-foreground hover:bg-muted shrink-0"
 }
 
+/// PLAN-053：判断目标路径是否已在内存标签页打开（脏目标优先，避免磁盘覆写）。
+fn tab_is_open(tab_list List, p_target str) bool {
+    var i int = 0
+    while i < tab_list.len() {
+        var tb = tab_list[i]
+        var tp str = tb.path
+        if tp == p_target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+/// PLAN-053：检查大纲折叠集合是否包含指定标题 ID。
+fn outline_is_collapsed(col_ids List, hid str) bool {
+    var i int = 0
+    while i < col_ids.len() {
+        var cid str = col_ids[i]
+        if cid == hid {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+/// PLAN-053：切换大纲节点的折叠状态。
+fn outline_toggle_collapsed(col_ids List, hid str) List {
+    var out List = []
+    var found bool = false
+    var i int = 0
+    while i < col_ids.len() {
+        var cid str = col_ids[i]
+        if cid == hid {
+            found = true
+        } else {
+            out.push(cid)
+        }
+        i = i + 1
+    }
+    if !found {
+        out.push(hid)
+    }
+    return out
+}
+
+/// PLAN-053：按缩进深度返回大纲行完整样式类（保留跳级层级，不伪造中间标题）。
+fn outline_indent_cls(lvl int) str {
+    if lvl <= 1 { return "w-full items-center gap-0.5 pr-2 pl-2" }
+    if lvl == 2 { return "w-full items-center gap-0.5 pr-2 pl-5" }
+    if lvl == 3 { return "w-full items-center gap-0.5 pr-2 pl-8" }
+    if lvl == 4 { return "w-full items-center gap-0.5 pr-2 pl-11" }
+    return "w-full items-center gap-0.5 pr-2 pl-14"
+}
+
+/// PLAN-053：构建大纲面板渲染行（支持折叠分组、保留跳级、同名标题附行号区分）。
+fn outline_rows_build(h_list List, col_ids List) List {
+    var out List = []
+    var n int = h_list.len()
+    var hidden_below int = 99
+    var i int = 0
+    while i < n {
+        var h = h_list[i]
+        var lvl int = h.level
+        if lvl <= hidden_below {
+            hidden_below = 99
+        }
+        if hidden_below == 99 {
+            var hid str = h.id
+            var htxt str = h.text
+            var hln int = h.line
+            var hduptot int = h.duplicateTotal
+            var has_ch bool = false
+            if i + 1 < n {
+                var nxt = h_list[i + 1]
+                var nlvl int = nxt.level
+                if nlvl > lvl {
+                    has_ch = true
+                }
+            }
+            var is_col bool = outline_is_collapsed(col_ids, hid)
+            if has_ch && is_col {
+                hidden_below = lvl
+            }
+            var lbl str = htxt
+            if hduptot > 1 {
+                lbl = htxt + " (第 " + hln.str() + " 行)"
+            }
+            out.push({
+                id: hid,
+                text: htxt,
+                display_label: lbl,
+                level: lvl,
+                line: hln,
+                unit_start: h.unitStart,
+                unit_end: h.unitEnd,
+                explicit_anchor: h.explicitAnchor,
+                has_children: has_ch,
+                is_collapsed: is_col,
+                indent_cls: outline_indent_cls(lvl),
+            })
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// PLAN-053：构建同名锚点消歧候选展示行（设计图格式：`示例 — 第 24 行 (2. 核心需求)`）。
+fn anchor_amb_rows_build(cand_list List) List {
+    var out List = []
+    var i int = 0
+    while i < cand_list.len() {
+        var c = cand_list[i]
+        var cid str = c.id
+        var clbl str = c.label
+        var cln int = c.line
+        var cctx str = c.context
+        var disp str = clbl + " — 第 " + cln.str() + " 行"
+        if cctx != "" {
+            disp = disp + " (" + cctx + ")"
+        }
+        out.push({
+            id: cid,
+            label: clbl,
+            anchor: c.anchor,
+            line: cln,
+            unit_start: c.unitStart,
+            unit_end: c.unitEnd,
+            context: cctx,
+            display: disp,
+        })
+        i = i + 1
+    }
+    return out
+}
+
 widget App {
     msg {
         Init, FtToggle(str), OpenFile(str), Reload,
@@ -1724,6 +1871,10 @@ widget App {
         ActAssetPick, AssetSetPolicy(str), AssetCancel, AssetConfirm,
         AssetSaveUntitledFirst, AssetUnreferencedClose,
         SaveAsRewriteConfirm, SaveAsRewriteKeepRaw, SaveAsRewriteCancel,
+        // PLAN-053：文档大纲、真实锚点定位/消歧与只读阅读模式。
+        ActOutline, OutlineRefresh, OutlineApply(str, int, str), OutlineFoldToggle(str), OutlineJump(str),
+        ActModeRead, ActExitReadMode, ActReadModeToggle,
+        AnchorJumpActive(str, bool), AnchorAmbPick(str), AnchorAmbCancel,
     }
 
     model {
@@ -1943,6 +2094,22 @@ widget App {
         var tags_gen int = 0
         var tags_stale bool = true
         var stale_index_dropped int = 0
+        // —— PLAN-053 文档大纲树与同名锚点消歧状态（修订守卫防旧解析回滚）——
+        var outline_raw_headings List = []
+        var outline_rows List = []
+        var outline_collapsed List = []
+        var outline_rev int = -1
+        var outline_doc_key str = ""
+        var outline_error str = ""
+        var outline_stale_dropped int = 0
+        var anc_amb_open bool = false
+        var anc_amb_query str = ""
+        var anc_amb_title str = ""
+        var anc_amb_rows List = []
+        var anc_amb_uid int = 0
+        var anc_amb_gen int = 0
+        var anc_amb_rev int = 0
+        var anc_nav_seq int = 0
     }
 
     computed {
@@ -1990,11 +2157,12 @@ widget App {
         // 预览实例身份 = 文档 key + 修订：修订前进即换实例，旧实例的迟到
         // 渲染随实例卸载而作废。
         preview_key => preview_key_of(.store.preview_key, .store.preview_rev)
+        read_key => read_key_of(.store.active_key, .store.active_rev)
         // PLAN-052：受限保真富文本实例身份（key + uid）。
         rich_key => rich_key_of(.store.active_key, .store.active_uid)
         // PLAN-048 / PLAN-052：六编辑命令按焦点/模式/只读的启用门。
         edit_can_write => can_write_edit_of(.store.tab_count, .store.src_show, .store.rich_mode, .store.active_ro)
-        edit_can_read => can_read_edit_of(.store.tab_count, .store.src_show)
+        edit_can_read => can_read_edit_of(.store.tab_count, .store.src_show, .store.read_mode, .store.preview)
         // PLAN-049：文内查找替换派生状态（严格独立于工作区 find_panel）。
         doc_find_counter => doc_find_counter_of(.store.doc_find_cur, .store.doc_find_total)
         doc_replace_can_run => doc_replace_can_run_of(.store.tab_count, .store.src_show, .store.preview, .store.active_ro, .store.doc_find_q, .store.doc_find_total)
@@ -2080,6 +2248,11 @@ widget App {
                 checked_if: ".store.find_open && .store.find_mode == \"orphans\"")
         // 源码 ⇄ 只读预览（PLAN-043）：预览只读快照，Ctrl+E 往返不动历史与光标。
         action (id: "view.preview", handler: .ActSrcMode, title: "只读预览", icon: "eye", shortcut: "Ctrl+E",
+                enabled_if: ".store.tab_count > 0")
+        // PLAN-053：文档大纲面板与只读阅读模式（保留编辑位置恢复）。
+        action (id: "view.outline", handler: .ActOutline, title: "文档大纲", icon: "list", shortcut: "Ctrl+Shift+L",
+                checked_if: ".store.outline_open")
+        action (id: "view.read-mode", handler: .ActReadModeToggle, title: "阅读模式", icon: "book-open", shortcut: "Ctrl+Shift+E",
                 enabled_if: ".store.tab_count > 0")
         action (id: "view.switch-tab", handler: .ActSwitchTab,  title: "切换 Tab", shortcut: "Ctrl+D")
         action (id: "view.reload",    handler: .Reload,    title: "重载",  icon: "refresh-cw",
@@ -2194,6 +2367,8 @@ widget App {
                             // 孤页清单（PLAN-020——「悬空清单」后，§2.4 键位/菜单面）
                             menubar-checkbox-item (title: "孤页清单", checked: .store.find_open && .store.find_mode == "orphans", shortcut: "Ctrl+Shift+O") { onclick: .ActFindOrphans }
                             menubar-item (title: "只读预览", icon: "eye", shortcut: "Ctrl+E", enabled: .store.tab_count > 0) { onclick: .ActSrcMode }
+                            menubar-item (title: "阅读模式", icon: "book-open", shortcut: "Ctrl+Shift+E", enabled: .store.tab_count > 0) { onclick: .ActReadModeToggle }
+                            menubar-checkbox-item (title: "文档大纲", icon: "list", checked: .store.outline_open, shortcut: "Ctrl+Shift+L") { onclick: .ActOutline }
                             menubar-item (title: "切换 Tab", shortcut: "Ctrl+D") { onclick: .ActSwitchTab }
                             menubar-item (title: "重载", icon: "refresh-cw", shortcut: "F5", enabled: .store.tab_count > 0) { onclick: .Reload }
                             menubar-item (title: "待恢复草稿", icon: "history") { onclick: .RecoverOpen }
@@ -2355,7 +2530,8 @@ widget App {
                                 }
                             }
                         }
-                        // PLAN-052：三模式分段切换条（源码 [默认] | 富文本 (受限保真) | 只读预览 (Ctrl+E)）
+                        // PLAN-052 / PLAN-053：模式分段切换条（源码 [默认] | 富文本 (受限保真) | 阅读模式 | 只读预览 (Ctrl+E)）+ 大纲开关
+                        if !.store.read_mode {
                         row (style: "h-9 px-3 items-center justify-center gap-1 shrink-0 border-b border-border/60 bg-muted/20") {
                             row (style: "items-center gap-1 p-0.5 rounded-md border border-border bg-background/70") {
                                 if .store.editor_mode == "source" {
@@ -2382,6 +2558,10 @@ widget App {
                                         onclick: .ActModeRich
                                     }
                                 }
+                                button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded") {
+                                    text "阅读模式" {}
+                                    onclick: .ActModeRead
+                                }
                                 if .store.editor_mode == "preview" {
                                     button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500 text-white") {
                                         text "只读预览 (Ctrl+E)" {}
@@ -2392,6 +2572,56 @@ widget App {
                                     button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded") {
                                         text "只读预览 (Ctrl+E)" {}
                                         onclick: .ActModePreview
+                                    }
+                                }
+                            }
+                            if .store.outline_open {
+                                button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 ml-2") {
+                                    text "大纲" {}
+                                    onclick: .ActOutline
+                                }
+                            }
+                            if !.store.outline_open {
+                                button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded border border-border/60 ml-2") {
+                                    text "大纲" {}
+                                    onclick: .ActOutline
+                                }
+                            }
+                        }
+                        }
+                        // PLAN-053：只读阅读模式顶栏（对齐设计图 053-outline-and-reading-mode.jpg）
+                        if .store.read_mode {
+                            col (style: "w-full shrink-0 border-b border-border bg-muted/20 px-4 py-2 gap-1.5") {
+                                row (style: "w-full items-center justify-between gap-2") {
+                                    row (style: "items-center gap-2 px-3 py-1 rounded-full border border-emerald-500/50 bg-emerald-950/40") {
+                                        text "● 只读阅读模式（可选择复制，禁止改写）" {
+                                            style: "text-[12px] font-medium text-emerald-300"
+                                        }
+                                    }
+                                    row (style: "items-center gap-2 shrink-0") {
+                                        button (variant: "outline", style: "h-7 px-3 text-[12px] font-medium rounded border border-border bg-background/80") {
+                                            text "← 返回编辑 (恢复原光标)" {}
+                                            onclick: .ActExitReadMode
+                                        }
+                                        if .store.outline_open {
+                                            button (variant: "text", style: "h-7 px-2.5 text-[12px] font-medium rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40") {
+                                                text "大纲" {}
+                                                onclick: .ActOutline
+                                            }
+                                        }
+                                        if !.store.outline_open {
+                                            button (variant: "text", style: "h-7 px-2.5 text-[12px] text-muted-foreground rounded border border-border/60") {
+                                                text "大纲" {}
+                                                onclick: .ActOutline
+                                            }
+                                        }
+                                    }
+                                }
+                                row (style: "items-center gap-1.5 text-[12px] text-muted-foreground px-1") {
+                                    text .store.active_path { style: "text-[12px] text-muted-foreground" }
+                                    if .store.outline_active_title != "" {
+                                        text ">" { style: "text-[11px] text-muted-foreground/60" }
+                                        text .store.outline_active_title { style: "text-[12px] text-foreground/90 font-medium" }
                                     }
                                 }
                             }
@@ -2626,16 +2856,49 @@ widget App {
                                     on "open-wiki-link": .OpenWikiLink
                                 }
                             }
+                            // PLAN-053：同名锚点消歧浮层（对齐设计图 053-outline-and-reading-mode.jpg）
+                            if .anc_amb_open {
+                                col (style: "anchor-amb-popover absolute bottom-6 right-6 z-40 w-[340px] rounded-xl border border-indigo-400/50 bg-card shadow-2xl p-3 flex flex-col gap-2") {
+                                    row (style: "items-center justify-between gap-2 pb-1.5 border-b border-border") {
+                                        text .anc_amb_title {
+                                            style: "text-[12px] font-medium text-amber-300"
+                                        }
+                                        button (text: "取消", variant: "ghost") {
+                                            onclick: .AnchorAmbCancel
+                                            style: "h-5 px-1.5 text-[11px] text-muted-foreground shrink-0"
+                                        }
+                                    }
+                                    col (style: "w-full max-h-56 overflow-y-auto gap-1") {
+                                        for ac in .anc_amb_rows {
+                                            button (text: ac.display, variant: "ghost") {
+                                                onclick: .AnchorAmbPick(ac.id)
+                                                style: "anchor-amb-candidate w-full justify-start px-2.5 h-8 text-left text-[12px] rounded hover:bg-indigo-500/20"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            // PLAN-053：只读阅读模式视图（订阅当前内存脏缓冲，允许选择复制与链接跳转，禁止改写与落盘）
+                            if .store.read_mode {
+                                col (style: "jade-read-scroller flex-1 min-h-0 w-full overflow-y-auto px-8 py-6 select-text bg-background") {
+                                    autodown (key: .read_key, content: .editor_source, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "w-full") {
+                                        on "open-doc-link": .OpenDocLink,
+                                        on "open-wiki-link": .OpenWikiLink
+                                    }
+                                }
+                            }
                             // 只读预览（PLAN-043）：只消费进入预览时的原文快照，
                             // 没有任何输入或保存通道；实例按 key#rev 绑定。
                             // PLAN-046：按文档格式声明文法——`.ad` 的 [[双链]] 仍是
                             // 链接（走 .OpenWikiLink）；`.md` 保留字面双链，只有
                             // 相对标准链接把原始 href 交给 .OpenDocLink（只读导航，
                             // 零写）。外部 URL 不进库。
-                            if .store.preview {
-                                autodown (key: .preview_key, content: .store.preview_src, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "flex-1 w-full") {
-                                    on "open-doc-link": .OpenDocLink,
-                                    on "open-wiki-link": .OpenWikiLink
+                            if .store.preview && !.store.read_mode {
+                                col (style: "jade-read-scroller flex-1 min-h-0 w-full overflow-y-auto px-8 py-6 select-text") {
+                                    autodown (key: .preview_key, content: .store.preview_src, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "w-full") {
+                                        on "open-doc-link": .OpenDocLink,
+                                        on "open-wiki-link": .OpenWikiLink
+                                    }
                                 }
                             }
                         }
@@ -2662,8 +2925,61 @@ widget App {
                 // TagsPanel；input/行集/空态留根（MCP 快照锚不进组件子
                 // 树，console_panel 同判）。行数据 = App 模型（vm 轨
                 // store 上下文解析损坏，见模型注）。
-                if .store.find_open || .store.backlinks_open || .store.tags_open || .store.history_open {
+                if .store.outline_open || .store.find_open || .store.backlinks_open || .store.tags_open || .store.history_open {
                     col (style: "w-72 shrink-0 border-l border-border bg-card flex flex-col overflow-y-auto") {
+                        // —— 文档大纲面板区（PLAN-053 T-01；对齐设计图右侧 OUTLINE 面板）——
+                        if .store.outline_open {
+                            OutlinePanel()
+                            if .outline_error != "" {
+                                col (style: "px-3 py-2 gap-1.5 border-b border-border bg-amber-950/30") {
+                                    text "大纲解析失败：${.outline_error}" { style: "text-[11px] text-amber-300" }
+                                    button (text: "关闭大纲面板", variant: "ghost") {
+                                        onclick: .ActOutline
+                                        style: "h-6 px-2 text-[11px] text-muted-foreground self-start"
+                                    }
+                                }
+                            }
+                            if .outline_error == "" {
+                                if .outline_rows.len() == 0 {
+                                    text "（当前文档无标题）" { style: "text-[11px] text-muted-foreground px-3 py-2" }
+                                }
+                                col (style: "outline-tree-list w-full py-1.5 gap-0.5") {
+                                    for r in .outline_rows {
+                                        row (class: r.indent_cls) {
+                                            if r.has_children {
+                                                if r.is_collapsed {
+                                                    button (text: "▷", variant: "ghost") {
+                                                        onclick: .OutlineFoldToggle(r.id)
+                                                        style: "h-6 w-5 px-0 text-[10px] text-muted-foreground shrink-0"
+                                                    }
+                                                }
+                                                if !r.is_collapsed {
+                                                    button (text: "▼", variant: "ghost") {
+                                                        onclick: .OutlineFoldToggle(r.id)
+                                                        style: "h-6 w-5 px-0 text-[10px] text-muted-foreground shrink-0"
+                                                    }
+                                                }
+                                            }
+                                            if !r.has_children {
+                                                text "·" { style: "w-5 text-center text-[11px] text-muted-foreground/50 shrink-0" }
+                                            }
+                                            if .store.outline_active_id == r.id {
+                                                button (text: r.display_label, variant: "ghost") {
+                                                    onclick: .OutlineJump(r.id)
+                                                    style: "jade-outline-item jade-outline-active flex-1 justify-start h-7 px-2 text-left text-[12px] font-medium rounded border-l-2 border-indigo-400 bg-indigo-500/20 text-indigo-300 truncate"
+                                                }
+                                            }
+                                            if .store.outline_active_id != r.id {
+                                                button (text: r.display_label, variant: "ghost") {
+                                                    onclick: .OutlineJump(r.id)
+                                                    style: "jade-outline-item flex-1 justify-start h-7 px-2 text-left text-[12px] text-foreground/85 hover:bg-muted/60 rounded truncate"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if .store.find_open {
                             FindPanel()
                             // 输入行：input + 检索钮（**PLAN-038 T-03 files
@@ -4134,6 +4450,9 @@ widget App {
                 .bl_rows = backlink_rows_of(.link_pages, path)
                 .ol_rows = outlink_rows_of(.link_pages, path)
                 .MentionsRefreshOf(path)
+                .anc_amb_open = false
+                .anc_amb_rows = []
+                .OutlineRefresh()
             }
         }
 
@@ -4144,17 +4463,44 @@ widget App {
             console_log("edit-ignored: legacy whole-text entry is closed (plan-043)")
         }
 
-        .TabActivate(i) -> { store.TabActivate(i) }
+        .TabActivate(i) -> {
+            store.TabActivate(i)
+            .anc_amb_open = false
+            .anc_amb_rows = []
+            .OutlineRefresh()
+        }
         // 手动重载用户口（PLAN-030——F5/菜单/工具栏三入口共口薄委托；
         // 受保护流在 store，内部业务同步仍走 store.Reload 原边界）。
         // —— 源码模式与只读预览（PLAN-043）：App 只做薄委托，策略在 store。
-        .SrcEdit(text) -> { store.SrcEdit(text) }
+        .SrcEdit(text) -> {
+            store.SrcEdit(text)
+            .OutlineRefresh()
+        }
         // Ctrl+E / 菜单「只读预览」/ 编辑区三模式按钮：统一经 store.SrcMode，绝不触发重序列化。
         .ActSrcMode -> { store.SrcToggle() }
         .ActSrcBack -> { store.SrcMode("source") }
         .ActModeSource -> { store.SrcMode("source") }
         .ActModeRich -> { store.SrcMode("rich") }
         .ActModePreview -> { store.SrcMode("preview") }
+        .ActModeRead -> {
+            store.ReadModeEnter()
+            .OutlineRefresh()
+        }
+        .ActExitReadMode -> {
+            store.ReadModeExit()
+        }
+        .ActReadModeToggle -> {
+            store.ReadModeToggle()
+            if .store.read_mode {
+                .OutlineRefresh()
+            }
+        }
+        .ActOutline -> {
+            store.OutlineToggle()
+            if .store.outline_open {
+                .OutlineRefresh()
+            }
+        }
         .RichPatch(uid, key, rev, base_ver, byte_start, byte_end, unit_start, unit_end, insert_text, expected_before) -> {
             store.RichPatch(uid, key, rev, base_ver, byte_start, byte_end, unit_start, unit_end, insert_text, expected_before)
         }
@@ -4300,39 +4646,36 @@ widget App {
         }
         .ActSave -> {
             store.Save()
-            if .store.conflict_open {
-                .conflict_q = .store.conflict_copy_path
-            }
-            // 保存改变出链面 → 链接索引重取（触发集：Save 成功）+ **树重取
-            //（G3 新档顺收：untitled 落盘后树陈旧至重开的先在面——Save 后
-            // 恒重取，失败保存的重取为无害幂等，省 store 成功态读回的
-            // 陈旧投影面）**。行 active = .store.active_path 读回（Save 对
-            // 具名档不改 active；untitled 先落路径 rare 分支 vm 轨留陈旧
-            // 行，下次触点校正——先在语义保持）。
-            // **PLAN-033**：名称失效同判（保存可能改 title/aliases 写面
-            // ——失败保存的重取无害幂等，TreeRefresh 同判；面板关只失效）。
-            if !.store.standalone_mode {
-                .links_gen = .links_gen + 1
-                .tags_gen = .tags_gen + 1
-                .links_stale = true
-                .tags_stale = true
-                .TreeRefresh()
-                if .store.backlinks_open || (.store.find_open && (.store.find_mode == "wanted" || .store.find_mode == "orphans")) {
-                    .LinksRefreshOf(.store.active_path)
+            if .store.save_result != "refused-readonly" {
+                if .store.conflict_open {
+                    .conflict_q = .store.conflict_copy_path
                 }
-                if .store.tags_open {
-                    .TagsRefresh()
+                if !.store.standalone_mode {
+                    .links_gen = .links_gen + 1
+                    .tags_gen = .tags_gen + 1
+                    .links_stale = true
+                    .tags_stale = true
+                    .TreeRefresh()
+                    if .store.backlinks_open || (.store.find_open && (.store.find_mode == "wanted" || .store.find_mode == "orphans")) {
+                        .LinksRefreshOf(.store.active_path)
+                    }
+                    if .store.tags_open {
+                        .TagsRefresh()
+                    }
+                    .NamesInvalidate()
                 }
-                .NamesInvalidate()
-            }
-            if .store.history_open {
-                .HistoryRefresh()
+                if .store.history_open {
+                    .HistoryRefresh()
+                }
             }
         }
         // —— 另存为入口（PLAN-050 T-02；菜单与 Ctrl+Shift+S 共口）——
         // 优先消费 AUTO_SAVE_AS_PATH → 原生 dialog_save；无原生对话框（Vue
         // 浏览器）时打开另存为弹层，由用户填写目标路径或取消（零写）。
         .ActSaveAs -> {
+            if .store.read_mode || .store.preview {
+                store.Save()
+            } else {
             if .store.tab_count > 0 {
                 var p str = ""
                 try {
@@ -4353,6 +4696,7 @@ widget App {
                     .save_as_q = .store.active_path
                     store.SaveAsDialogOpen()
                 }
+            }
             }
         }
         .SaveAsEdit(v) -> {
@@ -4709,6 +5053,9 @@ widget App {
                 .bl_rows = backlink_rows_of(.link_pages, path)
                 .ol_rows = outlink_rows_of(.link_pages, path)
                 .MentionsRefreshOf(path)
+                .anc_amb_open = false
+                .anc_amb_rows = []
+                .OutlineRefresh()
             }
         }
 
@@ -4727,14 +5074,18 @@ widget App {
         // 草稿（AC-04）；missing 确认流/错误终态措辞归 T-04（本片 missing
         // 与无效仅 console 注记不开建页）。----
         .OpenWikiLink(target, anchor) -> {
+            var rawa str = "" + anchor
+            var anc str = rawa
+            if rawa == "undefined" {
+                anc = ""
+            }
+            if target == "" && anc != "" {
+                // PLAN-053: 同文档内双链锚点 [[#anchor]] 直接定位当前活动内存缓冲。
+                .AnchorJumpActive(anc, false)
+            } else {
             if target != "" {
                 .nav_seq = .nav_seq + 1
                 var myseq int = .nav_seq
-                var rawa str = "" + anchor
-                var anc str = rawa
-                if rawa == "undefined" {
-                    anc = ""
-                }
                 var t_uid int = .store.active_uid
                 var t_gen int = .store.sel_gen
                 var t_key str = .store.active_key
@@ -4827,9 +5178,17 @@ widget App {
                                 console_log("nav: stale-after-resolve")
                             } else {
                                 if tp == t_path {
-                                    // 目标 = 源页：同步激活自身（零读盘）
-                                    store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, t_body, "")
+                                    // 目标 = 源页：同页直接定位当前内存缓冲（保持阅读模式不重置）。
+                                    if anc != "" {
+                                        .AnchorJumpActive(anc, false)
+                                    } else {
+                                        store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, t_body, "")
+                                    }
                                 } else {
+                                    if tab_is_open(.store.tabs, tp) {
+                                        // PLAN-053: 目标页已在内存标签打开（含未保存脏页）——零读盘直切，绝不从磁盘覆盖！
+                                        store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, "", "")
+                                    } else {
                                     // —— 等待窗②：目标版本化读盘（只读）——
                                     var body2 str = ""
                                     var ver2 str = ""
@@ -4863,21 +5222,27 @@ widget App {
                                             store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, body2, ver2)
                                         }
                                     }
+                                    }
                                 }
                                 if .store.active_path == tp {
                                     // 真实提交成功回执（同步读回——store 门
                                     // 通过后 active 即目标）：最近文件 + 链接
-                                    // 行 + 提及刷新（成功目标 path 显式）。
+                                    // 行 + 提及刷新 + 大纲刷新 + 真实锚点定位。
                                     .recent_paths = push_recent(.recent_paths, tp)
                                     .RecentsPersist()
                                     .bl_rows = backlink_rows_of(.link_pages, tp)
                                     .ol_rows = outlink_rows_of(.link_pages, tp)
                                     .MentionsRefreshOf(tp)
+                                    .OutlineRefresh()
+                                    if tp != t_path && anc != "" {
+                                        .AnchorJumpActive(anc, true)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
             }
         }
 
@@ -4896,6 +5261,13 @@ widget App {
                     var lk_kind str = lk[2]
                     if lk_kind == "external" {
                         console_log("nav: external link ignored " + rawh)
+                    } else {
+                    if lk_kind == "self" {
+                        // PLAN-053: 文档内 `#anchor` 链接直接定位当前内存脏缓冲（零后端请求、保持阅读模式）。
+                        var self_anc str = lk[1]
+                        if self_anc != "" {
+                            .AnchorJumpActive(self_anc, false)
+                        }
                     } else {
                         var target str = lk[0]
                         var anchor str = lk[1]
@@ -4990,9 +5362,17 @@ widget App {
                                         console_log("nav: stale-after-resolve")
                                     } else {
                                         if tp == t_path {
-                                            // 目标 = 源页：同步激活自身（零读盘）
-                                            store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, t_body, "")
+                                            // 目标 = 源页：同页直接定位当前内存缓冲（保持阅读模式）。
+                                            if anc != "" {
+                                                .AnchorJumpActive(anc, false)
+                                            } else {
+                                                store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, t_body, "")
+                                            }
                                         } else {
+                                            if tab_is_open(.store.tabs, tp) {
+                                                // PLAN-053: 脏目标优先——已在内存打开则零读盘直切，不从磁盘覆盖！
+                                                store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, "", "")
+                                            } else {
                                             // —— 等待窗②：目标版本化读盘（只读）——
                                             var body2 str = ""
                                             var ver2 str = ""
@@ -5026,21 +5406,27 @@ widget App {
                                                     store.NavCommit(t_uid, t_gen, t_key, t_body, tp, anc, body2, ver2)
                                                 }
                                             }
+                                            }
                                         }
                                         if .store.active_path == tp {
                                             // 真实提交成功回执（同步读回——store 门
                                             // 通过后 active 即目标）：最近文件 + 链接
-                                            // 行 + 提及刷新（成功目标 path 显式）。
+                                            // 行 + 提及刷新 + 大纲刷新 + 真实锚点定位。
                                             .recent_paths = push_recent(.recent_paths, tp)
                                             .RecentsPersist()
                                             .bl_rows = backlink_rows_of(.link_pages, tp)
                                             .ol_rows = outlink_rows_of(.link_pages, tp)
                                             .MentionsRefreshOf(tp)
+                                            .OutlineRefresh()
+                                            if tp != t_path && anc != "" {
+                                                .AnchorJumpActive(anc, true)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -5097,6 +5483,10 @@ widget App {
                             .bl_rows = backlink_rows_of(.link_pages, cand)
                             .ol_rows = outlink_rows_of(.link_pages, cand)
                             .MentionsRefreshOf(cand)
+                            .OutlineRefresh()
+                            if anc != "" {
+                                .AnchorJumpActive(anc, true)
+                            }
                         }
                     }
                 }
@@ -5589,6 +5979,10 @@ widget App {
                             var f_key str = .store.active_key
                             var f_body str = .store.active_body
                             store.NavCommit(f_uid, f_gen, f_key, f_body, r, nav_anc, body2, ver2)
+                            .OutlineRefresh()
+                            if nav_anc != "" {
+                                .AnchorJumpActive(nav_anc, true)
+                            }
                         } else {
                             .OpenLink(r)
                         }
@@ -5835,6 +6229,9 @@ widget App {
         // 优先消费 AUTO_SAVE_AS_PATH → 原生 dialog_save；无原生对话框（Vue
         // 浏览器）时打开另存为弹层，由用户填写目标路径或取消（零写）。
         .ActSaveAs -> {
+            if .store.read_mode || .store.preview {
+                store.Save()
+            } else {
             if .store.tab_count > 0 {
                 var p str = ""
                 try {
@@ -5855,6 +6252,7 @@ widget App {
                     .save_as_q = .store.active_path
                     store.SaveAsDialogOpen()
                 }
+            }
             }
         }
         .SaveAsEdit(v) -> {
@@ -7382,6 +7780,247 @@ widget App {
         .SaveAsRewriteConfirm -> {
             store.SaveAsRewriteConfirm()
             .TreeRefresh()
+        }
+
+        // ---- PLAN-053: 修订绑定大纲树、真实锚点定位与同名消歧 ----
+
+        .OutlineRefresh -> {
+            if .store.tab_count <= 0 || .store.active_key == "" {
+                .outline_doc_key = ""
+                .outline_rev = -1
+                .outline_error = ""
+                .outline_raw_headings = []
+                .outline_rows = []
+            } else {
+                var dk str = .store.active_key
+                var rv int = .store.active_rev
+                var fmt str = preview_fmt_of(.store.active_path)
+                if dk != .outline_doc_key {
+                    .outline_doc_key = dk
+                    .outline_rev = -1
+                    .outline_collapsed = []
+                }
+                var raw_json str = code_editor_extract_outline(.store.active_body, fmt, rv)
+                .OutlineApply(dk, rv, raw_json)
+            }
+        }
+
+        .OutlineApply(doc_key, rev, raw_json) -> {
+            // 修订守卫：错页或旧修订迟到结果严格丢弃，绝不回滚大纲。
+            var stale bool = false
+            if doc_key != .store.active_key {
+                stale = true
+            }
+            if !stale && doc_key == .outline_doc_key && rev < .outline_rev {
+                stale = true
+            }
+            if stale {
+                .outline_stale_dropped = .outline_stale_dropped + 1
+                console_log("outline-stale-dropped: " + doc_key + "@" + rev.str())
+            } else {
+                var ok bool = true
+                try {
+                    var parsed = code_editor_parse_json(raw_json)
+                    var pok bool = parsed.ok
+                    if !pok {
+                        var perr str = "" + parsed.error
+                        .outline_error = perr
+                        .outline_raw_headings = []
+                        .outline_rows = []
+                        store.OutlineClose()
+                        console_log("outline-parse-error: " + perr)
+                    } else {
+                        .outline_doc_key = doc_key
+                        .outline_rev = rev
+                        .outline_error = ""
+                        var hs List = parsed.headings
+                        .outline_raw_headings = hs
+                        .outline_rows = outline_rows_build(hs, .outline_collapsed)
+                    }
+                } catch (e_op) {
+                    ok = false
+                }
+                if !ok {
+                    .outline_error = "大纲结果解析失败"
+                    .outline_raw_headings = []
+                    .outline_rows = []
+                    store.OutlineClose()
+                    console_log("outline-parse-error: json")
+                }
+            }
+        }
+
+        .OutlineFoldToggle(hid) -> {
+            .outline_collapsed = outline_toggle_collapsed(.outline_collapsed, hid)
+            .outline_rows = outline_rows_build(.outline_raw_headings, .outline_collapsed)
+        }
+
+        .OutlineJump(hid) -> {
+            var i int = 0
+            var found bool = false
+            var h_line int = 0
+            var h_text str = ""
+            var h_anc str = ""
+            var h_us int = 0
+            var h_ue int = 0
+            while i < .outline_raw_headings.len() {
+                var h = .outline_raw_headings[i]
+                var cid str = h.id
+                if cid == hid {
+                    found = true
+                    h_line = h.line
+                    h_text = h.text
+                    h_anc = h.explicitAnchor
+                    h_us = h.unitStart
+                    h_ue = h.unitEnd
+                }
+                i = i + 1
+            }
+            if found {
+                .anc_nav_seq = .anc_nav_seq + 1
+                var my_seq int = .anc_nav_seq
+                store.OutlineActiveSet(hid, h_text)
+                var cur_mode str = .store.editor_mode
+                code_editor_schedule_anchor_reveal(
+                    my_seq,
+                    .store.active_key,
+                    cur_mode,
+                    h_line,
+                    h_anc,
+                    hid,
+                    h_us,
+                    h_ue,
+                    .store.active_uid,
+                    .store.sel_gen,
+                    h_text,
+                )
+            }
+        }
+
+        .AnchorJumpActive(anc, cross_file) -> {
+            .anc_amb_open = false
+            .anc_amb_rows = []
+            if anc != "" && .store.tab_count > 0 && .store.active_key != "" {
+                var fmt str = preview_fmt_of(.store.active_path)
+                var rok bool = true
+                try {
+                    var res = code_editor_parse_json(code_editor_resolve_anchor(.store.active_body, fmt, .store.active_rev, anc))
+                    var st str = res.status
+                    if st == "unique" {
+                        var tgt = res.target
+                        var t_id str = tgt.id
+                        var t_lbl str = tgt.label
+                        var t_anc str = tgt.anchor
+                        var t_ln int = tgt.line
+                        var t_us int = tgt.unitStart
+                        var t_ue int = tgt.unitEnd
+                        .anc_nav_seq = .anc_nav_seq + 1
+                        var my_seq int = .anc_nav_seq
+                        store.OutlineActiveSet(t_id, t_lbl)
+                        code_editor_schedule_anchor_reveal(
+                            my_seq,
+                            .store.active_key,
+                            .store.editor_mode,
+                            t_ln,
+                            t_anc,
+                            t_id,
+                            t_us,
+                            t_ue,
+                            .store.active_uid,
+                            .store.sel_gen,
+                            t_lbl,
+                        )
+                    } else {
+                        if st == "ambiguous" {
+                            var cands List = res.candidates
+                            var rows List = anchor_amb_rows_build(cands)
+                            var title_s str = "发现 " + rows.len().str() + " 个同名锚点「" + anc + "」，请选择跳转目标"
+                            .anc_amb_query = anc
+                            .anc_amb_title = title_s
+                            .anc_amb_rows = rows
+                            .anc_amb_uid = .store.active_uid
+                            .anc_amb_gen = .store.sel_gen
+                            .anc_amb_rev = .store.active_rev
+                            .anc_amb_open = true
+                            store.AnchorStatusSet("ambiguous", anc, 0)
+                            store.NavNote(title_s)
+                        } else {
+                            store.AnchorStatusSet("missing", anc, 0)
+                            if cross_file {
+                                store.NavNote("已打开页面，锚点「" + anc + "」不存在，未定位")
+                            } else {
+                                store.NavNote("锚点「" + anc + "」不存在，未定位")
+                            }
+                        }
+                    }
+                } catch (e_ar) {
+                    rok = false
+                }
+                if !rok {
+                    store.AnchorStatusSet("missing", anc, 0)
+                    store.NavNote("锚点「" + anc + "」解析失败，未定位")
+                }
+            }
+        }
+
+        .AnchorAmbPick(cid) -> {
+            var rows List = .anc_amb_rows
+            var exp_uid int = .anc_amb_uid
+            var exp_gen int = .anc_amb_gen
+            var exp_rev int = .anc_amb_rev
+            .anc_amb_open = false
+            .anc_amb_rows = []
+            if .store.active_uid != exp_uid || .store.sel_gen != exp_gen || .store.active_rev != exp_rev {
+                store.AnchorStatusSet("stale", .anc_amb_query, 0)
+                store.NavNote("锚点选择已过期，请重新点击链接")
+                console_log("anchor-amb-stale-rejected")
+            } else {
+                var i int = 0
+                var found bool = false
+                var t_lbl str = ""
+                var t_anc str = ""
+                var t_ln int = 0
+                var t_us int = 0
+                var t_ue int = 0
+                while i < rows.len() {
+                    var c = rows[i]
+                    var id2 str = c.id
+                    if id2 == cid {
+                        found = true
+                        t_lbl = c.label
+                        t_anc = c.anchor
+                        t_ln = c.line
+                        t_us = c.unit_start
+                        t_ue = c.unit_end
+                    }
+                    i = i + 1
+                }
+                if found {
+                    .anc_nav_seq = .anc_nav_seq + 1
+                    var my_seq int = .anc_nav_seq
+                    store.OutlineActiveSet(cid, t_lbl)
+                    code_editor_schedule_anchor_reveal(
+                        my_seq,
+                        .store.active_key,
+                        .store.editor_mode,
+                        t_ln,
+                        t_anc,
+                        cid,
+                        t_us,
+                        t_ue,
+                        .store.active_uid,
+                        .store.sel_gen,
+                        t_lbl,
+                    )
+                }
+            }
+        }
+
+        .AnchorAmbCancel -> {
+            .anc_amb_open = false
+            .anc_amb_rows = []
+            code_editor_cancel_anchor_reveal()
+            console_log("anchor-amb-cancelled")
         }
     }
 }

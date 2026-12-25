@@ -797,6 +797,16 @@ store EditorStore {
         var draft_coalesced_count int = 0
         var draft_checkpoint_writes int = 0
         var draft_force_drains int = 0
+        // —— PLAN-053: 文档大纲面板开态、真实锚点定位状态与只读阅读模式 ——
+        var outline_open bool = false
+        var outline_active_id str = ""
+        var outline_active_title str = ""
+        var read_mode bool = false
+        var read_restore_count int = 0
+        var nav_anchor_status str = ""
+        var nav_anchor_target str = ""
+        var nav_anchor_line int = 0
+        var nav_anchor_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -848,6 +858,9 @@ store EditorStore {
         AssetPrepare(str, str, str, bool), AssetSetPolicy(str), AssetCancel, AssetConfirm,
         AssetUnreferencedClose, AssetSaveUntitledFirst,
         SaveAsPreview(str), SaveAsRewriteConfirm, SaveAsRewriteKeepRaw, SaveAsRewriteCancel,
+        OutlineToggle, OutlineClose, OutlineActiveSet(str, str),
+        ReadModeEnter, ReadModeExit, ReadModeToggle,
+        AnchorStatusSet(str, str, int), AnchorRevealDone(int, int, int, str, int, str, str),
     }
 
     on {
@@ -883,6 +896,13 @@ store EditorStore {
             .active_rev = .tabs[i].src_rev
             .active_ro = .tabs[i].src_ro
             .preview = false
+            .read_mode = false
+            .nav_anchor_status = ""
+            .nav_anchor_target = ""
+            .nav_anchor_line = 0
+            .outline_active_id = ""
+            .outline_active_title = ""
+            code_editor_cancel_anchor_reveal()
             .history_diff_open = false
             .history_wb_confirm_open = false
             if .history_selected_id != "" {
@@ -1067,10 +1087,14 @@ store EditorStore {
                 var shown str = text
                 var changed bool = false
                 if .tabs[j].body != text {
-                    if .tabs[j].src_ro != "" {
+                    if .tabs[j].src_ro != "" || .read_mode {
                         shown = .tabs[j].body
                         .edits_refused = .edits_refused + 1
-                        console_log("edit-refused: read-only " + .tabs[j].path)
+                        if .read_mode {
+                            console_log("edit-refused: read-mode " + .tabs[j].path)
+                        } else {
+                            console_log("edit-refused: read-only " + .tabs[j].path)
+                        }
                     } else {
                         .tabs[j].body = text
                         .tabs[j].dirty = .tabs[j].body != .tabs[j].original_body
@@ -1176,15 +1200,59 @@ store EditorStore {
         // ---- 三模式切换（PLAN-043 + PLAN-052）：源码（默认）⇄ 富文本（受限保真）⇄ 只读预览。
         // 模式切换绝不重序列化，不改写 active_body / original_body / dirty / active_rev。----
         .SrcMode(mode) -> {
-            if mode == "preview" {
-                if .tab >= 0 {
+            if mode == "read" {
+                if .tab >= 0 && .tab < .tabs.len() {
                     if .active_key != "" {
+                        // PLAN-053: 进入只读阅读模式前快照精确编辑位置（光标、反向选区、视口滚动）。
+                        if .src_show {
+                            var rsnap str = code_editor_view_snapshot(.active_key)
+                            if rsnap != "" {
+                                .tabs[.tab].view_saved = true
+                                .tabs[.tab].view_anchor = doc_json_int(rsnap, "anchor", 0)
+                                .tabs[.tab].view_head = doc_json_int(rsnap, "head", 0)
+                                .tabs[.tab].view_scroll_top = doc_json_int(rsnap, "scrollTop", 0)
+                                .tabs[.tab].view_first_line = doc_json_int(rsnap, "firstVisibleLine", 0)
+                                .tabs[.tab].view_rev = .active_rev
+                            }
+                        }
                         .preview_key = .active_key
                         .preview_rev = .active_rev
                         .preview_src = .active_body
                         .preview_state = "render"
                         .preview_error = ""
                         .preview = true
+                        .read_mode = true
+                        .rich_mode = false
+                        .src_show = false
+                        .editor_mode = "read"
+                        .rich_fallback_open = false
+                        .rich_fallback_stage = ""
+                        .doc_find_replace = false
+                        console_log("read-mode-enter: " + .active_key)
+                    }
+                }
+            } else {
+            if mode == "preview" {
+                if .tab >= 0 {
+                    if .active_key != "" {
+                        if .src_show {
+                            var psnap str = code_editor_view_snapshot(.active_key)
+                            if psnap != "" {
+                                .tabs[.tab].view_saved = true
+                                .tabs[.tab].view_anchor = doc_json_int(psnap, "anchor", 0)
+                                .tabs[.tab].view_head = doc_json_int(psnap, "head", 0)
+                                .tabs[.tab].view_scroll_top = doc_json_int(psnap, "scrollTop", 0)
+                                .tabs[.tab].view_first_line = doc_json_int(psnap, "firstVisibleLine", 0)
+                                .tabs[.tab].view_rev = .active_rev
+                            }
+                        }
+                        .preview_key = .active_key
+                        .preview_rev = .active_rev
+                        .preview_src = .active_body
+                        .preview_state = "render"
+                        .preview_error = ""
+                        .preview = true
+                        .read_mode = false
                         .rich_mode = false
                         .src_show = false
                         .editor_mode = "preview"
@@ -1199,6 +1267,7 @@ store EditorStore {
                     if .tab >= 0 {
                         if .active_key != "" {
                             .preview = false
+                            .read_mode = false
                             .rich_mode = true
                             .src_show = false
                             .editor_mode = "rich"
@@ -1207,7 +1276,9 @@ store EditorStore {
                         }
                     }
                 } else {
+                    var was_read bool = .read_mode || .preview
                     .preview = false
+                    .read_mode = false
                     .rich_mode = false
                     .src_show = true
                     .editor_mode = "source"
@@ -1215,17 +1286,80 @@ store EditorStore {
                         .rich_fallback_open = false
                         .rich_fallback_stage = ""
                     }
+                    // PLAN-053: 返回编辑模式时恢复阅读前精确光标、选区与视口滚动。
+                    if was_read && .tab >= 0 && .tab < .tabs.len() && .active_key != "" {
+                        if .tabs[.tab].view_saved {
+                            var ranc int = .tabs[.tab].view_anchor
+                            var rhd int = .tabs[.tab].view_head
+                            var rst int = .tabs[.tab].view_scroll_top
+                            var rfl int = .tabs[.tab].view_first_line
+                            var rpay str = "{\"anchor\":" + ranc.str() + ",\"head\":" + rhd.str() + ",\"scrollTop\":" + rst.str() + ",\"firstVisibleLine\":" + rfl.str() + "}"
+                            var rres str = code_editor_view_restore(.active_key, rpay, 0)
+                            if rres.contains("\"applied\"") {
+                                .read_restore_count = .read_restore_count + 1
+                                .view_restore_count = .view_restore_count + 1
+                                .view_restore_last_status = "applied"
+                            }
+                        }
+                        code_editor_focus(.active_key)
+                        console_log("read-mode-exit: " + .active_key)
+                    }
                 }
+            }
             }
         }
 
-        // Ctrl+E 往返：在预览中按下即回源码，否则进预览。两次都不写盘、
+        // Ctrl+E 往返：在预览/阅读中按下即回源码，否则进预览。两次都不写盘、
         // 不动控件历史与光标。
         .SrcToggle() -> {
-            if .preview {
+            if .preview || .read_mode {
                 .SrcMode("source")
             } else {
                 .SrcMode("preview")
+            }
+        }
+
+        .OutlineToggle -> {
+            .outline_open = !.outline_open
+        }
+        .OutlineClose -> {
+            .outline_open = false
+        }
+        .OutlineActiveSet(oid, title) -> {
+            .outline_active_id = oid
+            .outline_active_title = title
+        }
+        .ReadModeEnter -> {
+            .SrcMode("read")
+        }
+        .ReadModeExit -> {
+            .SrcMode("source")
+        }
+        .ReadModeToggle -> {
+            if .read_mode {
+                .SrcMode("source")
+            } else {
+                .SrcMode("read")
+            }
+        }
+        .AnchorStatusSet(st, tgt, ln) -> {
+            .nav_anchor_status = st
+            .nav_anchor_target = tgt
+            .nav_anchor_line = ln
+        }
+        .AnchorRevealDone(seq, uid, gen, st, ln, lbl, oid) -> {
+            if uid == .active_uid && gen == .sel_gen {
+                .nav_anchor_seq = seq
+                .nav_anchor_status = st
+                .nav_anchor_target = lbl
+                .nav_anchor_line = ln
+                .outline_active_id = oid
+                .outline_active_title = lbl
+                if st == "revealed" {
+                    .wiki_nav_note = "已定位到锚点「" + lbl + "」（第 " + ln.str() + " 行）"
+                }
+            } else {
+                console_log("anchor-reveal-stale-dropped")
             }
         }
 
@@ -2001,6 +2135,14 @@ store EditorStore {
         // ----
         .SaveSeq(quit_mode) -> {
             .save_result = ""
+            // PLAN-053: 只读阅读模式 / 只读预览模式禁止借由保存快捷键或菜单触发磁盘写入。
+            if quit_mode == 0 && (.read_mode || .preview) {
+                .writes_refused = .writes_refused + 1
+                .save_result = "refused-readonly"
+                .save_note = "只读阅读模式禁止写入保存"
+                console_log("save-refused: read-mode")
+                .console = console_lines()
+            } else {
             var for_quit int = quit_mode
             var uid int = -1
             if quit_mode == 0 {
@@ -2407,6 +2549,7 @@ store EditorStore {
             }
             if for_quit == 0 {
                 .console = console_lines()
+            }
             }
         }
 
@@ -3319,29 +3462,40 @@ store EditorStore {
             .console = console_lines()
         }
         .ActCopy -> {
-            if .tab_count > 0 && .src_show && .active_key != "" {
-                code_editor_copy(.active_key)
-                console_log("edit: copy " + .active_key)
+            if .tab_count > 0 && (.read_mode || .preview) {
+                code_editor_read_mode_copy()
+                console_log("edit: read-mode copy")
             } else {
-                console_log("edit-refused: copy")
+                if .tab_count > 0 && .src_show && .active_key != "" {
+                    code_editor_copy(.active_key)
+                    console_log("edit: copy " + .active_key)
+                } else {
+                    console_log("edit-refused: copy")
+                }
             }
             .console = console_lines()
         }
         .ActPaste -> {
-            if .tab_count > 0 && .src_show && .active_ro == "" && .active_key != "" {
+            if .tab_count > 0 && .src_show && !.read_mode && !.preview && .active_ro == "" && .active_key != "" {
                 code_editor_paste(.active_key)
                 console_log("edit: paste " + .active_key)
             } else {
+                .edits_refused = .edits_refused + 1
                 console_log("edit-refused: paste")
             }
             .console = console_lines()
         }
         .ActSelectAll -> {
-            if .tab_count > 0 && .src_show && .active_key != "" {
-                code_editor_select_all(.active_key)
-                console_log("edit: select-all " + .active_key)
+            if .tab_count > 0 && (.read_mode || .preview) {
+                code_editor_read_mode_select_all()
+                console_log("edit: read-mode select-all")
             } else {
-                console_log("edit-refused: select-all")
+                if .tab_count > 0 && .src_show && .active_key != "" {
+                    code_editor_select_all(.active_key)
+                    console_log("edit: select-all " + .active_key)
+                } else {
+                    console_log("edit-refused: select-all")
+                }
             }
             .console = console_lines()
         }
@@ -4167,6 +4321,12 @@ store EditorStore {
                         tab_uid: .tab_seq,
                         lc_review: false,
                         import_name: "",
+                        view_saved: false,
+                        view_anchor: 0,
+                        view_head: 0,
+                        view_scroll_top: 0,
+                        view_first_line: 0,
+                        view_rev: 0,
                     })
                     found = .tabs.len() - 1
                     console_log("nav-open: " + path)
@@ -4175,8 +4335,13 @@ store EditorStore {
                 }
                 store.TabActivate(found)
                 if anchor != "" {
-                    .wiki_nav_note = "已打开页面，暂不支持定位到锚点：" + anchor
+                    .nav_anchor_status = "pending"
+                    .nav_anchor_target = anchor
+                    .nav_anchor_line = 0
                 } else {
+                    .nav_anchor_status = ""
+                    .nav_anchor_target = ""
+                    .nav_anchor_line = 0
                     .wiki_nav_note = ""
                 }
             } else {

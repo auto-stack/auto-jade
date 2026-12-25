@@ -38,6 +38,9 @@ widget StatusBar {
                     if .store.editor_mode == "rich" {
                         text "富文本保真模式" { style: "text-[11px] text-indigo-400" }
                     }
+                    if .store.editor_mode == "read" {
+                        text "● 阅读模式" { style: "text-[11px] text-emerald-400" }
+                    }
                     if .store.editor_mode == "preview" {
                         text "只读预览" { style: status_text }
                     }

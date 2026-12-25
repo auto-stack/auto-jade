@@ -160,6 +160,21 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 - 本轮交付在无头环境验证了原生 `code_editor` 单元测试（5 项 `plan049_*`）、`@autodown/engine` Vitest/dist 及无头 Chromium 全流程（V-01/V-02/V-03）；原生 AV 桌面窗口实机快捷键与物理视口渲染（`--desktop-only`）仍留待桌面实机验收，不以无头证据外推。
 - 首版文内查找按字面子串匹配，不引入正则表达式语义或跨文件批量替换。
 
+### 1.11 修订绑定大纲面板与只读阅读模式恢复（PLAN-053 · SD-02）
+
+> 状态：**已交付（原生内核单元测试 + `@autodown/engine` 大纲/锚点模块 + Vue 无头 Chromium 验证）**。
+> 证据：`tests/default-editor/053/`（`node scripts/editor-check.mjs --plan 053`，4 案 123/123 断言）。
+
+| 能力 | Vue 轨（`outline_panel.at` / `editorBridge.ts` / `MarkdownRender.vue`） | 原生内核（`autodown_editor/core.rs`） | 约束 |
+| --- | --- | --- | --- |
+| 修订绑定大纲树 | `@autodown/engine` `extractDocumentOutline` 基于 PLAN-042 `parseSourceMap` 提取 ATX 标题（保留跳级如 H1→H3 不伪造中间级、跳过围栏/缩进代码/YAML/数学/Mermaid 伪标题、保留重复标题并标 `标题 (第 N 行)`、支持分组折叠）；`app.at` `OutlineApply` 按 `(active_key, active_rev)` 拒绝旧修订或错页迟到解析，解析失败关闭大纲面板不中断编辑 | 同源大纲事件与 `outline_panel.at` 模型 | 绝不改写文档原文；迟到旧解析绝不回滚大纲 |
+| 大纲双向定位 | 点击大纲项同步高亮当前节，源码态经 PLAN-049 `code_editor_reveal_range` 滚动定位，阅读态经 `code_editor_reveal_read_anchor` 按 `MarkdownRender.vue` 输出的 `data-heading-line`/`data-anchor`/`data-outline-id` 精准定位 | 复用 PLAN-049 定位通道 | 同名标题各自独立滚动至对应行 |
+| 只读阅读模式与零写保护 | `editor_mode = "read"`（`Ctrl+Shift+E` / 顶栏按钮，显示「只读阅读模式（可选择复制，禁止改写）」徽标与面包屑）实时订阅当前内存脏缓冲；放行文本选择、`Ctrl+C` 复制、`Ctrl+A` 全选、链接跳转与大纲导航；`editor_store.at` + `vm-natives.ts` 严格拦截键入/`Backspace`/`Delete`/`Ctrl+V`/`Ctrl+X`/`Ctrl+Z`/`Ctrl+Y`/`Ctrl+S`，零缓冲改写、零修订递增、零落盘写入（记录 `writes_refused`/`edits_refused`） | `AutodownEditorCore::handle_readonly_input`（覆盖 `is_view_instance()` 与 `set_read_only(true)`）放行鼠标拖选、Shift 方向扩选、`Ctrl+A`、`Ctrl+C` 复制与链接点击，严格阻断所有编辑键与 IME 组合/提交，零正文修改与零修订变化（3 项 `plan053_*` 单元测试实证） | 阅读模式绝不触发磁盘写入或修改编辑缓冲 |
+| 返回编辑恢复原位置 | 进入阅读模式前复用 PLAN-049 `code_editor_view_snapshot` 保存 `(anchor, head, scrollTop, firstVisibleLine)`；点击「← 返回编辑 (恢复原光标)」切回源码并经 `code_editor_view_restore`（含 `v-show` 显示后动画帧重试）精确恢复反向选区方向、光标与滚动视口 | 同源每标签视图快照字段 | 返回编辑零文本/脏标/修订扰动 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在无头环境完成原生 `autodown_editor` 单元测试（`plan053_*` 3 项）、`@autodown/engine` `outline.test.ts` 与 dist 验证及无头 Chromium 全链（V-01/V-02/V-03）；原生 AV 桌面窗口实机视口滚动与真机键盘交互（`--desktop-only`）留待桌面真机验收，不以无头证据外推。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

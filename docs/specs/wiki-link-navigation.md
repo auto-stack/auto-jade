@@ -89,3 +89,18 @@ PLAN-046 起解析目录是 `.ad` ∪ `.md`（[name-search §5](name-search.md)�
 证据：`tests/default-editor/047`（`047-v01-backend` 逐字节对照：预览区间
 = 磁盘差异，示例/转义/别名/未涉及文档字节不变；`047-v04-vue` 界面确认）。
 
+## 7. 真实锚点定位、脏目标优先、同名消歧与迟到取消（PLAN-053 · SD-01）
+
+PLAN-053 承接 §3「锚点边界」（`navc_anchor`）与 §5 预览相对链接，把带锚点的双链（`[[Target#anchor]]` / `[[#anchor]]`）与标准 Markdown 链接（`./Target.md#anchor` / `#anchor`）接入真实锚点解析与可视视口定位，取代旧版「暂不支持定位到锚点」占位文案。
+
+| 面 | 规则 |
+| --- | --- |
+| 解析优先级 | 基于 `@autodown/engine` `extractDocumentOutline` + `resolveAnchorTargets`：① 显式锚点（标题尾 `{#id}` / `^anchor` 及块级 `^anchor`，不改写原文）优先；② 无显式匹配时按唯一可读标题文本（含 slug 归一）匹配；③ 多个同名候选返回 `ambiguous` 附行号与父标题上下文；④ 零命中返回 `missing` |
+| 脏目标优先 | 目标文档已在内存标签页打开时，零读盘直接激活内存标签（绝不从磁盘覆盖未保存脏稿），并直接针对目标页实时内存缓冲（`active_body`）解析锚点 |
+| 唯一命中定位 | 经 `code_editor_schedule_anchor_reveal` 在源码视口（`code_editor_reveal_range`）或阅读模式视口（`code_editor_reveal_read_anchor` + `MarkdownRender.vue` `data-heading-line`/`data-anchor`/`data-outline-id`）真实滚动目标入可视区，仅在真实生效后回报 `nav_anchor_status = "revealed"` 与行号提示；文档内 `#anchor` / `[[#anchor]]` 在阅读模式下保持阅读态滚动定位 |
+| 同名锚点消歧 | 多解时不静默跳首项，弹出同名锚点消歧浮层（`发现 N 个同名锚点「…」，请选择跳转目标`），按 `标题 — 第 N 行 (父标题)` 列出全部候选；用户点击后校验 `(active_uid, sel_gen, active_rev)` 票据未过期再定位，取消零跳转零写入 |
+| 缺失锚点反馈 | 跨文件链接正常打开目标页（保留脏态），诚实回报 `nav_anchor_status = "missing"` 与「已打开页面，锚点「…」不存在，未定位」（同页回报「锚点「…」不存在，未定位」），绝不伪报已定位 |
+| 切页取消迟到定位 | 切换标签页（`TabActivate`）立即递增 `sel_gen`、关闭消歧浮层并调用 `code_editor_cancel_anchor_reveal()` 取消在途定位重试；旧页迟到定位回执被丢弃，零跨页滚动或提示串扰 |
+
+证据：`tests/default-editor/053`（`053-v01-native-engine-outline` 45/45 断言、`053-v02-vue-anchors` 29/29 断言）及 `auto-down` `outline.test.ts`（4/4）。
+

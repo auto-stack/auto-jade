@@ -1,0 +1,57 @@
+{
+  "plan": "053",
+  "cases": [
+    {
+      "id": "053-v01-native-engine-outline",
+      "plan": "053",
+      "repo": "auto-ui+auto-down",
+      "case": "V-01/V-03 (native core + engine dist): auto-ui-runtime plan053_ read-only view selection/copy/zero-write unit tests + @autodown/engine extractDocumentOutline & resolveAnchorTargets (skipped levels, duplicate headings, fenced/indented/frontmatter/math/mermaid pseudo-headings excluded, explicit {#id}/^anchor priority, ambiguity, missing, CRLF/BOM/CJK/emoji)",
+      "track": "native core + engine dist (headless)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/053/v01-native-engine-outline.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/053/.results/053-v01-native-engine-outline.json"
+    },
+    {
+      "id": "053-v01-vue-outline",
+      "plan": "053",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 (Vue): live heading edits update OUTLINE panel, skipped levels preserved without fake headings, duplicate headings listed distinctly with line numbers and click-scrolled to each exact target, code-fence/indented pseudo-headings excluded, collapsible groups, and stale older parse result rejected without rollback",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/053/v01-vue-outline.test.mjs"],
+      "expected_assertions": 18,
+      "result_file": "tests/default-editor/053/.results/053-v01-vue-outline.json"
+    },
+    {
+      "id": "053-v02-vue-anchors",
+      "plan": "053",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 (Vue): wikilink [[Target#anchor]] and Markdown relative ./Target.md#anchor & #anchor jump into dirty open tabs without overwriting from disk, scroll visibly into view, ambiguous anchor disambiguation popover picks exact target, missing anchor reports honest non-revealed feedback, and tab switch cancels stale reveal",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/053/v02-vue-anchors.test.mjs"],
+      "expected_assertions": 22,
+      "result_file": "tests/default-editor/053/.results/053-v02-vue-anchors.json"
+    },
+    {
+      "id": "053-v03-vue-reading-mode",
+      "plan": "053",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 (Vue): enter Read Mode from scrolled directional selection on dirty doc, render live unsaved edits, select & Ctrl+C copy, block typing/Backspace/Delete/Ctrl+V/Ctrl+X/Ctrl+S with zero writes/revisions/buffer/file changes, and return to Edit Mode restoring exact selection & scrolled viewport",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/053/v03-vue-reading-mode.test.mjs"],
+      "expected_assertions": 20,
+      "result_file": "tests/default-editor/053/.results/053-v03-vue-reading-mode.json"
+    }
+  ]
+}

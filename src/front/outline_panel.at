@@ -1,0 +1,29 @@
+// outline_panel.at — 文档大纲面板壳（PLAN-053 T-01）。
+//
+// BacklinksPanel / HistoryPanel 同构（013 组件纪律）：无 props，经
+// `use editor_store` 直读 .store，自有 msg，handler 直调 store。
+// 标题树行集与空态/错误态留 App 根视图右栏渲染（留根纪律）。
+
+use editor_store: EditorStore
+
+style outline_title = "text-[11px] font-bold tracking-wider text-muted-foreground"
+
+widget OutlinePanel {
+    msg { Toggle }
+
+    view {
+        row (style: "h-8 items-center justify-between bg-muted/30 shrink-0 gap-2 px-3 border-b border-border w-full") {
+            text "OUTLINE" {
+                style: outline_title
+            }
+            button (text: "← 收起", variant: "text") {
+                onclick: .Toggle
+                style: "text-[11px] h-6 px-2 text-muted-foreground rounded border border-border/60"
+            }
+        }
+    }
+
+    on {
+        .Toggle -> { store.OutlineToggle() }
+    }
+}
