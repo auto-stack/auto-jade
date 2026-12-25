@@ -1,0 +1,1803 @@
+// back/history.at — 本地版本历史存储、两阶段暂存提交、配额清理与只读差异（PLAN-055）。
+//
+// 隔离纪律：
+//   · 与草稿库（.auto-jade/drafts/ 与 <data>/drafts/）严格分置：
+//     - 工作区文档落 `<ws_root>/.auto-jade/history/v1/h%04d/`
+//     - 独立单文件/库外绝对路径落 `<user_data_dir>/history/v1/h%04d/`
+//     - 测试/自定义目录可通过 `AUTO_JADE_HISTORY_DIR` 覆盖
+//   · 本模块从不触碰任何草稿目录与用户源文档，清理只删除带
+//     `owner=auto-jade-history` 标记且非占用、非损坏的自建历史条目。
+//
+// 两阶段提交（T-01）：
+//   1. `write_source_versioned(replace)` 替换磁盘前先调用 `h_stage_before_save`
+//      把旧版原始字节写入 `v%05d.body` + `v%05d.meta`（`status=staged`）。
+//   2. 仅当磁盘原子替换成功返回 `saved` 后调用 `h_commit_stage`，复核 SHA-256
+//      与字节长度后改写为 `status=committed` 并读回验证。
+//   3. 仅在确认新记录可读之后才按配额淘汰最旧的非占用记录（T-03）。
+//   4. 取消/无改动/写入失败/中断暂存绝不发布为有效历史版本；写失败或配额不足时
+//      如实返回 `err:history-*`，由调用方明示「本次无历史保护」并提供取消或显式继续。
+
+use wsys
+use util
+
+// ---- 配置与路径 ----
+
+/// 是否启用本地版本历史（默认启用；0/false/off 关闭，不影响保存与草稿）
+pub fn h_enabled() bool {
+    var v str = Env.get("AUTO_JADE_HISTORY_ENABLED").trim()
+    if v == "0" {
+        return false
+    }
+    if v == "false" {
+        return false
+    }
+    if v == "FALSE" {
+        return false
+    }
+    if v == "off" {
+        return false
+    }
+    if v == "OFF" {
+        return false
+    }
+    return true
+}
+
+/// 单文档最大历史条数（默认 20，可通过 AUTO_JADE_HISTORY_MAX_PER_DOC 调小以测配额）
+pub fn h_max_per_doc() int {
+    var v str = Env.get("AUTO_JADE_HISTORY_MAX_PER_DOC").trim()
+    if v != "" {
+        var n int = util.parse_int(v)
+        if n > 0 {
+            return n
+        }
+    }
+    return 20
+}
+
+/// 全局历史最大字节数（默认 512 MiB = 536870912，可通过 AUTO_JADE_HISTORY_MAX_BYTES 调整）
+pub fn h_max_bytes() int {
+    var v str = Env.get("AUTO_JADE_HISTORY_MAX_BYTES").trim()
+    if v != "" {
+        var n int = util.parse_int(v)
+        if n > 0 {
+            return n
+        }
+    }
+    return 536870912
+}
+
+/// 故障注入通道（仅测试用）：write-fail | quota-fail | stage-crash | prune-fail
+pub fn h_fault() str {
+    return Env.get("AUTO_JADE_HISTORY_FAULT").trim()
+}
+
+/// 用户数据目录（与 drafts.at 一致，历史独立落 history/v1）
+fn h_data_dir() str {
+    var e str = Env.get("AUTO_JADE_DATA_DIR")
+    if e != "" {
+        return e
+    }
+    e = Env.get("XDG_DATA_HOME")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    e = Env.get("HOME")
+    if e != "" {
+        return e + "/.local/share/auto-jade"
+    }
+    e = Env.get("LOCALAPPDATA")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    e = Env.get("APPDATA")
+    if e != "" {
+        return e + "/auto-jade"
+    }
+    return ""
+}
+
+fn h_is_abs(p str) bool {
+    if p == "" {
+        return false
+    }
+    if p.starts_with("/") {
+        return true
+    }
+    if p.starts_with("\\") {
+        return true
+    }
+    if p.len() > 1 {
+        if p.substr(1, 1) == ":" {
+            return true
+        }
+    }
+    return false
+}
+
+/// 路径词法归一（保持绝对路径前导 /；相对路径去掉 ./ 与重复 /）
+pub fn h_norm_path(p str) str {
+    var s str = p.replace("\\", "/")
+    var is_abs bool = s.starts_with("/")
+    var parts = s.split("/")
+    var out str = ""
+    var i int = 0
+    while i < parts.len() {
+        var seg str = parts[i]
+        var take bool = true
+        if seg == "" {
+            take = false
+        }
+        if seg == "." {
+            take = false
+        }
+        if take {
+            if out != "" {
+                out = out + "/"
+            }
+            out = out + seg
+        }
+        i = i + 1
+    }
+    if is_abs {
+        return "/" + out
+    }
+    return out
+}
+
+/// 工作区历史库根
+pub fn h_wroot() str {
+    var ov str = Env.get("AUTO_JADE_HISTORY_DIR").trim()
+    if ov != "" {
+        return ov
+    }
+    if wsys.is_standalone_env() {
+        var base str = h_data_dir()
+        if base == "" {
+            return ""
+        }
+        return base + "/history/v1"
+    }
+    return wsys.root_dir() + "/.auto-jade/history/v1"
+}
+
+/// 库外/独立文件历史库根
+pub fn h_xroot() str {
+    var ov str = Env.get("AUTO_JADE_HISTORY_DIR").trim()
+    if ov != "" {
+        return ov + "/ext"
+    }
+    var base str = h_data_dir()
+    if base == "" {
+        return ""
+    }
+    return base + "/history/v1"
+}
+
+fn h_scope_of(path str) str {
+    if h_is_abs(path) {
+        return "x"
+    }
+    if wsys.is_standalone_env() {
+        return "x"
+    }
+    return "w"
+}
+
+fn h_root_of_scope(scope str) str {
+    if scope == "x" {
+        return h_xroot()
+    }
+    return h_wroot()
+}
+
+// ---- 基础辅助 ----
+
+fn h_pad(n int, width int) str {
+    var s str = n.str()
+    while s.len() < width {
+        s = "0" + s
+    }
+    return s
+}
+
+fn h_digits(s str) bool {
+    if s == "" {
+        return false
+    }
+    var i int = 0
+    while i < s.len() {
+        var c int = util.char_code_at(s, i)
+        if c < 48 {
+            return false
+        }
+        if c > 57 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn h_valid_doc(id str) bool {
+    if !id.starts_with("h") {
+        return false
+    }
+    if id.len() < 5 {
+        return false
+    }
+    return h_digits(id.substr(1, id.len() - 1))
+}
+
+fn h_file_sha(path str) str {
+    var out str = ""
+    var ok bool = true
+    try {
+        out = Hash.file_sha256(path)
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return ""
+    }
+    return out
+}
+
+fn h_file_size(path str) int {
+    return util.file_size(path)
+}
+
+fn h_now() str {
+    return util.local_stamp()
+}
+
+fn h_jesc(s str) str {
+    var out str = s
+    out = out.replace("\\", "\\\\")
+    out = out.replace("\"", "\\\"")
+    out = out.replace("\n", "\\n")
+    out = out.replace("\r", "\\r")
+    out = out.replace("\t", "\\t")
+    return out
+}
+
+fn h_meta_get(text str, key str) str {
+    var lines = text.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        if ln.contains("=") {
+            var kv = util.split_once(ln, "=")
+            if kv.len() == 2 {
+                if kv[0] == key {
+                    return kv[1]
+                }
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn h_names(dir str) List<str> {
+    var out List<str> = []
+    if dir == "" {
+        return out
+    }
+    var raw str = ""
+    var ok bool = true
+    try {
+        raw = fs.read_dir(dir)
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return out
+    }
+    if raw.len() < 2 {
+        return out
+    }
+    var inner str = raw.substr(1, raw.len() - 2)
+    inner = inner.replace("\"", "")
+    var parts = inner.split(",")
+    var i int = 0
+    while i < parts.len() {
+        var n str = parts[i]
+        if n != "" {
+            out.push(n)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn h_seq_of(n str) int {
+    if !n.starts_with("v") {
+        return -1
+    }
+    var sufok bool = false
+    if n.ends_with(".meta") {
+        sufok = true
+    }
+    if n.ends_with(".body") {
+        sufok = true
+    }
+    if !sufok {
+        return -1
+    }
+    if n.len() != 11 {
+        return -1
+    }
+    var mid str = n.substr(1, 5)
+    if !h_digits(mid) {
+        return -1
+    }
+    return util.parse_int(mid)
+}
+
+fn h_doc_ids_in(root str) List<str> {
+    var out List<str> = []
+    if root == "" {
+        return out
+    }
+    var names List<str> = h_names(root)
+    var i int = 0
+    while i < names.len() {
+        var n str = names[i]
+        if h_valid_doc(n) {
+            if fs.is_dir(root + "/" + n) {
+                out.push(n)
+            }
+        }
+        i = i + 1
+    }
+    var k int = 0
+    while k < out.len() {
+        var m int = 0
+        while m < out.len() - 1 - k {
+            var a str = out[m]
+            var b str = out[m + 1]
+            var an int = util.parse_int(a.substr(1, a.len() - 1))
+            var bn int = util.parse_int(b.substr(1, b.len() - 1))
+            if an > bn {
+                out[m] = b
+                out[m + 1] = a
+            }
+            m = m + 1
+        }
+        k = k + 1
+    }
+    return out
+}
+
+fn h_max_seq(ddir str) int {
+    var maxn int = 0
+    var names List<str> = h_names(ddir)
+    var i int = 0
+    while i < names.len() {
+        var sq int = h_seq_of(names[i])
+        if sq > maxn {
+            maxn = sq
+        }
+        i = i + 1
+    }
+    return maxn
+}
+
+fn h_is_pinned(ddir str, seq int) bool {
+    return File.exists(ddir + "/p" + h_pad(seq, 5) + ".pin")
+}
+
+/// 查找已关联的文档历史目录 ID（按 current_path 精确匹配）
+fn h_find_doc_in(root str, norm_path str) str {
+    var ids List<str> = h_doc_ids_in(root)
+    var i int = 0
+    while i < ids.len() {
+        var id str = ids[i]
+        var mp str = root + "/" + id + "/doc.meta"
+        if File.exists(mp) {
+            var mtext str = ""
+            var ok bool = true
+            try {
+                mtext = File.read_text(mp)
+            } catch (e) {
+                ok = false
+            }
+            if ok {
+                if h_meta_get(mtext, "owner") == "auto-jade-history" {
+                    if h_meta_get(mtext, "current_path") == norm_path {
+                        return id
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+/// 分配新文档历史目录（doc.meta 记录 origin_path 与 current_path）
+fn h_alloc_doc(root str, norm_path str, scope str) str {
+    if root == "" {
+        return ""
+    }
+    var ids List<str> = h_doc_ids_in(root)
+    var maxn int = 0
+    var i int = 0
+    while i < ids.len() {
+        var id str = ids[i]
+        var v int = util.parse_int(id.substr(1, id.len() - 1))
+        if v > maxn {
+            maxn = v
+        }
+        i = i + 1
+    }
+    var nid str = "h" + h_pad(maxn + 1, 4)
+    var ddir str = root + "/" + nid
+    var ok bool = true
+    try {
+        fs.create_dir(root)
+        fs.create_dir(ddir)
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return ""
+    }
+    if !fs.is_dir(ddir) {
+        return ""
+    }
+    var dmeta str = "schema=1\nowner=auto-jade-history\ndoc=" + nid + "\n"
+    dmeta = dmeta + "scope=" + scope + "\n"
+    dmeta = dmeta + "origin_path=" + norm_path + "\n"
+    dmeta = dmeta + "current_path=" + norm_path + "\n"
+    dmeta = dmeta + "created_at=" + h_now() + "\n"
+    try {
+        File.write_text(ddir + "/doc.meta", dmeta)
+    } catch (ew) {
+        ok = false
+    }
+    if !ok {
+        return ""
+    }
+    var rb str = ""
+    try {
+        rb = File.read_text(ddir + "/doc.meta")
+    } catch (er) {
+        ok = false
+    }
+    if !ok {
+        return ""
+    }
+    if h_meta_get(rb, "doc") != nid {
+        return ""
+    }
+    return nid
+}
+
+/// 校验单条历史记录完整性：返回 "ok" 或具体损坏原因码
+fn h_verify_entry(ddir str, doc_id str, seq int) str {
+    var stem str = ddir + "/v" + h_pad(seq, 5)
+    if !File.exists(stem + ".meta") {
+        return "meta-missing"
+    }
+    var mtext str = ""
+    var ok bool = true
+    try {
+        mtext = File.read_text(stem + ".meta")
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return "meta-unreadable"
+    }
+    if h_meta_get(mtext, "owner") != "auto-jade-history" {
+        return "owner-invalid"
+    }
+    if h_meta_get(mtext, "schema") != "1" {
+        return "schema-invalid"
+    }
+    if h_meta_get(mtext, "doc") != doc_id {
+        return "doc-mismatch"
+    }
+    if h_meta_get(mtext, "status") != "committed" {
+        return "not-committed"
+    }
+    var lens str = h_meta_get(mtext, "len")
+    var slens str = h_meta_get(mtext, "slen")
+    var sha str = h_meta_get(mtext, "sha")
+    if !h_digits(lens) {
+        return "len-invalid"
+    }
+    if !h_digits(slens) {
+        return "slen-invalid"
+    }
+    if sha == "" {
+        return "sha-missing"
+    }
+    if !File.exists(stem + ".body") {
+        return "body-missing"
+    }
+    var sz int = h_file_size(stem + ".body")
+    if sz < 0 {
+        return "size-unreadable"
+    }
+    if sz.str() != slens {
+        return "slen-mismatch"
+    }
+    var fsha str = h_file_sha(stem + ".body")
+    if fsha != sha {
+        return "sha-mismatch"
+    }
+    var body str = ""
+    try {
+        body = File.read_text(stem + ".body")
+    } catch (e2) {
+        ok = false
+    }
+    if !ok {
+        return "body-unreadable"
+    }
+    if body.len().str() != lens {
+        return "len-mismatch"
+    }
+    return "ok"
+}
+
+/// 列出某文档目录下全部 v*.meta 对应的序号（升序）
+fn h_entry_seqs(ddir str) List<int> {
+    var seqs List<int> = []
+    var names List<str> = h_names(ddir)
+    var i int = 0
+    while i < names.len() {
+        var n str = names[i]
+        if n.starts_with("v") {
+            if n.ends_with(".meta") {
+                var sq int = h_seq_of(n)
+                if sq > 0 {
+                    seqs.push(sq)
+                }
+            }
+        }
+        i = i + 1
+    }
+    var k int = 0
+    while k < seqs.len() {
+        var m int = 0
+        while m < seqs.len() - 1 - k {
+            if seqs[m] > seqs[m + 1] {
+                var tmp int = seqs[m]
+                seqs[m] = seqs[m + 1]
+                seqs[m + 1] = tmp
+            }
+            m = m + 1
+        }
+        k = k + 1
+    }
+    return seqs
+}
+
+/// 解析 entry_id ("w:h0001:00001" 或 "x:h0001:00001") -> [scope, doc_id, seq_str]；非法返回 []
+fn h_parse_entry_id(entry_id str) List<str> {
+    var empty List<str> = []
+    var parts = entry_id.split(":")
+    if parts.len() != 3 {
+        return empty
+    }
+    var scope str = parts[0]
+    var doc_id str = parts[1]
+    var seq_s str = parts[2]
+    var scope_ok bool = false
+    if scope == "w" {
+        scope_ok = true
+    }
+    if scope == "x" {
+        scope_ok = true
+    }
+    if !scope_ok {
+        return empty
+    }
+    if !h_valid_doc(doc_id) {
+        return empty
+    }
+    if !h_digits(seq_s) {
+        return empty
+    }
+    var out List<str> = []
+    out.push(scope)
+    out.push(doc_id)
+    out.push(seq_s)
+    return out
+}
+
+// ---- 两阶段提交入口（由 versioned_save.at 调用） ----
+
+/// 阶段一：替换已有文件前暂存旧内容。
+/// 返回值：
+///   - "disabled"：历史已禁用，跳过
+///   - "dedup"：与最近已提交版本逐字节一致，不重复入库
+///   - "staged:<entry_id>"：暂存完成并已读回核验（status=staged）
+///   - "err:<code>"：写入/配额/中断故障（未发布有效记录）
+pub fn h_stage_before_save(path str, old_content str, expected_version str) str {
+    if !h_enabled() {
+        return "disabled"
+    }
+    var fault str = h_fault()
+    if fault == "write-fail" {
+        return "err:history-write-fail"
+    }
+    if fault == "quota-fail" {
+        return "err:history-quota-fail"
+    }
+    var norm str = h_norm_path(path)
+    if norm == "" {
+        return "err:history-path"
+    }
+    var scope str = h_scope_of(norm)
+    var root str = h_root_of_scope(scope)
+    if root == "" {
+        return "err:history-root"
+    }
+    var doc_id str = h_find_doc_in(root, norm)
+    var origin_path str = norm
+    if doc_id != "" {
+        var ddir0 str = root + "/" + doc_id
+        // 读取 origin_path
+        var dmt str = ""
+        try {
+            dmt = File.read_text(ddir0 + "/doc.meta")
+        } catch (ed) {
+            dmt = ""
+        }
+        var op str = h_meta_get(dmt, "origin_path")
+        if op != "" {
+            origin_path = op
+        }
+        // 内容去重：与最近一条有效已提交记录逐字节一致则跳过
+        var seqs List<int> = h_entry_seqs(ddir0)
+        var j int = seqs.len() - 1
+        var found_latest bool = false
+        while j >= 0 {
+            if !found_latest {
+                var sq int = seqs[j]
+                if h_verify_entry(ddir0, doc_id, sq) == "ok" {
+                    found_latest = true
+                    var prev_body str = ""
+                    var rok bool = true
+                    try {
+                        prev_body = File.read_text(ddir0 + "/v" + h_pad(sq, 5) + ".body")
+                    } catch (er) {
+                        rok = false
+                    }
+                    if rok {
+                        if prev_body == old_content {
+                            return "dedup"
+                        }
+                    }
+                }
+            }
+            j = j - 1
+        }
+    } else {
+        doc_id = h_alloc_doc(root, norm, scope)
+        if doc_id == "" {
+            return "err:history-write-fail"
+        }
+    }
+    var ddir str = root + "/" + doc_id
+    var seqv int = h_max_seq(ddir) + 1
+    var stem str = ddir + "/v" + h_pad(seqv, 5)
+    var wok bool = true
+    try {
+        File.write_text(stem + ".body", old_content)
+    } catch (ew) {
+        wok = false
+    }
+    if !wok {
+        return "err:history-write-fail"
+    }
+    var rb str = ""
+    try {
+        rb = File.read_text(stem + ".body")
+    } catch (er2) {
+        wok = false
+    }
+    if !wok {
+        fs.delete(stem + ".body")
+        return "err:history-readback"
+    }
+    if rb != old_content {
+        fs.delete(stem + ".body")
+        return "err:history-mismatch"
+    }
+    var slen int = h_file_size(stem + ".body")
+    var sha str = h_file_sha(stem + ".body")
+    if slen < 0 {
+        fs.delete(stem + ".body")
+        return "err:history-size"
+    }
+    if sha == "" {
+        fs.delete(stem + ".body")
+        return "err:history-sha"
+    }
+    // 单条即超过全局字节配额时明确拒写，不伪造保护
+    var maxb int = h_max_bytes()
+    if slen > maxb {
+        fs.delete(stem + ".body")
+        return "err:history-quota-fail"
+    }
+    var meta str = "schema=1\nowner=auto-jade-history\ndoc=" + doc_id + "\n"
+    meta = meta + "seq=" + seqv.str() + "\nstatus=staged\n"
+    meta = meta + "path=" + norm + "\norigin_path=" + origin_path + "\n"
+    meta = meta + "at=" + h_now() + "\n"
+    meta = meta + "len=" + old_content.len().str() + "\nslen=" + slen.str() + "\n"
+    meta = meta + "sha=" + sha + "\nprev_version=" + expected_version + "\n"
+    try {
+        File.write_text(stem + ".meta", meta)
+    } catch (em) {
+        wok = false
+    }
+    if !wok {
+        fs.delete(stem + ".body")
+        return "err:history-write-fail"
+    }
+    var rm str = ""
+    try {
+        rm = File.read_text(stem + ".meta")
+    } catch (erm) {
+        wok = false
+    }
+    if !wok {
+        return "err:history-readback"
+    }
+    if h_meta_get(rm, "status") != "staged" {
+        return "err:history-verify"
+    }
+    if fault == "stage-crash" {
+        // 故意保留 status=staged 残件并中断，模拟保存前崩溃
+        return "err:history-stage-crash"
+    }
+    var entry_id str = scope + ":" + doc_id + ":" + h_pad(seqv, 5)
+    return "staged:" + entry_id
+}
+
+/// 取消/失败回滚：仅删除本方案创建的 status=staged 暂存文件
+pub fn h_abort_stage(entry_id str) bool {
+    var parts List<str> = h_parse_entry_id(entry_id)
+    if parts.len() != 3 {
+        return false
+    }
+    var root str = h_root_of_scope(parts[0])
+    var doc_id str = parts[1]
+    var seq int = util.parse_int(parts[2])
+    var stem str = root + "/" + doc_id + "/v" + h_pad(seq, 5)
+    if !File.exists(stem + ".meta") {
+        return false
+    }
+    var mtext str = ""
+    var ok bool = true
+    try {
+        mtext = File.read_text(stem + ".meta")
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return false
+    }
+    if h_meta_get(mtext, "owner") != "auto-jade-history" {
+        return false
+    }
+    if h_meta_get(mtext, "status") != "staged" {
+        return false
+    }
+    fs.delete(stem + ".meta")
+    if File.exists(stem + ".body") {
+        fs.delete(stem + ".body")
+    }
+    return true
+}
+
+/// 阶段二：磁盘保存成功后发布暂存记录为 committed，读回复核后才执行配额清理。
+/// 返回 "ok:<entry_id>" / "warn:prune-fail:<entry_id>" / "err:<code>"
+pub fn h_commit_stage(entry_id str) str {
+    var parts List<str> = h_parse_entry_id(entry_id)
+    if parts.len() != 3 {
+        return "err:entry-id"
+    }
+    var root str = h_root_of_scope(parts[0])
+    var doc_id str = parts[1]
+    var seq int = util.parse_int(parts[2])
+    var ddir str = root + "/" + doc_id
+    var stem str = ddir + "/v" + h_pad(seq, 5)
+    var mtext str = ""
+    var ok bool = true
+    try {
+        mtext = File.read_text(stem + ".meta")
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return "err:meta-unreadable"
+    }
+    if h_meta_get(mtext, "owner") != "auto-jade-history" {
+        return "err:owner"
+    }
+    if h_meta_get(mtext, "status") != "staged" {
+        return "err:not-staged"
+    }
+    var committed_meta str = mtext.replace("\nstatus=staged\n", "\nstatus=committed\n")
+    try {
+        File.write_text(stem + ".meta", committed_meta)
+    } catch (ew) {
+        ok = false
+    }
+    if !ok {
+        return "err:commit-write"
+    }
+    // 必须先确认新记录可读且完整，才允许执行配额淘汰（T-03 不变量）
+    var chk str = h_verify_entry(ddir, doc_id, seq)
+    if chk != "ok" {
+        return "err:commit-verify-" + chk
+    }
+    var pr str = h_prune_root(root, doc_id, seq, false)
+    if pr.contains("\"ok\":false") {
+        return "warn:prune-fail:" + entry_id
+    }
+    return "ok:" + entry_id
+}
+
+// ---- 改名/移动来源映射（由 lifecycle.at 调用） ----
+
+/// 文档改名或移动后保持同一历史身份，保留 origin_path 并更新 current_path。
+/// 另存为（mode=create）不调用本函数，故自动获得独立新身份。
+pub fn h_remap(old_path str, new_path str) bool {
+    var o str = h_norm_path(old_path)
+    var n str = h_norm_path(new_path)
+    if o == "" {
+        return false
+    }
+    if n == "" {
+        return false
+    }
+    if o == n {
+        return false
+    }
+    if o.starts_with(".trash/") {
+        return false
+    }
+    if n.starts_with(".trash/") {
+        return false
+    }
+    var scope str = h_scope_of(o)
+    var root str = h_root_of_scope(scope)
+    if root == "" {
+        return false
+    }
+    var doc_id str = h_find_doc_in(root, o)
+    if doc_id == "" {
+        return false
+    }
+    var ddir str = root + "/" + doc_id
+    var mp str = ddir + "/doc.meta"
+    var mtext str = ""
+    var ok bool = true
+    try {
+        mtext = File.read_text(mp)
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return false
+    }
+    if h_meta_get(mtext, "owner") != "auto-jade-history" {
+        return false
+    }
+    var origin str = h_meta_get(mtext, "origin_path")
+    if origin == "" {
+        origin = o
+    }
+    var created str = h_meta_get(mtext, "created_at")
+    var updated str = "schema=1\nowner=auto-jade-history\ndoc=" + doc_id + "\n"
+    updated = updated + "scope=" + scope + "\n"
+    updated = updated + "origin_path=" + origin + "\n"
+    updated = updated + "current_path=" + n + "\n"
+    updated = updated + "prev_path=" + o + "\n"
+    updated = updated + "created_at=" + created + "\n"
+    updated = updated + "remapped_at=" + h_now() + "\n"
+    try {
+        File.write_text(mp, updated)
+    } catch (ew) {
+        ok = false
+    }
+    return ok
+}
+
+// ---- 配额清理与占用/草稿/异物保护（T-03） ----
+
+/// 安全删除单条自建历史记录（仅当 meta 确认 owner=auto-jade-history 且未占用）
+fn h_delete_owned_entry(ddir str, seq int, allow_staged bool) bool {
+    if h_is_pinned(ddir, seq) {
+        return false
+    }
+    var stem str = ddir + "/v" + h_pad(seq, 5)
+    if !File.exists(stem + ".meta") {
+        return false
+    }
+    var mtext str = ""
+    var ok bool = true
+    try {
+        mtext = File.read_text(stem + ".meta")
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return false
+    }
+    if h_meta_get(mtext, "owner") != "auto-jade-history" {
+        return false
+    }
+    var st str = h_meta_get(mtext, "status")
+    var status_ok bool = false
+    if st == "committed" {
+        status_ok = true
+    }
+    if allow_staged {
+        if st == "staged" {
+            status_ok = true
+        }
+    }
+    if !status_ok {
+        return false
+    }
+    fs.delete(stem + ".meta")
+    if File.exists(stem + ".body") {
+        fs.delete(stem + ".body")
+    }
+    return !File.exists(stem + ".meta")
+}
+
+/// 对单个历史库根执行配额清理（只删可识别自建有效旧条目；不删占用项、损坏项、外部文件）
+fn h_prune_root(root str, keep_doc str, keep_seq int, clean_staged bool) str {
+    var max_doc int = h_max_per_doc()
+    var max_b int = h_max_bytes()
+    if h_fault() == "prune-fail" {
+        return "{\"ok\":false,\"deleted\":0,\"cleaned_staged\":0,\"skipped_pinned\":0,\"total_bytes\":0,\"max_bytes\":" + max_b.str() + ",\"max_per_doc\":" + max_doc.str() + ",\"over_quota\":true,\"warning\":\"本次历史清理失败（未达配额清理目标）\"}"
+    }
+    var deleted int = 0
+    var cleaned_staged int = 0
+    var skipped_pinned int = 0
+    if root == "" {
+        return "{\"ok\":true,\"deleted\":0,\"cleaned_staged\":0,\"skipped_pinned\":0,\"total_bytes\":0,\"max_bytes\":" + max_b.str() + ",\"max_per_doc\":" + max_doc.str() + ",\"over_quota\":false,\"warning\":\"\"}"
+    }
+    var ids List<str> = h_doc_ids_in(root)
+    // 第一步：可选清理遗留的中断暂存记录 + 每文档条数上限清理（最旧优先）
+    var i int = 0
+    while i < ids.len() {
+        var id str = ids[i]
+        var ddir str = root + "/" + id
+        var seqs List<int> = h_entry_seqs(ddir)
+        var valid_seqs List<int> = []
+        var j int = 0
+        while j < seqs.len() {
+            var sq int = seqs[j]
+            var stem str = ddir + "/v" + h_pad(sq, 5)
+            var mt str = ""
+            var mok bool = true
+            try {
+                mt = File.read_text(stem + ".meta")
+            } catch (e) {
+                mok = false
+            }
+            if mok {
+                if h_meta_get(mt, "owner") == "auto-jade-history" {
+                    var st str = h_meta_get(mt, "status")
+                    if st == "staged" {
+                        if clean_staged {
+                            var is_keep bool = false
+                            if id == keep_doc {
+                                if sq == keep_seq {
+                                    is_keep = true
+                                }
+                            }
+                            if !is_keep {
+                                if h_delete_owned_entry(ddir, sq, true) {
+                                    cleaned_staged = cleaned_staged + 1
+                                }
+                            }
+                        }
+                    } else {
+                        if st == "committed" {
+                            if h_verify_entry(ddir, id, sq) == "ok" {
+                                valid_seqs.push(sq)
+                            }
+                        }
+                    }
+                }
+            }
+            j = j + 1
+        }
+        // 每文档配额：valid_seqs 升序，从最旧开始淘汰
+        var remaining int = valid_seqs.len()
+        var vi int = 0
+        while vi < valid_seqs.len() {
+            if remaining > max_doc {
+                var cand int = valid_seqs[vi]
+                var protect bool = false
+                if id == keep_doc {
+                    if cand == keep_seq {
+                        protect = true
+                    }
+                }
+                if h_is_pinned(ddir, cand) {
+                    protect = true
+                    skipped_pinned = skipped_pinned + 1
+                }
+                if !protect {
+                    if h_delete_owned_entry(ddir, cand, false) {
+                        deleted = deleted + 1
+                        remaining = remaining - 1
+                    }
+                }
+            }
+            vi = vi + 1
+        }
+        i = i + 1
+    }
+
+    // 第二步：全局字节配额清理（按时间最旧优先，保护占用项与本次新写入项）
+    var total_bytes int = 0
+    var guard int = 0
+    var done_bytes bool = false
+    while !done_bytes {
+        guard = guard + 1
+        if guard > 512 {
+            done_bytes = true
+        } else {
+            total_bytes = 0
+            var best_doc str = ""
+            var best_seq int = -1
+            var best_at str = ""
+            var pinned_seen int = 0
+            var d_idx int = 0
+            while d_idx < ids.len() {
+                var id2 str = ids[d_idx]
+                var ddir2 str = root + "/" + id2
+                var seqs2 List<int> = h_entry_seqs(ddir2)
+                var s_idx int = 0
+                while s_idx < seqs2.len() {
+                    var sq2 int = seqs2[s_idx]
+                    var stem2 str = ddir2 + "/v" + h_pad(sq2, 5)
+                    var mt2 str = ""
+                    var mok2 bool = true
+                    try {
+                        mt2 = File.read_text(stem2 + ".meta")
+                    } catch (e2) {
+                        mok2 = false
+                    }
+                    if mok2 {
+                        if h_meta_get(mt2, "owner") == "auto-jade-history" {
+                            if h_meta_get(mt2, "status") == "committed" {
+                                var bsz int = h_file_size(stem2 + ".body")
+                                if bsz > 0 {
+                                    total_bytes = total_bytes + bsz
+                                }
+                                if h_verify_entry(ddir2, id2, sq2) == "ok" {
+                                    var prot2 bool = false
+                                    if id2 == keep_doc {
+                                        if sq2 == keep_seq {
+                                            prot2 = true
+                                        }
+                                    }
+                                    if h_is_pinned(ddir2, sq2) {
+                                        prot2 = true
+                                        pinned_seen = pinned_seen + 1
+                                    }
+                                    if !prot2 {
+                                        var atv str = h_meta_get(mt2, "at")
+                                        var take bool = false
+                                        if best_seq < 0 {
+                                            take = true
+                                        } else {
+                                            if atv < best_at {
+                                                take = true
+                                            }
+                                        }
+                                        if take {
+                                            best_doc = id2
+                                            best_seq = sq2
+                                            best_at = atv
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    s_idx = s_idx + 1
+                }
+                d_idx = d_idx + 1
+            }
+            if total_bytes <= max_b {
+                done_bytes = true
+            } else {
+                if best_seq < 0 {
+                    skipped_pinned = skipped_pinned + pinned_seen
+                    done_bytes = true
+                } else {
+                    if h_delete_owned_entry(root + "/" + best_doc, best_seq, false) {
+                        deleted = deleted + 1
+                    } else {
+                        done_bytes = true
+                    }
+                }
+            }
+        }
+    }
+    var over_s str = "false"
+    var warn str = ""
+    if total_bytes > max_b {
+        over_s = "true"
+        warn = "存在正在查看或占用的历史记录，当前仍高于全局配额"
+    }
+    var out str = "{\"ok\":true,\"deleted\":" + deleted.str()
+    out = out + ",\"cleaned_staged\":" + cleaned_staged.str()
+    out = out + ",\"skipped_pinned\":" + skipped_pinned.str()
+    out = out + ",\"total_bytes\":" + total_bytes.str()
+    out = out + ",\"max_bytes\":" + max_b.str()
+    out = out + ",\"max_per_doc\":" + max_doc.str()
+    out = out + ",\"over_quota\":" + over_s
+    out = out + ",\"warning\":\"" + h_jesc(warn) + "\"}"
+    return out
+}
+
+// ---- API 契约实现 ----
+
+/// 列出指定路径的全部本地版本历史（最新在前；损坏项带诊断标记保留可见；暂存中断项不伪装为有效版本）
+pub fn h_list(path str) str {
+    var enabled_s str = "false"
+    if h_enabled() {
+        enabled_s = "true"
+    }
+    var max_doc int = h_max_per_doc()
+    var max_b int = h_max_bytes()
+    var norm str = h_norm_path(path)
+    var scope str = h_scope_of(norm)
+    var root str = h_root_of_scope(scope)
+    var doc_id str = ""
+    if norm != "" {
+        if root != "" {
+            doc_id = h_find_doc_in(root, norm)
+        }
+    }
+    if doc_id == "" {
+        var empty_res str = "{\"enabled\":" + enabled_s
+        empty_res = empty_res + ",\"doc\":\"\",\"path\":\"" + h_jesc(norm) + "\""
+        empty_res = empty_res + ",\"origin_path\":\"\",\"current_path\":\"" + h_jesc(norm) + "\""
+        empty_res = empty_res + ",\"count\":0,\"valid_count\":0,\"corrupt_count\":0,\"staged_count\":0,\"total_bytes\":0"
+        empty_res = empty_res + ",\"max_per_doc\":" + max_doc.str() + ",\"max_bytes\":" + max_b.str()
+        empty_res = empty_res + ",\"entries\":[]}"
+        return empty_res
+    }
+    var ddir str = root + "/" + doc_id
+    var dmt str = ""
+    try {
+        dmt = File.read_text(ddir + "/doc.meta")
+    } catch (ed) {
+        dmt = ""
+    }
+    var origin_path str = h_meta_get(dmt, "origin_path")
+    var current_path str = h_meta_get(dmt, "current_path")
+    var seqs List<int> = h_entry_seqs(ddir)
+    var rows str = ""
+    var count int = 0
+    var valid_count int = 0
+    var corrupt_count int = 0
+    var staged_count int = 0
+    var total_bytes int = 0
+    // 逆序输出（最新在前）
+    var i int = seqs.len() - 1
+    while i >= 0 {
+        var sq int = seqs[i]
+        var stem str = ddir + "/v" + h_pad(sq, 5)
+        var mt str = ""
+        var mok bool = true
+        try {
+            mt = File.read_text(stem + ".meta")
+        } catch (em) {
+            mok = false
+        }
+        var st str = ""
+        if mok {
+            st = h_meta_get(mt, "status")
+        }
+        if st == "staged" {
+            // 中断暂存绝不列为已提交版本
+            staged_count = staged_count + 1
+        } else {
+            var chk str = h_verify_entry(ddir, doc_id, sq)
+            var is_corrupt bool = chk != "ok"
+            var reason str = ""
+            if is_corrupt {
+                reason = chk
+                corrupt_count = corrupt_count + 1
+            } else {
+                valid_count = valid_count + 1
+            }
+            var slen int = util.parse_int(h_meta_get(mt, "slen"))
+            var bsz int = h_file_size(stem + ".body")
+            if bsz >= 0 {
+                total_bytes = total_bytes + bsz
+                if slen <= 0 {
+                    slen = bsz
+                }
+            }
+            var len_v int = util.parse_int(h_meta_get(mt, "len"))
+            var epath str = h_meta_get(mt, "path")
+            if epath == "" {
+                epath = current_path
+            }
+            var eorig str = h_meta_get(mt, "origin_path")
+            if eorig == "" {
+                eorig = origin_path
+            }
+            var atv str = h_meta_get(mt, "at")
+            var shav str = h_meta_get(mt, "sha")
+            var pinned_s str = "false"
+            if h_is_pinned(ddir, sq) {
+                pinned_s = "true"
+            }
+            var corrupt_s str = "false"
+            var readable_s str = "true"
+            if is_corrupt {
+                corrupt_s = "true"
+                readable_s = "false"
+            }
+            var eid str = scope + ":" + doc_id + ":" + h_pad(sq, 5)
+            var row str = "{\"id\":\"" + eid + "\",\"seq\":" + sq.str() + ",\"doc\":\"" + doc_id + "\""
+            row = row + ",\"path\":\"" + h_jesc(epath) + "\",\"origin_path\":\"" + h_jesc(eorig) + "\""
+            row = row + ",\"at\":\"" + h_jesc(atv) + "\",\"len\":" + len_v.str() + ",\"slen\":" + slen.str()
+            row = row + ",\"sha\":\"" + h_jesc(shav) + "\",\"pinned\":" + pinned_s
+            row = row + ",\"corrupt\":" + corrupt_s + ",\"reason\":\"" + h_jesc(reason) + "\",\"readable\":" + readable_s + "}"
+            if rows != "" {
+                rows = rows + ","
+            }
+            rows = rows + row
+            count = count + 1
+        }
+        i = i - 1
+    }
+    var out str = "{\"enabled\":" + enabled_s
+    out = out + ",\"doc\":\"" + doc_id + "\",\"path\":\"" + h_jesc(norm) + "\""
+    out = out + ",\"origin_path\":\"" + h_jesc(origin_path) + "\",\"current_path\":\"" + h_jesc(current_path) + "\""
+    out = out + ",\"count\":" + count.str() + ",\"valid_count\":" + valid_count.str()
+    out = out + ",\"corrupt_count\":" + corrupt_count.str() + ",\"staged_count\":" + staged_count.str()
+    out = out + ",\"total_bytes\":" + total_bytes.str()
+    out = out + ",\"max_per_doc\":" + max_doc.str() + ",\"max_bytes\":" + max_b.str()
+    out = out + ",\"entries\":[" + rows + "]}"
+    return out
+}
+
+/// 读取指定历史版本的完整原始字节（仅在完整性复核通过后返回；损坏/未提交返回 ""）
+pub fn h_read(entry_id str) str {
+    var parts List<str> = h_parse_entry_id(entry_id)
+    if parts.len() != 3 {
+        return ""
+    }
+    var root str = h_root_of_scope(parts[0])
+    var doc_id str = parts[1]
+    var seq int = util.parse_int(parts[2])
+    var ddir str = root + "/" + doc_id
+    if h_verify_entry(ddir, doc_id, seq) != "ok" {
+        return ""
+    }
+    var out str = ""
+    var ok bool = true
+    try {
+        out = File.read_text(ddir + "/v" + h_pad(seq, 5) + ".body")
+    } catch (e) {
+        ok = false
+    }
+    if !ok {
+        return ""
+    }
+    return out
+}
+
+/// 标记/取消标记正在查看或恢复中的历史记录，保护其不被配额清理删除
+pub fn h_pin(entry_id str, pinned bool) str {
+    var parts List<str> = h_parse_entry_id(entry_id)
+    if parts.len() != 3 {
+        return "err:entry-id"
+    }
+    var root str = h_root_of_scope(parts[0])
+    var doc_id str = parts[1]
+    var seq int = util.parse_int(parts[2])
+    var ddir str = root + "/" + doc_id
+    if !fs.is_dir(ddir) {
+        return "err:nodir"
+    }
+    var mpath str = ddir + "/v" + h_pad(seq, 5) + ".meta"
+    if !File.exists(mpath) {
+        return "err:not-found"
+    }
+    var ppath str = ddir + "/p" + h_pad(seq, 5) + ".pin"
+    if pinned {
+        var ok bool = true
+        try {
+            File.write_text(ppath, "owner=auto-jade-history\nentry=" + entry_id + "\nat=" + h_now() + "\n")
+        } catch (e) {
+            ok = false
+        }
+        if !ok {
+            return "err:pin-write"
+        }
+        if !File.exists(ppath) {
+            return "err:pin-verify"
+        }
+        return "ok"
+    }
+    if File.exists(ppath) {
+        fs.delete(ppath)
+    }
+    return "ok"
+}
+
+// ---- 只读逐行差异比较（含标题章节上下文） ----
+
+fn h_is_heading(line str) bool {
+    var t str = line.trim()
+    if t.starts_with("# ") {
+        return true
+    }
+    if t.starts_with("## ") {
+        return true
+    }
+    if t.starts_with("### ") {
+        return true
+    }
+    if t.starts_with("#### ") {
+        return true
+    }
+    return false
+}
+
+fn h_split_lines(text str) List<str> {
+    var out List<str> = []
+    if text == "" {
+        return out
+    }
+    var raw = text.split("\n")
+    var i int = 0
+    while i < raw.len() {
+        var ln str = raw[i]
+        if ln.ends_with("\r") {
+            ln = ln.substr(0, ln.len() - 1)
+        }
+        out.push(ln)
+        i = i + 1
+    }
+    return out
+}
+
+fn h_append_unique_str(xs List<str>, item str) List<str> {
+    if item == "" {
+        return xs
+    }
+    var i int = 0
+    while i < xs.len() {
+        if xs[i] == item {
+            return xs
+        }
+        i = i + 1
+    }
+    xs.push(item)
+    return xs
+}
+
+fn h_diff_row_json(kind str, old_ln int, new_ln int, old_t str, new_t str, sec str) str {
+    var r str = "{\"kind\":\"" + kind + "\",\"old_ln\":" + old_ln.str() + ",\"new_ln\":" + new_ln.str()
+    r = r + ",\"old_text\":\"" + h_jesc(old_t) + "\",\"new_text\":\"" + h_jesc(new_t) + "\""
+    r = r + ",\"section\":\"" + h_jesc(sec) + "\"}"
+    return r
+}
+
+/// 比较历史版本与当前编辑区文本，返回只读双栏差异 JSON（含章节标题上下文）
+pub fn h_diff(entry_id str, current_text str) str {
+    var parts List<str> = h_parse_entry_id(entry_id)
+    if parts.len() != 3 {
+        return "{\"ok\":false,\"entry_id\":\"" + h_jesc(entry_id) + "\",\"error\":\"invalid-entry-id\",\"added\":0,\"removed\":0,\"same\":0,\"headings\":[],\"rows\":[]}"
+    }
+    var root str = h_root_of_scope(parts[0])
+    var doc_id str = parts[1]
+    var seq int = util.parse_int(parts[2])
+    var ddir str = root + "/" + doc_id
+    var chk str = h_verify_entry(ddir, doc_id, seq)
+    if chk != "ok" {
+        return "{\"ok\":false,\"entry_id\":\"" + h_jesc(entry_id) + "\",\"error\":\"" + h_jesc(chk) + "\",\"added\":0,\"removed\":0,\"same\":0,\"headings\":[],\"rows\":[]}"
+    }
+    var stem str = ddir + "/v" + h_pad(seq, 5)
+    var mtext str = File.read_text(stem + ".meta")
+    var old_text str = File.read_text(stem + ".body")
+    var atv str = h_meta_get(mtext, "at")
+    var epath str = h_meta_get(mtext, "path")
+    var slen int = util.parse_int(h_meta_get(mtext, "slen"))
+
+    var a List<str> = h_split_lines(old_text)
+    var b List<str> = h_split_lines(current_text)
+    var n int = a.len()
+    var m int = b.len()
+
+    // 操作序列：0=same, 1=del(a), 2=add(b)
+    var ops List<int> = []
+    var op_a List<int> = []
+    var op_b List<int> = []
+
+    // 剥离共同前缀与后缀以加速大文件对比
+    var pref int = 0
+    while pref < n {
+        if pref < m {
+            if a[pref] == b[pref] {
+                ops.push(0)
+                op_a.push(pref)
+                op_b.push(pref)
+                pref = pref + 1
+            } else {
+                break
+            }
+        } else {
+            break
+        }
+    }
+    var suf int = 0
+    while suf < (n - pref) {
+        if suf < (m - pref) {
+            if a[n - 1 - suf] == b[m - 1 - suf] {
+                suf = suf + 1
+            } else {
+                break
+            }
+        } else {
+            break
+        }
+    }
+
+    var n2 int = n - pref - suf
+    var m2 int = m - pref - suf
+
+    if n2 > 0 {
+        if m2 > 0 {
+            if n2 <= 220 {
+                if m2 <= 220 {
+                    // 标准 LCS DP（中小型文档精准最小差异）
+                    var stride int = m2 + 1
+                    var total int = (n2 + 1) * stride
+                    var dp List<int> = []
+                    var z int = 0
+                    while z < total {
+                        dp.push(0)
+                        z = z + 1
+                    }
+                    var i int = n2 - 1
+                    while i >= 0 {
+                        var j int = m2 - 1
+                        while j >= 0 {
+                            var idx int = i * stride + j
+                            if a[pref + i] == b[pref + j] {
+                                dp[idx] = dp[(i + 1) * stride + (j + 1)] + 1
+                            } else {
+                                var d1 int = dp[(i + 1) * stride + j]
+                                var d2 int = dp[i * stride + (j + 1)]
+                                if d1 >= d2 {
+                                    dp[idx] = d1
+                                } else {
+                                    dp[idx] = d2
+                                }
+                            }
+                            j = j - 1
+                        }
+                        i = i - 1
+                    }
+                    var ci int = 0
+                    var cj int = 0
+                    while ci < n2 {
+                        if cj < m2 {
+                            if a[pref + ci] == b[pref + cj] {
+                                ops.push(0)
+                                op_a.push(pref + ci)
+                                op_b.push(pref + cj)
+                                ci = ci + 1
+                                cj = cj + 1
+                            } else {
+                                if dp[(ci + 1) * stride + cj] >= dp[ci * stride + (cj + 1)] {
+                                    ops.push(1)
+                                    op_a.push(pref + ci)
+                                    op_b.push(-1)
+                                    ci = ci + 1
+                                } else {
+                                    ops.push(2)
+                                    op_a.push(-1)
+                                    op_b.push(pref + cj)
+                                    cj = cj + 1
+                                }
+                            }
+                        } else {
+                            ops.push(1)
+                            op_a.push(pref + ci)
+                            op_b.push(-1)
+                            ci = ci + 1
+                        }
+                    }
+                    while cj < m2 {
+                        ops.push(2)
+                        op_a.push(-1)
+                        op_b.push(pref + cj)
+                        cj = cj + 1
+                    }
+                } else {
+                    // 超大文档退化：逐行对比窗口
+                    var li int = 0
+                    while li < n2 {
+                        ops.push(1)
+                        op_a.push(pref + li)
+                        op_b.push(-1)
+                        li = li + 1
+                    }
+                    var lj int = 0
+                    while lj < m2 {
+                        ops.push(2)
+                        op_a.push(-1)
+                        op_b.push(pref + lj)
+                        lj = lj + 1
+                    }
+                }
+            } else {
+                var li2 int = 0
+                while li2 < n2 {
+                    ops.push(1)
+                    op_a.push(pref + li2)
+                    op_b.push(-1)
+                    li2 = li2 + 1
+                }
+                var lj2 int = 0
+                while lj2 < m2 {
+                    ops.push(2)
+                    op_a.push(-1)
+                    op_b.push(pref + lj2)
+                    lj2 = lj2 + 1
+                }
+            }
+        } else {
+            var di int = 0
+            while di < n2 {
+                ops.push(1)
+                op_a.push(pref + di)
+                op_b.push(-1)
+                di = di + 1
+            }
+        }
+    } else {
+        var aj int = 0
+        while aj < m2 {
+            ops.push(2)
+            op_a.push(-1)
+            op_b.push(pref + aj)
+            aj = aj + 1
+        }
+    }
+
+    // 拼回共同后缀
+    var si int = 0
+    while si < suf {
+        ops.push(0)
+        op_a.push(n - suf + si)
+        op_b.push(m - suf + si)
+        si = si + 1
+    }
+
+    // 装配并列双栏差异行并追踪章节标题上下文
+    var rows str = ""
+    var added int = 0
+    var removed int = 0
+    var same int = 0
+    var cur_sec str = ""
+    var changed_secs List<str> = []
+
+    var p int = 0
+    while p < ops.len() {
+        var op int = ops[p]
+        if op == 0 {
+            var ai int = op_a[p]
+            var bi int = op_b[p]
+            var line_s str = a[ai]
+            if h_is_heading(line_s) {
+                cur_sec = line_s.trim()
+            }
+            same = same + 1
+            if rows != "" {
+                rows = rows + ","
+            }
+            rows = rows + h_diff_row_json("same", ai + 1, bi + 1, line_s, b[bi], cur_sec)
+            p = p + 1
+        } else {
+            // 收集相邻的删除/新增块以对齐成双栏行
+            var dels List<int> = []
+            var adds List<int> = []
+            while p < ops.len() {
+                if ops[p] == 0 {
+                    break
+                }
+                if ops[p] == 1 {
+                    dels.push(op_a[p])
+                } else {
+                    adds.push(op_b[p])
+                }
+                p = p + 1
+            }
+            var pairs int = dels.len()
+            if adds.len() > pairs {
+                pairs = adds.len()
+            }
+            var q int = 0
+            while q < pairs {
+                var has_d bool = q < dels.len()
+                var has_a bool = q < adds.len()
+                var d_ln int = 0
+                var a_ln int = 0
+                var d_tx str = ""
+                var a_tx str = ""
+                if has_d {
+                    d_ln = dels[q] + 1
+                    d_tx = a[dels[q]]
+                    removed = removed + 1
+                    if h_is_heading(d_tx) {
+                        cur_sec = d_tx.trim()
+                    }
+                }
+                if has_a {
+                    a_ln = adds[q] + 1
+                    a_tx = b[adds[q]]
+                    added = added + 1
+                    if h_is_heading(a_tx) {
+                        cur_sec = a_tx.trim()
+                    }
+                }
+                changed_secs = h_append_unique_str(changed_secs, cur_sec)
+                var rk str = "mod"
+                if !has_a {
+                    rk = "del"
+                }
+                if !has_d {
+                    rk = "add"
+                }
+                if rows != "" {
+                    rows = rows + ","
+                }
+                rows = rows + h_diff_row_json(rk, d_ln, a_ln, d_tx, a_tx, cur_sec)
+                q = q + 1
+            }
+        }
+    }
+
+    var hjson str = ""
+    var hi int = 0
+    while hi < changed_secs.len() {
+        if hjson != "" {
+            hjson = hjson + ","
+        }
+        hjson = hjson + "\"" + h_jesc(changed_secs[hi]) + "\""
+        hi = hi + 1
+    }
+
+    var out str = "{\"ok\":true,\"entry_id\":\"" + h_jesc(entry_id) + "\""
+    out = out + ",\"at\":\"" + h_jesc(atv) + "\",\"path\":\"" + h_jesc(epath) + "\",\"slen\":" + slen.str()
+    out = out + ",\"added\":" + added.str() + ",\"removed\":" + removed.str() + ",\"same\":" + same.str()
+    out = out + ",\"headings\":[" + hjson + "],\"rows\":[" + rows + "]}"
+    return out
+}
+
+/// 显式执行配额清理与中断暂存回收（返回双库合并汇总 JSON）
+pub fn h_prune() str {
+    var wr str = h_wroot()
+    var xr str = h_xroot()
+    var r1 str = h_prune_root(wr, "", -1, true)
+    if xr == "" {
+        return r1
+    }
+    if xr == wr {
+        return r1
+    }
+    // 若库外历史根独立存在也一并清理
+    if fs.is_dir(xr) {
+        var r2 str = h_prune_root(xr, "", -1, true)
+        if r1.contains("\"ok\":false") {
+            return r1
+        }
+        if r2.contains("\"ok\":false") {
+            return r2
+        }
+    }
+    return r1
+}
+
+/// 只读扫描历史库整体状态与配置
+pub fn h_status() str {
+    var enabled_s str = "false"
+    if h_enabled() {
+        enabled_s = "true"
+    }
+    var wr str = h_wroot()
+    var xr str = h_xroot()
+    var roots List<str> = []
+    if wr != "" {
+        roots.push(wr)
+    }
+    if xr != "" {
+        if xr != wr {
+            roots.push(xr)
+        }
+    }
+    var total_entries int = 0
+    var valid_entries int = 0
+    var corrupt_entries int = 0
+    var staged_entries int = 0
+    var pinned_entries int = 0
+    var total_bytes int = 0
+    var ri int = 0
+    while ri < roots.len() {
+        var root str = roots[ri]
+        var ids List<str> = h_doc_ids_in(root)
+        var di int = 0
+        while di < ids.len() {
+            var id str = ids[di]
+            var ddir str = root + "/" + id
+            var seqs List<int> = h_entry_seqs(ddir)
+            var si int = 0
+            while si < seqs.len() {
+                var sq int = seqs[si]
+                var stem str = ddir + "/v" + h_pad(sq, 5)
+                var mt str = ""
+                var mok bool = true
+                try {
+                    mt = File.read_text(stem + ".meta")
+                } catch (e) {
+                    mok = false
+                }
+                var st str = ""
+                if mok {
+                    st = h_meta_get(mt, "status")
+                }
+                if st == "staged" {
+                    staged_entries = staged_entries + 1
+                } else {
+                    total_entries = total_entries + 1
+                    if h_verify_entry(ddir, id, sq) == "ok" {
+                        valid_entries = valid_entries + 1
+                    } else {
+                        corrupt_entries = corrupt_entries + 1
+                    }
+                    var bsz int = h_file_size(stem + ".body")
+                    if bsz > 0 {
+                        total_bytes = total_bytes + bsz
+                    }
+                    if h_is_pinned(ddir, sq) {
+                        pinned_entries = pinned_entries + 1
+                    }
+                }
+                si = si + 1
+            }
+            di = di + 1
+        }
+        ri = ri + 1
+    }
+    var out str = "{\"enabled\":" + enabled_s
+    out = out + ",\"max_per_doc\":" + h_max_per_doc().str()
+    out = out + ",\"max_bytes\":" + h_max_bytes().str()
+    out = out + ",\"root\":\"" + h_jesc(wr) + "\""
+    out = out + ",\"ext_root\":\"" + h_jesc(xr) + "\""
+    out = out + ",\"total_entries\":" + total_entries.str()
+    out = out + ",\"valid_entries\":" + valid_entries.str()
+    out = out + ",\"corrupt_entries\":" + corrupt_entries.str()
+    out = out + ",\"staged_entries\":" + staged_entries.str()
+    out = out + ",\"pinned_entries\":" + pinned_entries.str()
+    out = out + ",\"total_bytes\":" + total_bytes.str() + "}"
+    return out
+}

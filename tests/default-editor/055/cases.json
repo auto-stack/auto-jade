@@ -1,0 +1,44 @@
+{
+  "plan": "055",
+  "cases": [
+    {
+      "id": "055-v01-history-backend",
+      "plan": "055",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: A->B->C version history capture, duplicate C no-op, conflict & save-fail zero fake record, write-fail honesty (cancel vs explicit proceed), disable toggle without affecting save or draft recovery, rename preserves history identity, Save As starts fresh identity, cross-restart exact byte verification of A & B",
+      "track": "generated Rust backend (prebuilt binary, HTTP)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/055/v01-history-backend.test.mjs"],
+      "expected_assertions": 40,
+      "result_file": "tests/default-editor/055/.results/055-v01-history-backend.json"
+    },
+    {
+      "id": "055-v02-diff-restore-vue",
+      "plan": "055",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Vue Chromium History panel, pin & read-only side-by-side diff against dirty buffer with focus isolation & heading context, restore B to new copy tab leaving dirty tab & disk untouched, Save As on restored copy, external disk modification before Write-Back triggers PLAN-044 conflict protection",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/055/v02-diff-restore-vue.test.mjs"],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/055/.results/055-v02-diff-restore-vue.json"
+    },
+    {
+      "id": "055-v03-quota-corrupt-isolation",
+      "plan": "055",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: per-doc & global byte quota pruning after verifying new entry readable, pinned active-entry protection, corrupt entry diagnostic visibility, interrupted staged crash recovery, prune-fail honesty, foreign file safety, and byte-for-byte draft & source file isolation",
+      "track": "generated Rust backend (prebuilt binary, HTTP)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/055/v03-quota-corrupt-isolation.test.mjs"],
+      "expected_assertions": 35,
+      "result_file": "tests/default-editor/055/.results/055-v03-quota-corrupt-isolation.json"
+    }
+  ]
+}

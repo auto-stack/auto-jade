@@ -16,7 +16,7 @@
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
 use doc_format: strip_doc_ext
-use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig
+use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin
 
 // PLAN-044 envelope parser.  Backend envelopes are:
 //   status \n version \n note \n content   (content is raw and may contain \n)
@@ -524,6 +524,27 @@ store EditorStore {
         var export_name str = ""
         var export_body str = ""
         var export_count int = 0
+        // —— PLAN-055 本地版本历史面板、只读对比、写回确认与无历史保护警示。
+        // 历史状态与草稿恢复严格分域；点击历史项时加 pin 保护，关闭对比或切页时释放。----
+        var history_open bool = false
+        var history_enabled bool = true
+        var history_count int = 0
+        var history_max_per_doc int = 20
+        var history_bytes_label str = "0 B"
+        var history_diff_open bool = false
+        var history_selected_id str = ""
+        var history_selected_seq int = 0
+        var history_selected_at str = ""
+        var history_selected_path str = ""
+        var history_selected_size str = ""
+        var history_diff_error str = ""
+        var history_wb_confirm_open bool = false
+        var history_warn_open bool = false
+        var history_warn_uid int = 0
+        var history_warn_path str = ""
+        var history_warn_version str = ""
+        var history_warn_body str = ""
+        var history_warn_note str = ""
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -559,6 +580,11 @@ store EditorStore {
         SaveSeq(int), SaveSeqNext,
         SetStandalone(bool), SaveAs, SaveAsTo(str), SaveAsDialogOpen, SaveAsDialogClose,
         WebImportLoad(str, str), ExportCopy,
+        HistoryToggle, HistoryMetaSet(bool, int, int, str),
+        HistoryDiffOpen(str, int, str, str, str, str), HistoryDiffClose,
+        HistoryRestoreCopy(str, int, str),
+        HistoryWriteBackOpen, HistoryWriteBackCancel, HistoryWriteBackGo,
+        HistoryWarnCancel, HistoryWarnProceed,
     }
 
     on {
@@ -582,6 +608,15 @@ store EditorStore {
             .active_rev = .tabs[i].src_rev
             .active_ro = .tabs[i].src_ro
             .preview = false
+            .history_diff_open = false
+            .history_wb_confirm_open = false
+            if .history_selected_id != "" {
+                var prev_pin str = .history_selected_id
+                .history_selected_id = ""
+                try {
+                    history_pin(prev_pin, false).wait
+                } catch (e_hp) {}
+            }
             .src_show = true
         }
 
@@ -1590,7 +1625,11 @@ store EditorStore {
                                         .tabs[k].original_body = save_body
                                         .tabs[k].disk_version = newver
                                         .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
-                                        .save_note = status + ": " + save_path
+                                        if note.starts_with("history-warn:") {
+                                            .save_note = "已保存（" + note.substr(13, note.len() - 13) + "）"
+                                        } else {
+                                            .save_note = status + ": " + save_path
+                                        }
                                         console_log(status + ": " + save_path)
                                         if status == "saved" {
                                             if .tabs[k].recover_src_doc != "" {
@@ -1598,6 +1637,16 @@ store EditorStore {
                                             }
                                         }
                                     } else {
+                                        if status == "history-warn" {
+                                            .history_warn_open = true
+                                            .history_warn_uid = uid
+                                            .history_warn_path = save_path
+                                            .history_warn_version = save_version
+                                            .history_warn_body = save_body
+                                            .history_warn_note = note
+                                            .save_note = note
+                                            console_log("save-history-warn: " + save_path + " " + note)
+                                        } else {
                                         if status == "failed" {
                                             if for_quit == 0 {
                                                 .save_note = "save-failed: " + status + " " + note + " " + save_path
@@ -1633,6 +1682,7 @@ store EditorStore {
                                                 .save_note = status + ": " + save_path + " — " + note
                                                 console_log("save-conflict: " + status + " " + save_path)
                                             }
+                                        }
                                         }
                                     }
                                     // 投影同步：只有该实例仍是活动页才改写活动投影。
@@ -3607,6 +3657,323 @@ store EditorStore {
                 .active_title = strip_doc_ext(new_path)
             }
             console_log("renamed: " + old_path + " -> " + new_path)
+            .console = console_lines()
+        }
+
+        // ---- PLAN-055 本地版本历史面板、只读对比、恢复副本与写回原文件 ----
+
+        .HistoryToggle -> {
+            if .history_open {
+                .history_open = false
+                .history_diff_open = false
+                .history_wb_confirm_open = false
+                .src_show = !.preview
+                if .history_selected_id != "" {
+                    var prev_id str = .history_selected_id
+                    .history_selected_id = ""
+                    try {
+                        history_pin(prev_id, false).wait
+                    } catch (e) {}
+                }
+            } else {
+                .history_open = true
+            }
+        }
+
+        .HistoryMetaSet(enabled, count, max_per_doc, bytes_label) -> {
+            .history_enabled = enabled
+            .history_count = count
+            .history_max_per_doc = max_per_doc
+            .history_bytes_label = bytes_label
+        }
+
+        .HistoryDiffOpen(entry_id, seq, at_str, epath, size_label, err_msg) -> {
+            var old_id str = .history_selected_id
+            if old_id != "" {
+                if old_id != entry_id {
+                    try {
+                        history_pin(old_id, false).wait
+                    } catch (e1) {}
+                }
+            }
+            .history_selected_id = entry_id
+            .history_selected_seq = seq
+            .history_selected_at = at_str
+            .history_selected_path = epath
+            .history_selected_size = size_label
+            .history_diff_error = err_msg
+            .history_diff_open = true
+            .history_wb_confirm_open = false
+            .preview = false
+            // 焦点隔离：打开只读对比视图时隐藏主编辑控件，绝不误改当前脏缓冲
+            .src_show = false
+            if err_msg == "" {
+                try {
+                    history_pin(entry_id, true).wait
+                } catch (e2) {}
+            } else {
+                .save_note = "历史版本损坏诊断：" + err_msg
+            }
+            console_log("history-diff-open: " + entry_id)
+            .console = console_lines()
+        }
+
+        .HistoryDiffClose -> {
+            var old_id str = .history_selected_id
+            .history_diff_open = false
+            .history_wb_confirm_open = false
+            .history_selected_id = ""
+            .history_diff_error = ""
+            .src_show = !.preview
+            if old_id != "" {
+                try {
+                    history_pin(old_id, false).wait
+                } catch (e) {}
+            }
+            console_log("history-diff-close")
+            .console = console_lines()
+        }
+
+        /// 恢复为新副本（新标签）：逐字节读回历史版本并打开为独立未命名脏副本，
+        /// 绝不改动当前脏标签或磁盘原文件；副本可另存为新文件。
+        .HistoryRestoreCopy(entry_id, seq, src_path) -> {
+            if entry_id != "" {
+                if .history_diff_error == "" {
+                    var hist_body str = ""
+                    var rok bool = true
+                    try {
+                        hist_body = history_read(entry_id).wait
+                    } catch (er) {
+                        rok = false
+                    }
+                    if rok {
+                        .open_count = .open_count + 1
+                        var nm str = "history-copy-" + .open_count.str()
+                        var base_t str = strip_doc_ext(src_path)
+                        if base_t == "" {
+                            base_t = .active_title
+                        }
+                        if base_t == "" {
+                            base_t = "未命名"
+                        }
+                        .tab_seq = .tab_seq + 1
+                        .tabs.push({
+                            key: nm,
+                            path: "",
+                            title: base_t + "（历史副本 #" + seq.str() + "）",
+                            body: hist_body,
+                            original_body: "",
+                            disk_version: "",
+                            src_rev: 0,
+                            src_ro: "",
+                            dirty: hist_body != "",
+                            doc_id: "",
+                            draft_erev: 0,
+                            draft_state: "",
+                            draft_seq: 0,
+                            draft_conf: 0,
+                            recover_src_doc: "",
+                            recover_src_seq: 0,
+                            recover_src_erev: 0,
+                            tab_uid: .tab_seq,
+                            lc_review: false,
+                            import_name: file_basename(src_path),
+                        })
+                        .tab_count = .tabs.len()
+                        .history_diff_open = false
+                        .history_wb_confirm_open = false
+                        var old_pin str = .history_selected_id
+                        .history_selected_id = ""
+                        if old_pin != "" {
+                            try {
+                                history_pin(old_pin, false).wait
+                            } catch (ep) {}
+                        }
+                        store.TabActivate(.tab_count - 1)
+                        .save_note = "已恢复历史副本 #" + seq.str() + " 到新标签（原文档未改动）"
+                        console_log("history-restore-copy: " + entry_id + " -> " + nm)
+                    } else {
+                        .save_note = "历史副本恢复失败：读取历史版本未通过完整性校验"
+                        console_log("history-restore-copy-failed: " + entry_id)
+                    }
+                }
+            }
+            .console = console_lines()
+        }
+
+        .HistoryWriteBackOpen -> {
+            if .history_selected_id != "" {
+                if .history_diff_error == "" {
+                    .history_wb_confirm_open = true
+                }
+            }
+        }
+
+        .HistoryWriteBackCancel -> {
+            .history_wb_confirm_open = false
+            console_log("history-writeback-cancelled")
+            .console = console_lines()
+        }
+
+        /// 显式确认后写回原文件：强制走 PLAN-044 `write_source_versioned(replace)`
+        /// 并携带当前标签持有的磁盘 `disk_version`；若磁盘已被外部改写则直接触发
+        /// 044 冲突保护对话框，保留外部内容与当前脏页，绝不静默覆盖。
+        .HistoryWriteBackGo -> {
+            .history_wb_confirm_open = false
+            var eid str = .history_selected_id
+            var seq int = .history_selected_seq
+            if eid != "" {
+                if .history_diff_error == "" {
+                    var k int = -1
+                    var i int = 0
+                    while i < .tabs.len() {
+                        if .tabs[i].tab_uid == .active_uid {
+                            k = i
+                        }
+                        i = i + 1
+                    }
+                    if k >= 0 {
+                        var target_path str = .tabs[k].path
+                        var expected_ver str = .tabs[k].disk_version
+                        if target_path != "" {
+                            var hist_body str = ""
+                            var rok bool = true
+                            try {
+                                hist_body = history_read(eid).wait
+                            } catch (er) {
+                                rok = false
+                            }
+                            if rok {
+                                var raw str = ""
+                                try {
+                                    raw = write_source_versioned(target_path, expected_ver, hist_body, "replace").wait
+                                } catch (ew) {
+                                    raw = "failed\n\ntransport\n"
+                                }
+                                var pf = env_parse(raw)
+                                var status str = pf[0]
+                                var newver str = pf[1]
+                                var note str = pf[2]
+                                var disk_body str = pf[3]
+                                .save_result = status
+                                if status == "saved" {
+                                    .reload_nonce = .reload_nonce + 1
+                                    var nkey str = target_path + "#r" + .reload_nonce.str()
+                                    .tabs[k].body = hist_body
+                                    .tabs[k].original_body = hist_body
+                                    .tabs[k].disk_version = newver
+                                    .tabs[k].dirty = false
+                                    .tabs[k].key = nkey
+                                    .active_body = hist_body
+                                    .active_dirty = false
+                                    .active_key = nkey
+                                    .history_diff_open = false
+                                    .src_show = true
+                                    .history_selected_id = ""
+                                    try {
+                                        history_pin(eid, false).wait
+                                    } catch (ep) {}
+                                    .save_note = "已将历史版本 #" + seq.str() + " 写回原文件"
+                                    console_log("history-writeback-saved: " + eid + " -> " + target_path)
+                                } else {
+                                    if status == "no-change" {
+                                        .history_diff_open = false
+                                        .src_show = true
+                                        .history_selected_id = ""
+                                        try {
+                                            history_pin(eid, false).wait
+                                        } catch (ep2) {}
+                                        .save_note = "原文件内容已与历史版本 #" + seq.str() + " 一致"
+                                    } else {
+                                        if status == "history-warn" {
+                                            .history_warn_open = true
+                                            .history_warn_uid = .tabs[k].tab_uid
+                                            .history_warn_path = target_path
+                                            .history_warn_version = expected_ver
+                                            .history_warn_body = hist_body
+                                            .history_warn_note = note
+                                            .save_note = note
+                                        } else {
+                                            // 触发 PLAN-044 冲突保护：保留外部磁盘内容与原脏页
+                                            .conflict_open = true
+                                            .conflict_kind = status
+                                            .conflict_uid = .tabs[k].tab_uid
+                                            .conflict_path = target_path
+                                            .conflict_disk_version = newver
+                                            .conflict_disk_body = disk_body
+                                            .conflict_local_body = hist_body
+                                            .conflict_note = status + ": " + note + "（历史版本写回冲突，外部文件未覆盖）"
+                                            .conflict_recheck = false
+                                            .conflict_recheck_path = ""
+                                            .conflict_copy_path = target_path + ".copy"
+                                            .save_note = "写回原文件冲突（外部内容已保留）：" + target_path
+                                            console_log("history-writeback-conflict: " + status + " " + target_path)
+                                        }
+                                    }
+                                }
+                            } else {
+                                .save_note = "写回失败：历史版本读取未通过完整性校验"
+                            }
+                        }
+                    }
+                }
+            }
+            .console = console_lines()
+        }
+
+        .HistoryWarnCancel -> {
+            .history_warn_open = false
+            .save_result = "cancelled"
+            .save_note = "已取消保存（" + .history_warn_note + "）"
+            console_log("history-warn-cancelled: " + .history_warn_path)
+            .console = console_lines()
+        }
+
+        /// 用户明确确认在无历史保护情况下继续保存：走 replace-no-history，如实标注无历史保护
+        .HistoryWarnProceed -> {
+            .history_warn_open = false
+            var p str = .history_warn_path
+            var ver str = .history_warn_version
+            var body str = .history_warn_body
+            var uid int = .history_warn_uid
+            if p != "" {
+                var raw str = ""
+                try {
+                    raw = write_source_versioned(p, ver, body, "replace-no-history").wait
+                } catch (e) {
+                    raw = "failed\n\ntransport\n"
+                }
+                var pf = env_parse(raw)
+                var status str = pf[0]
+                var newver str = pf[1]
+                var note str = pf[2]
+                var disk_body str = pf[3]
+                .save_result = status
+                if status == "saved" {
+                    var k int = -1
+                    var i int = 0
+                    while i < .tabs.len() {
+                        if .tabs[i].tab_uid == uid {
+                            k = i
+                        }
+                        i = i + 1
+                    }
+                    if k >= 0 {
+                        .tabs[k].original_body = body
+                        .tabs[k].disk_version = newver
+                        .tabs[k].dirty = .tabs[k].body != .tabs[k].original_body
+                        if .active_uid == uid {
+                            .active_body = .tabs[k].body
+                            .active_dirty = .tabs[k].dirty
+                        }
+                    }
+                    .save_note = "已保存（本次无历史保护）"
+                    console_log("history-warn-proceed-saved: " + p)
+                } else {
+                    .save_note = "保存失败：" + status + " " + note
+                    console_log("history-warn-proceed-failed: " + status + " " + p)
+                }
+            }
             .console = console_lines()
         }
     }

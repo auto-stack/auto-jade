@@ -247,3 +247,26 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - 导出副本（`ExportCopy`）触发真实浏览器 Blob 下载，显式标记 `save_result="exported-copy"`
      与提示「导出副本（原路径未写回）」，**绝不**伪报「已保存」，不修改 `original_body`，
      不清 `dirty`，不触碰原磁盘文件。
+
+
+## 8. 历史版本只读比较、恢复副本与写回冲突保护（PLAN-055 · SD-02）
+
+> 状态：**已实现（T-02），待复审**。权威实现：`src/front/history_panel.at`、
+> `src/front/editor_store.at`（`HistoryToggle` / `HistoryDiffOpen` /
+> `HistoryDiffClose` / `HistoryRestoreCopy` / `HistoryWriteBackGo` /
+> `HistoryWarnCancel` / `HistoryWarnProceed`）、`src/front/app.at`
+> （`HISTORY` 右侧栏、只读双栏差异视图、写回确认层与无历史保护警示层）、
+> `src/front/status_bar.at`（`历史对比（只读）` 状态标记）。验证：
+> `tests/default-editor/055/`（`055-v02-diff-restore-vue`）。
+
+1. **右侧历史面板与诊断可见**：
+   - `HISTORY（本地版本历史）` 面板按时间倒序展示版本时间、路径、大小与配额统计；关闭历史时显式告知且不影响正常保存与草稿恢复；损坏条目以「损坏诊断」徽标和原因保留可见，点击后展示错误诊断，绝不静默隐藏或返回损坏字节。
+2. **只读双栏差异与焦点隔离**：
+   - 选中有效历史版本时通过 `history_pin` 锁定该条目免遭配额清理，并打开左右双栏只读差异视图（左栏历史副本、右栏当前工作区草稿/已保存文，附章节标题上下文与增删行标记），同时隐藏主 `code_editor`（`src_show = false`）以保证严格焦点隔离；关闭对比或切换标签时自动解除 pin 并恢复编辑区，原脏缓冲零改动。
+3. **恢复默认打开独立副本**：
+   - 「恢复为新副本 (新标签)」通过 `history_read` 逐字节取回历史版本，在全新未命名脏标签（`path == ""`、`original_body == ""`）中打开；当前脏标签与原磁盘文件均保持零改动；副本可经 PLAN-050「另存为…」排他新建并重新打开。
+4. **写回原文件强制确认并重走 044 版本校验**：
+   - 「写回原文件 (需版本校验)…」必须先经明确确认弹层，确认后携带当前标签持有的 `disk_version` 调用 PLAN-044 `write_source_versioned(path, expected_version, hist_body, "replace")`。
+   - 若磁盘文件期间被外部修改，后端返回 `conflict` 且宿主立即呈现 §5 冲突保护对话框，完整保留外部磁盘字节与当前脏标签缓冲，绝不静默覆盖。
+5. **历史写失败诚实警示**：
+   - 保存阶段若后端返回 `history-warn`（如历史目录不可写或超出配额），宿主打开「本次无历史保护」确认层，提供「取消保存」（磁盘与脏标不变）与「仍要保存（无历史保护）」（显式走 `replace-no-history` 并在状态栏如实标注无历史保护），绝不伪造已受保护回执。

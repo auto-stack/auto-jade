@@ -27,6 +27,7 @@ use wsys: create_dir_impl, create_document_impl, create_page_impl, daily_note_im
 use drafts: d_alloc, d_alloc_ext, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl, lc_preview_b_impl, lc_recover_impl, lc_raw_delete, lc_raw_delete_dir, lc_raw_linkify, lc_raw_move, lc_raw_move_dir, lc_raw_purge, lc_raw_rename, lc_raw_rename_dir, lc_raw_restore
 use versioned_save: read_source_versioned_impl, write_source_versioned_impl
+use history: h_diff, h_list, h_pin, h_prune, h_read, h_status
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -641,4 +642,49 @@ pub fn lc_impact_b(bundle str) str {
 #[api(method = "GET", path = "/api/lc_recover")]
 pub fn lc_recover() str {
     return lc_recover_impl()
+}
+
+// ---- 本地版本历史契约（PLAN-055；实现 src/back/history.at） ----
+// 独立于草稿库存储，仅消费 044 成功提交与 047 改名映射；返回全标量（JSON/原文）。
+
+/// 列出指定路径的本地版本历史（最新在前；损坏项保留诊断；暂存中断项不伪装有效）。
+/// POST /api/history_list
+#[api(method = "POST", path = "/api/history_list")]
+pub fn history_list(path str) str {
+    return h_list(path)
+}
+
+/// 读取指定历史版本的完整原始字节（完整性校验通过才返回；损坏/未提交返回 ""）。
+/// POST /api/history_read
+#[api(method = "POST", path = "/api/history_read")]
+pub fn history_read(entry_id str) str {
+    return h_read(entry_id)
+}
+
+/// 计算指定历史版本与当前编辑区文本的只读双栏差异（含章节标题上下文）。
+/// POST /api/history_diff
+#[api(method = "POST", path = "/api/history_diff")]
+pub fn history_diff(entry_id str, current_text str) str {
+    return h_diff(entry_id, current_text)
+}
+
+/// 标记/取消标记正在查看或恢复中的历史记录，保护其不被配额清理删除。
+/// POST /api/history_pin
+#[api(method = "POST", path = "/api/history_pin")]
+pub fn history_pin(entry_id str, pinned bool) str {
+    return h_pin(entry_id, pinned)
+}
+
+/// 执行配额清理与中断暂存回收（不删占用项/损坏项/异物，不触碰草稿与源文件）。
+/// POST /api/history_prune
+#[api(method = "POST", path = "/api/history_prune")]
+pub fn history_prune() str {
+    return h_prune()
+}
+
+/// 读取本地版本历史配置与全局存储统计（只读）。
+/// GET /api/history_status
+#[api(method = "GET", path = "/api/history_status")]
+pub fn history_status() str {
+    return h_status()
 }

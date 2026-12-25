@@ -1,11 +1,47 @@
-// back/versioned_save.at — PLAN-044 versioned source reads and atomic writes.
+// back/versioned_save.at — PLAN-044 versioned source reads and atomic writes,
+// extended by PLAN-055 with two-phase staged local version history capture.
 //
 // This module is the single backend entry for editor saves.  It resolves paths
 // through wsys and delegates the platform transaction to the a2r-std file
 // helpers (`fs.versioned_read` / `fs.versioned_write`).  The envelope format is
 // four fields: status \n version \n note \n content.
+//
+// PLAN-055 two-phase history protocol (mode == "replace"):
+//   1. Before replacing an existing file, verify version & content differ from
+//      the target on disk; if unchanged or conflicted, delegate straight to
+//      `fs.versioned_write` with zero history side effects.
+//   2. Stage the old file bytes in the isolated history store (`status=staged`).
+//      If history staging fails (write-fail / quota-fail / stage-crash), do NOT
+//      overwrite the file silently — return `history-warn` with explicit notice
+//      "本次无历史保护" so the caller can cancel or explicitly retry with
+//      `mode == "replace-no-history"`.
+//   3. Run `fs.versioned_write`.  Only after disk replacement succeeds
+//      (`status == "saved"`) publish the staged entry (`status=committed`) and
+//      verify readable before quota pruning.  On any save failure/conflict, abort
+//      the staged entry so zero bogus history record is ever published.
 
 use wsys: resolve_path
+use util
+use history: h_abort_stage, h_commit_stage, h_enabled, h_stage_before_save
+
+fn vs_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
 
 pub fn read_source_versioned_impl(path str) str {
     if path == "" {
@@ -18,10 +54,71 @@ pub fn write_source_versioned_impl(path str, expected_version str, body str, mod
     if path == "" {
         return "failed\n\nempty path\n"
     }
-    if mode != "create" {
-        if mode != "replace" {
-            return "failed\n\ninvalid mode\n"
+    var mode_ok bool = false
+    if mode == "create" {
+        mode_ok = true
+    }
+    if mode == "replace" {
+        mode_ok = true
+    }
+    if mode == "replace-no-history" {
+        mode_ok = true
+    }
+    if !mode_ok {
+        return "failed\n\ninvalid mode\n"
+    }
+    var full str = resolve_path(path)
+    // 明确跳过历史保护的继续保存（用户确认「无历史保护仍保存」后走此通道）
+    if mode == "replace-no-history" {
+        var raw_nh str = fs.versioned_write(full, expected_version, body, "replace")
+        var pf_nh List<str> = vs_split_env(raw_nh)
+        if pf_nh[0] == "saved" {
+            return "saved\n" + pf_nh[1] + "\nhistory-warn:本次无历史保护\n" + pf_nh[3]
+        }
+        return raw_nh
+    }
+    // 新建 / 另存为（mode=create）不继承旧历史、无旧内容可暂存
+    if mode == "create" {
+        return fs.versioned_write(full, expected_version, body, "create")
+    }
+    // mode == "replace": 检查是否启用历史且确实有版本匹配的内容变更
+    var staged_entry str = ""
+    if h_enabled() {
+        var pre_raw str = fs.versioned_read(full)
+        var pre List<str> = vs_split_env(pre_raw)
+        if pre[0] == "ok" {
+            if pre[1] == expected_version {
+                if pre[3] != body {
+                    var stg str = h_stage_before_save(path, pre[3], expected_version)
+                    if stg.starts_with("staged:") {
+                        staged_entry = stg.substr(7, stg.len() - 7)
+                    } else {
+                        if stg.starts_with("err:") {
+                            return "history-warn\n" + expected_version + "\n本次无历史保护：" + stg + "\n"
+                        }
+                    }
+                }
+            }
         }
     }
-    return fs.versioned_write(resolve_path(path), expected_version, body, mode)
+    var raw str = fs.versioned_write(full, expected_version, body, "replace")
+    var pf List<str> = vs_split_env(raw)
+    if pf[0] == "saved" {
+        if staged_entry != "" {
+            var cm str = h_commit_stage(staged_entry)
+            if cm.starts_with("ok:") {
+                return "saved\n" + pf[1] + "\nhistory:" + staged_entry + "\n" + pf[3]
+            }
+            if cm.starts_with("warn:") {
+                return "saved\n" + pf[1] + "\nhistory-warn:历史清理失败（" + cm + "）\n" + pf[3]
+            }
+            return "saved\n" + pf[1] + "\nhistory-warn:本次无历史保护（" + cm + "）\n" + pf[3]
+        }
+        return raw
+    }
+    // 磁盘保存未成功（冲突/失败/未知）：撤销暂存，绝不发布虚构历史
+    if staged_entry != "" {
+        h_abort_stage(staged_entry)
+    }
+    return raw
 }

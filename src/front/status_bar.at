@@ -36,6 +36,9 @@ widget StatusBar {
                     text status_fmt_tag(.store.active_path) { style: status_text }
                     text .store.active_path { style: status_alt }
                 }
+                if .store.history_diff_open {
+                    text "历史对比（只读）" { style: "text-[11px] text-sky-400" }
+                }
                 if .store.active_dirty {
                     text "未保存" { style: "text-[11px] text-amber-400" }
                 }

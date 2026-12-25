@@ -35,6 +35,7 @@ use util
 use ranges: Edit, Tok, no_edits, mention_edits, split_regions, regions_bad, scan_wiki, scan_md, linkify_edits, apply_edits, blen
 use document_catalog: doc_ext_of, doc_stem_of, cat_dir_of
 use xfer: xfer, recover_run
+use history: h_remap
 
 // ===== 共享面 =====
 
@@ -1612,6 +1613,7 @@ fn lc_execute(p Plan) str {
             var r2 str = xfer(old, new_rel, lc_sha_of(p0, old))
             if r2 == "" {
                 dmoves.push(mv)
+                h_remap(old, new_rel)
             } else {
                 if lenient {
                     errs.push("restore-rejected:" + old)

@@ -1,0 +1,35 @@
+// history_panel.at — 本地版本历史侧栏壳（PLAN-055 T-02；BacklinksPanel/TagsPanel 同构）。
+//
+// 本组件为面板头壳（标题/收起/版本配额统计）；版本列表与损坏诊断标记在 App 根视图右栏渲染，
+// 保持双轨（AV/Vue）与测试锚一致。
+
+use editor_store: EditorStore
+
+style history_meta = "text-[11px] text-muted-foreground"
+
+widget HistoryPanel {
+    msg { Toggle }
+
+    view {
+        col (style: "w-full shrink-0 border-b border-border bg-muted/30") {
+            row (style: "h-7 items-center gap-2 px-2 w-full") {
+                text "HISTORY（本地版本历史）" {
+                    style: "text-[11px] font-bold text-foreground"
+                }
+                button (text: "收起", variant: "text") {
+                    onclick: .Toggle
+                    style: "text-[11px] h-5 px-1 text-muted-foreground ml-auto"
+                }
+            }
+            row (style: "h-5 items-center px-2 pb-1 w-full") {
+                text "${.store.history_count} / ${.store.history_max_per_doc} 版本 · ${.store.history_bytes_label}" {
+                    style: history_meta
+                }
+            }
+        }
+    }
+
+    on {
+        .Toggle -> { store.HistoryToggle() }
+    }
+}

@@ -140,3 +140,27 @@ body="" 非空恒 dirty 需另存）；**空文副本不被 body==original 普�
    损坏末条、拒写、无数据目录）、`045-v02-store`/`045-v03-store`（宿主消费
    面）、`045-v02-av`/`045-v03-av`/`045-v02-vue`/`045-v03-vue`（真实进程崩溃
    后重启恢复）。未实测：macOS/Windows 的数据目录解析、多会话并发写同一库。
+
+
+## 6. 未保存草稿检查点与本地版本历史的独立保留边界（PLAN-055 · SD-01）
+
+> 状态：**已实现（T-01/T-03），待复审**。权威实现：`src/back/history.at`、
+> `src/back/versioned_save.at`（两阶段暂存提交）、`src/back/lifecycle.at`
+> （改名/移动来源映射 `h_remap`）、`src/back/api.at`（`history_list` /
+> `history_read` / `history_diff` / `history_pin` / `history_prune` /
+> `history_status`）。验证：`tests/default-editor/055/`（`055-v01-history-backend`、
+> `055-v03-quota-corrupt-isolation`）。
+
+1. **三域严格区分**：
+   - 编辑器撤销栈 = 内存中单次会话编辑历史；
+   - 未保存草稿检查点（`.auto-jade/drafts/v1/` 与 `<data>/drafts/x1/`）= 防止未保存正文因崩溃/关闭丢失，保存成功后按 §5 结算；
+   - 本地版本历史（`.auto-jade/history/v1/` 与 `<data>/history/v1/`，支持 `AUTO_JADE_HISTORY_DIR` 覆盖）= 持久化保存的既有磁盘版本快照，与草稿目录完全隔离。
+2. **两阶段暂存与发布**：
+   - `write_source_versioned(replace)` 替换磁盘前先验证版本与内容确有变更，再将旧文件原始字节暂存为 `v%05d.body` + `v%05d.meta`（`status=staged`、`owner=auto-jade-history`、字符数 `len`、字节数 `slen` 与 `SHA-256`）。
+   - 仅当磁盘原子替换返回 `saved` 后，复核暂存文件并改写为 `status=committed` 且读回验证通过，才正式发布为有效历史版本；无改动（`no-change`）、取消、冲突或磁盘写失败均回滚暂存且不产生虚构历史；崩溃遗留的 `status=staged` 记录绝不列为已提交版本，重启后可由 `history_prune` 回收。
+   - 首改保留原版，后续按内容逐字节去重；改名/移动通过 `h_remap` 继承同一历史身份（保留 `origin_path`、更新 `current_path`），另存为（`mode=create`）不混同旧身份。
+3. **可配置配额、占用保护与草稿零触碰**：
+   - 默认单文档上限 `20` 版（`AUTO_JADE_HISTORY_MAX_PER_DOC`）、全局上限 `512 MiB`（`AUTO_JADE_HISTORY_MAX_BYTES`）；支持关闭历史保留（`AUTO_JADE_HISTORY_ENABLED=0`），关闭不影响正常保存与草稿恢复。
+   - 仅在确认新提交记录可读后才按最旧优先淘汰；正在查看或恢复中的记录通过 `history_pin` 落 `p%05d.pin` 标记免于删除；清理只删除带 `owner=auto-jade-history` 标记且非损坏的自建历史条目，绝不删异物文件、绝不触碰 `.auto-jade/drafts/`、库外草稿库或用户源文件。
+   - 损坏条目（SHA-256 失配/截断/畸形元数据）保持诊断可见（`corrupt: true, reason: ...`），不致列表或清理崩溃，读取与对比拒绝返回损坏字节。
+   - 历史写入/配额/清理失败（支持 `AUTO_JADE_HISTORY_FAULT=write-fail|quota-fail|stage-crash|prune-fail` 注入）必须如实回报「本次无历史保护」或清理失败警告，提供取消或显式继续（`replace-no-history`），严禁伪造受保护回执。
