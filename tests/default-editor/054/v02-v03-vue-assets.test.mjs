@@ -152,7 +152,7 @@ try {
 
   // ---- 1. V-01: Preview dir_a/说明.md (red diagram, missing placeholder, remote zero-fetch) ----
   await openAndWait('dir_a/说明.md')
-  await page.getByRole('button', { name: '预览（只读）Ctrl+E' }).click()
+  await page.getByRole('button', { name: '只读预览 (Ctrl+E)' }).click()
   const imgA = page.locator('[data-image-state="loaded"] img.image-node__img').first()
   await imgA.waitFor({ state: 'visible', timeout: 5000 })
   const wrapA = page.locator('[data-image-state="loaded"]').first()
@@ -177,7 +177,7 @@ try {
 
   // ---- 2. V-01: Preview dir_b/说明.md (same filename ./assets/diagram.png -> distinct BLUE_PNG!) ----
   await openAndWait('dir_b/说明.md')
-  await page.getByRole('button', { name: '预览（只读）Ctrl+E' }).click()
+  await page.getByRole('button', { name: '只读预览 (Ctrl+E)' }).click()
   const imgB = page.locator('[data-image-state="loaded"] img.image-node__img').first()
   await imgB.waitFor({ state: 'visible', timeout: 5000 })
   const wrapB = page.locator('[data-image-state="loaded"]').first()
@@ -187,7 +187,7 @@ try {
 
   // ---- 3. V-02: Insert Attachment conflict dialog (cancel zero-write, unique rename, ordinary file, single-undo) ----
   await openAndWait('wiki/说明.md')
-  await page.getByRole('button', { name: '预览（只读）Ctrl+E' }).click()
+  await page.getByRole('button', { name: '只读预览 (Ctrl+E)' }).click()
   await page.locator('[data-image-state="loaded"]').first().waitFor({ state: 'visible', timeout: 5000 })
 
   // Trigger attachment insert with conflicting filename diagram.png (different bytes = BLUE_PNG)
