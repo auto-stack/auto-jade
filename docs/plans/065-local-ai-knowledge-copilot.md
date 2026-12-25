@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-065
-status: execution_done
+status: reviewed
 feature_name: 本地优先 AI 知识副驾驶（AutoAI aaid ACS 消费口 + 双栏 Diff 无损应用）
 author: [codex]
 created_at: 2026-12-26T00:55:00Z
-updated_at: 2026-12-26T01:45:00Z
+updated_at: 2026-12-26T01:55:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-064]
 affects: [auto-jade]
@@ -68,7 +68,7 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/ai_copilot.at` + `src/back/api.at`（`ai_status`、`ai_assist`、`aaid` canonical 协议、回环校验、1 跳邻域上下文与本地离线回退）。
 - [x] T-02（work · V-02/AC-02）实现 `src/front/ai_panel.at` + `scripts/ai-copilot-client.ts` + `src/front/bricks/ai-copilot-ape-contrib.json`（右栏 AI 副驾驶、透明上下文条、行级 Diff 审查卡、修订门禁与单步撤销应用）。
 - [x] T-03（work）补齐 `tests/default-editor/065/`、明暗截图与 SD-01/SD-02，确认 `--plan 065` 与 `--plan 063`/`064` 零回归。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-065-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-065-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-065`。
 
 ## 6. 复审记录
@@ -92,3 +92,5 @@ touched_goals:
   - **复跑验证**：
     - `AUTO_JADE_065_PORT=9657 AUTO_JADE_065_FRONT_PORT=6581 node scripts/editor-check.mjs --plan 065` → **2/2 PASS**（`065-v01` 57/57 in `1075 ms`；`065-v02` 32/32 in `4184 ms`）。
     - `node scripts/editor-check.mjs --plan 064` → **2/2 PASS**（`064-v01` 45/45 in `189 ms`；`064-v02` 37/37 in `5611 ms`）。
+- 2026-12-26 · `stage: review`（Round 2）· PLAN-065 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: 01df459` · `closed: F-01..F-03, O-01..O-03` · `next: merge` → [PLAN-065-review.md](../reviews/PLAN-065-review.md)：
+  - 独立复跑 `--plan 065`（**2/2 PASS**，89/89 断言：`1075 ms` / `4283 ms`）与 `--plan 064`（**2/2 PASS**，82/82 断言：`187 ms` / `5760 ms`）全绿（沿用 Round 1 `--plan 063` 2/2 PASS）；Round 2 独立对抗探针 **10/10 PASS**（严格 `GET`-only `aaid` 探测零 `POST`/零 Tokio panic、纯字符串 `content` 解析、挂起服务端 `2061 ms` 超时与 `TMPDIR` 零残留、软链/非 UTF-8 邻域彻底排除、切页与只读态拦截标签写回、引用 `title` 无粗体污染、切页 Diff 独立路径不匹配提示）；明暗截图复核 `+2 -2` Diff 干净无溢出；上游 5 仓、`vendor/themes` 与 `specs.json` 零改动，SD-01/SD-02 冻结一致，可移交 T-05 归档合入。
