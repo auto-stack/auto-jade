@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-061
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 出版能力消费口（publishing）、JadeEditor Brick 抽取与前端模块化
 author: [codex]
 created_at: 2026-12-25T20:55:00Z
-updated_at: 2026-12-25T22:05:00Z
+updated_at: 2026-12-25T22:10:00Z
 plan_revision: 1
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-060]
 affects: [auto-jade]
@@ -22,11 +23,11 @@ touched_goals:
 
 ## 0. 变更摘要
 
-**auto-jade 牵头（本计划先行落地 `auto-jade` 侧能力与契约，为后续 `auto-pub` 双向装配做好完整准备）。** 遵循 SD-6101 与 AutoOS ACS 体系（[契约](../specs/publishing-and-editor-brick.md)）：
+**auto-jade 牵头（本计划先行落地 `auto-jade` 侧能力与契约，为后续 `auto-pub` 双向装配做好完整准备）。** 遵循 SD-6101 与 AutoOS ACS 体系（[契约](../../specs/publishing-and-editor-brick.md)）：
 1. 在 `auto-jade` 落地 `publishing` Capability 消费口（`src/back/publishing.at` + `/api/pub_{status,export,handoff}` + 可嵌入 `PublishExport Brick` 界面 + APE 扩展贡献清单），支持自动发现已安装 `auto-pub` / 伴随出版提供方、带 `base_dir` 的内存脏快照只读出版导出（零改写源文档）、无提供方时优雅降级（保留原文副本导出与打印），以及「在 AutoPub 中深入精排」版本化交接；
 2. 抽取可被 `auto-pub` 复用的 **`JadeEditor Brick`**（独立模块与正式 Brick 描述符）及 **双向块 ID 定位接口（`RevealBlockId`）**，同步拆解 `app.at` 巨石文件中的新增/高频展示块（出版导出面板、独立纯函数助手与属性/命令渲染单元），保持 058/059/060 零回归。
 
-前置为 [060](archived/060-pkm-efficiency-workflow.md)。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-061)移交 `auto-pub` 侧联合装配。
+前置为 [060](060-pkm-efficiency-workflow.md)。交付后按[二期体验路线](../../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-061)移交 `auto-pub` 侧联合装配。
 
 ## 1. 目标
 
@@ -52,7 +53,7 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
 
 ### 界面设计图
 
-![PLAN-061 AutoJade 出版能力消费口（PublishExport Brick）与优雅降级设计图](attachments/designs/061-publishing-capability-and-brick.jpg)
+![PLAN-061 AutoJade 出版能力消费口（PublishExport Brick）与优雅降级设计图](../attachments/designs/061-publishing-capability-and-brick.jpg)
 
 ### 核心规格
 
@@ -101,7 +102,7 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）实现 `src/front/publish_panel.at`（`PublishExport Brick`）并接入菜单与 `Ctrl+Shift+P` 命令面板，覆盖已连接态与未安装优雅降级态。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03 · 复审修复 F-02 已闭环）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、4 张明暗视觉截图与 SD-01/SD-02。
 - [x] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-061-review.md`。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-061`。
+- [x] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-061`。
 
 ## 9. 复审记录
 
@@ -113,7 +114,7 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
     - 回归验证：`node scripts/editor-check.mjs --plan 060` → **3/3 PASS（71/71 断言）**（`2065 ms`/`2703 ms`/`1827 ms`）；`node scripts/editor-check.mjs --plan 059` → **3/3 PASS（83/83 断言）**（`3292 ms`/`4358 ms`/`513 ms`）。
     - 视觉截图（已逐张 `read_file` 人工审视通过）：`/home/zpm/autostack/plan-artifacts/plan-061/{v02-publish-brick-connected-dark.png,v02-publish-brick-connected-light.png,v02-publish-brick-fallback-dark.png,v03-editor-brick-block-pulse-dark.png}`。
   - 待后续阶段关口：T-04 (`review` / AC-04)、T-05 (`merge` / AC-05)。
-- 2026-12-25 · `stage: review` · PLAN-061 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: auto-jade@49b2765`（只读依赖 `auto-ui@4295f38a`, `auto-down@ec81459`, `auto-lang@38a98df708` 干净零改动） · `affected: T-01/AC-01 (F-01, F-03), T-03/AC-03 (F-02)` · `unaffected: T-02/AC-02` · `next: work` · 详单见 [PLAN-061-review.md](../reviews/PLAN-061-review.md)。复跑 `--plan 061` 3/3 PASS（`477 ms`/`8723 ms`/`3624 ms`）、`--plan 060` 3/3 PASS、`--plan 059` 3/3 PASS、4 张截图目视通过，但独立对抗探针复现 3 项阻断发现（F-01 `pub-service-bridge.mjs` 未校验路径/参数/格式且忽略 `base_dir`；F-02 块级富文本多行段落末尾 `^anchor` 定位返回 `block-not-found`；F-03 `pub_export_impl` 预建 `out_parent` 导致失败残留新建空目录且可能污染既有输出）。
+- 2026-12-25 · `stage: review` · PLAN-061 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: auto-jade@49b2765`（只读依赖 `auto-ui@4295f38a`, `auto-down@ec81459`, `auto-lang@38a98df708` 干净零改动） · `affected: T-01/AC-01 (F-01, F-03), T-03/AC-03 (F-02)` · `unaffected: T-02/AC-02` · `next: work` · 详单见 [PLAN-061-review.md](../../reviews/PLAN-061-review.md)。复跑 `--plan 061` 3/3 PASS（`477 ms`/`8723 ms`/`3624 ms`）、`--plan 060` 3/3 PASS、`--plan 059` 3/3 PASS、4 张截图目视通过，但独立对抗探针复现 3 项阻断发现（F-01 `pub-service-bridge.mjs` 未校验路径/参数/格式且忽略 `base_dir`；F-02 块级富文本多行段落末尾 `^anchor` 定位返回 `block-not-found`；F-03 `pub_export_impl` 预建 `out_parent` 导致失败残留新建空目录且可能污染既有输出）。
 - 2026-12-25 · `stage: work`（修复轮次 1 / Repair Cycle 1）· PLAN-061 r1 · `outcome: execution_done` · `worktree: /home/zpm/autostack/.wt/jade-061/auto-jade` (`branch: plan-061-dev`, `deps: auto-ui@4295f38a, auto-down@ec81459, auto-lang@38a98df708` 均只读零改动) · `closed: F-01, F-02, F-03`（`T-01/AC-01`, `T-03/AC-03`）：
   - **F-01（`scripts/pub-service-bridge.mjs`）**：新增 16 MiB 请求体上限（`413 payload-too-large`）、独立白名单校验 `template`/`paper`/`columns (1..3)`/`font_size (10pt..14pt)` 与拒绝 `-` 标志位、独立拦截 `source_file` / `out_path` 空值、`..` 穿越、`.ad`/`.md` 源文档后缀及同路径覆写；诚实校验 `format`，非 `pdf` 返回 `{ ok: false, error: "unsupported-format", reason: "pub-service-bridge 仅支持 PDF 输出" }` 不再误将 PDF 字节复制到 `.html`/`.svg`；支持只读暂存 `body.base_dir` 相对资源（软链/只读拷贝非点文件资源至隔离 `stageDir/src/`，零写入 `base_dir` 且 `finally` 清理）。已在 `061-v01` 新增直连桥接安全与格式/资源回归断言。
   - **F-02（`scripts/regen-vue.mjs`）**：`computeSourceBlocks` 补充 `endLine` 范围，`resolveBlockTarget` 计算 UTF-8 `byteStart`/`byteEnd` 并按行区间命中块；Block Rich Mode 中 `revealBlockId` 优先按 `.autodown-block-row` 的权威 `[data-byte-start, data-byte-end]` 区间匹配，使多行段落末尾 `^anchor`（如 `Line one\nLine two ^multi-para`）在块级富文本与源码模式下均精准定位与脉冲高亮；已在 `061-v03` 新增多行段落末尾 `^multi-para` 断言并重新运行 `scripts/regen-vue.mjs`。
@@ -121,7 +122,8 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
   - 验证实测（均 `wallMs <= 10000 ms`）：
     - `PATH="/usr/lib/chatgpt/resources:$PATH" CARGO_TARGET_DIR=/home/zpm/autostack/.wt/jade-061/target AUTO_JADE_061_PORT=9617 AUTO_JADE_061_FRONT_PORT=6181 node scripts/editor-check.mjs --plan 061` → **3/3 PASS（119/119 断言）**：`061-v01-publishing-capability-backend` 63/63 (`624 ms`)、`061-v02-publish-brick-and-fallback-vue` 21/21 (`6124 ms`)、`061-v03-editor-brick-and-block-sync-vue` 35/35 (`2716 ms`)。
   - 待复审关口：T-04 复核 F-01/F-02/F-03 后进入 T-05 合并归档。
-- 2026-12-25 · `stage: review`（Round 2 独立复审）· PLAN-061 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: auto-jade@cec49d4`（只读依赖 `auto-ui@4295f38a`, `auto-down@ec81459`, `auto-lang@38a98df708` 干净零改动） · `closed: F-01, F-02, F-03` · `verified: AC-01..AC-04` · `next: merge (T-05)` · 详单见 [PLAN-061-review.md](../reviews/PLAN-061-review.md)。复跑 `--plan 061` 3/3 PASS（119/119 断言：`614 ms`/`6189 ms`/`2839 ms`）与 14/14 项 Round 2 对抗探针全绿，SD-01/SD-02 规范冻结一致，无阻断发现。
+- 2026-12-25 · `stage: review`（Round 2 独立复审）· PLAN-061 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: auto-jade@cec49d4`（只读依赖 `auto-ui@4295f38a`, `auto-down@ec81459`, `auto-lang@38a98df708` 干净零改动） · `closed: F-01, F-02, F-03` · `verified: AC-01..AC-04` · `next: merge (T-05)` · 详单见 [PLAN-061-review.md](../../reviews/PLAN-061-review.md)。复跑 `--plan 061` 3/3 PASS（119/119 断言：`614 ms`/`6189 ms`/`2839 ms`）与 14/14 项 Round 2 对抗探针全绿，SD-01/SD-02 规范冻结一致，无阻断发现。
+- 2026-12-25 · `stage: merge` · PLAN-061 r1 · `outcome: delivered` · `status: archived` · `current_step: 5` · `total_steps: 5`。已无冲突变基并 fast-forward 合入 `auto-jade main` `4b96fc1`（只读依赖仓零改动，`--plan 061` 3/3 119/119 断言、`--plan 060` 3/3 71/71、`--plan 059` 3/3 83/83 与 14/14 Round 2 探针全绿）；规范增量 SD-01（`docs/specs/publishing-and-editor-brick.md`）、SD-02（`docs/specs/editor-host-capabilities.md` §1.16）、`docs/ARCHITECTURE.md` 与二期体验路线已同步更新；计划归档至 `docs/plans/archived/061-publishing-capability-and-editor-brick.md`，`.wt/jade-061` 与临时产物已清理。评审报告见 [PLAN-061-review.md](../../reviews/PLAN-061-review.md)。
 
 ## 10. 待澄清事项
 
