@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade 牵头。** 并发打开不重复，迟到回执不串页，重启可恢复最新已确认草稿。
 
-**第 3 批。** [043](043-source-editor-and-preview.md) 已交付，待 [044](044-versioned-atomic-save.md) 合入即可开始 T-01，与尚未完成的 [046](046-dual-format-workspace.md) 并行。T-04 前纳入 046 的正式提交，045 在 046 后、[047](../047-safe-workspace-mutations.md) 前合入。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-045)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
+**第 3 批。** [043](043-source-editor-and-preview.md) 已交付，待 [044](044-versioned-atomic-save.md) 合入即可开始 T-01，与尚未完成的 [046](046-dual-format-workspace.md) 并行。T-04 前纳入 046 的正式提交，045 在 046 后、[047](047-safe-workspace-mutations.md) 前合入。见[四批路线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-045)和[合并顺序与修改边界](../../analysis/2026-12-22-default-editor-roadmap.md#p0-integration)。
 
 ## 1. 目标
 

@@ -30,7 +30,7 @@
 | auto-web（`f5ea253`）/ auto-parser（`c72274c`） | 只读依赖 | 同回执 | 干净，零改动 |
 
 - 制备物身份：后端 `auto-lang/target/generated-consumers/78812506/debug/auto-jade-0fb0a84a-back`，mtime 12-25 12:37 晚于最晚 back 源 `lifecycle.at`（12:36:56），sha256 前缀 **`e1c554c9`** 与 work 回执逐字一致——本审与 work 用的是同一二进制；`lib/backend.mjs` 对早于 `src/back/*.at` 的二进制以具名 preparation failure（exit 3）拒绝，用例体内无编译路径。
-- 语义基线：PLAN-047 r2（`docs/plans/047-safe-workspace-mutations.md`）§5 设计、§6 验证表、§7 验收标准；§9 回执声明的三项偏差逐一核实（§6.3）。
+- 语义基线：PLAN-047 r2（`docs/plans/archived/047-safe-workspace-mutations.md`（评审时位于 `docs/plans/047-safe-workspace-mutations.md`））§5 设计、§6 验证表、§7 验收标准；§9 回执声明的三项偏差逐一核实（§6.3）。
 
 ## 3. 验收 → 证据映射
 
