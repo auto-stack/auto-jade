@@ -1,10 +1,10 @@
 ---
 plan_id: PLAN-058
-status: execution_done
+status: executing
 feature_name: 现代写作壳重塑与界面优雅度抛光
 author: [codex]
 created_at: 2026-12-25T17:58:00Z
-updated_at: 2026-12-25T18:28:00Z
+updated_at: 2026-12-25T18:38:00Z
 plan_revision: 1
 current_step: 3
 total_steps: 5
@@ -111,8 +111,8 @@ AutoUI 语义主题令牌（零改 `vendor/themes`）、Lucide 统一图标、Co
 拟用分支 `plan-058-dev`，隔离工作树 `/home/zpm/autostack/.wt/jade-058/<repo>`，测试端口 `9587`/`5881`。
 
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 重塑极简左侧 Ribbon、融合顶栏与 1px 拖拽分割线（移除 `- 240px +` 与树头调试词），统一 Lucide 图标与柔和过渡动效。
-- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 实现文件树与标签页右键上下文菜单（接入 047 安全门与焦点归还）。
-- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui + auto-jade 实现实时 `行:列` 光标桥、作家态状态栏（字数/字符数/阅读时长）、720px 舒适阅读行宽与排版设置弹层及独立持久化/回退，补齐 `tests/default-editor/058/` 与 SD-01/SD-02。
+- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 实现文件树与标签页右键上下文菜单（接入 047 安全门与焦点归还）。（审回重开：修复 F-01 非活动文件右键重命名现名与入链预览错误）
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui + auto-jade 实现实时 `行:列` 光标桥、作家态状态栏（字数/字符数/阅读时长）、720px 舒适阅读行宽与排版设置弹层及独立持久化/回退，补齐 `tests/default-editor/058/` 与 SD-01/SD-02。（审回重开：修复 F-02 Emoji 代理对双倍计数与 F-03 `056-v03` 已删选择器兼容）
 - [ ] T-04（review · 依赖 T-03 · AC-04）独立终审，复跑 `--plan 058`、截图核验与边界探针，出具 `docs/reviews/PLAN-058-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-058`。
 
@@ -129,6 +129,10 @@ AutoUI 语义主题令牌（零改 `vendor/themes`）、Lucide 统一图标、Co
     - `058-v04-native-unit`：4/4 断言，`8 ms`（`auto-ui-runtime` `plan058_*` 3 项单元测试全绿，另 `plan056_*` 全部保持通过）。
   - 视觉截图实证（已人工逐张核验）：`/home/zpm/autostack/plan-artifacts/plan-058/{v01-dark-1440x900-ribbon-sash.png,v01-light-1440x900.png,v02-context-menu-file-tree.png,v03-typography-popover-1440x900.png}`。
   - 待办门禁：T-04 独立终审、T-05 归档合入，以及原生 AV 桌面实机拖拽与物理 DPI 渲染（`--desktop-only`）。
+- 2026-12-25 · `stage: review` · PLAN-058 r1 · `review_scope: final` · `outcome: needs_fix` · `next: work`。
+  - 受审基线：`auto-jade@0a09ad39`（分支 `plan-058-dev`，基线 `a9e0cb8`）、`auto-ui@31cb8f9b`（分支 `plan-058-dev`，基线 `14f3b636`，仅改动 `workspace_layout.rs` 与 `vue.rs`）。
+  - 复跑结果：`--plan 058` 4/4 PASS（105/105 断言，均 ≤ 10s）、`auto-ui-runtime` `plan058_`/`plan056_` 7/7 PASS（0.74s）、4 张截图视觉核验通过、AC-01 与 SD-01/SD-02 达标。
+  - 阻断发现（重开 T-02/T-03，详见 [PLAN-058-review.md](../reviews/PLAN-058-review.md)）：`F-01`（AC-02：非活动文件右键「重命名」弹窗错显活动页现名与入链影响预览，且 `RenameGo` 成功未清 `rename_target`）、`F-02`（AC-03：`status_bar.at` 按 UTF-16 切片导致 Emoji 代理对双倍计数）、`F-03`（§0/AC-05：`tests/default-editor/056/v03-prefs-fallback-reset.test.mjs:158` 仍点击已删 `.jade-left-w-inc`）。
 
 ## 10. 待澄清事项
 
