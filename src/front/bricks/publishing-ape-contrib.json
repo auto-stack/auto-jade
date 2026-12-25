@@ -1,0 +1,41 @@
+{
+  "schema_version": "autoos.acs.ape-contrib/1",
+  "id": "auto-pub.publishing-contrib",
+  "name": "AutoPub Publishing Extension Contribution",
+  "version": "1.0.0",
+  "optional": true,
+  "capability": "publishing",
+  "protocol": "publishing.fpack/1",
+  "contributes": {
+    "commands": [
+      {
+        "id": "file.publish-export",
+        "title": "出版级导出 PDF / 模板…",
+        "menu": "file",
+        "palette": true
+      },
+      {
+        "id": "view.publish-handoff",
+        "title": "在 AutoPub 中深入精排",
+        "menu": "file",
+        "palette": true
+      }
+    ],
+    "panels": [
+      {
+        "id": "publish-export-brick",
+        "brick": "auto-jade.publish-export",
+        "presentation": "modal"
+      }
+    ]
+  },
+  "permissions": [
+    "document.read-snapshot",
+    "publishing.export"
+  ],
+  "forbidden_permissions": [
+    "document.write-direct",
+    "bypass.save-gate-044",
+    "workspace.arbitrary-write"
+  ]
+}

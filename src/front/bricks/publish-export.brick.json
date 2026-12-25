@@ -1,0 +1,38 @@
+{
+  "schema_version": "autoos.acs.brick/1",
+  "id": "auto-jade.publish-export",
+  "name": "PublishExport Brick",
+  "version": "1.0.0",
+  "consumes_capability": "publishing",
+  "protocol": "publishing.fpack/1",
+  "owner": "auto-jade",
+  "entry": "src/front/publish_panel.at",
+  "lazy_discovery": true,
+  "cold_start_allowed": false,
+  "read_only_snapshot": true,
+  "endpoints": [
+    { "method": "GET", "path": "/api/pub_status", "read_only": true },
+    { "method": "POST", "path": "/api/pub_export", "read_only_source": true },
+    { "method": "POST", "path": "/api/pub_handoff", "read_only": true }
+  ],
+  "templates": ["academic", "office_book", "press_book", "news", "lecture"],
+  "papers": ["a4", "a5", "iso-b5", "us-letter"],
+  "columns_range": [1, 3],
+  "font_sizes": ["10pt", "11pt", "12pt", "13pt", "14pt"],
+  "formats": ["pdf", "html", "svg"],
+  "fallback_contract": {
+    "when_unavailable": "graceful-degrade",
+    "disables_remote_export": true,
+    "fallback_actions": [
+      { "id": "file.export-copy", "label": "导出原文副本" },
+      { "id": "window.print", "label": "打印预览" }
+    ]
+  },
+  "safety_invariants": [
+    "never-modify-source-document",
+    "reject-path-traversal",
+    "reject-source-extension-overwrite",
+    "verify-output-nonempty-and-sha256",
+    "zero-partial-files-on-failure"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "schema_version": "autoos.acs.brick/1",
+  "id": "auto-jade.jade-editor",
+  "name": "JadeEditor Brick",
+  "version": "1.0.0",
+  "protocol": "jade-editor.brick/1",
+  "owner": "auto-jade",
+  "delivery_mode": "build-time-shared-brick",
+  "entry": "src/front/jade_editor_brick.at",
+  "runtime_bridge": "window.__autoJadeEditorBrick",
+  "description": "Embeddable lossless source and block-rich Markdown/AutoDown editor brick with bidirectional block-ID reveal and host-isolated focus, draft, and save sessions.",
+  "props": [
+    { "name": "doc_key", "type": "str", "required": true, "description": "Unique document instance key owned by the host" },
+    { "name": "source_text", "type": "str", "required": true, "description": "Raw UTF-8 source buffer (preserves BOM, frontmatter, CRLF)" },
+    { "name": "doc_rev", "type": "int", "required": true, "description": "Monotonic host document revision" },
+    { "name": "format", "type": "ad|md", "required": true, "description": "Document syntax dialect" },
+    { "name": "mode", "type": "source|rich|read|preview", "default": "source", "description": "Active editing/reading surface mode" },
+    { "name": "can_edit", "type": "bool", "default": true, "description": "Whether mutations are permitted" },
+    { "name": "readable_width", "type": "bool", "default": true, "description": "720px comfortable reading column constraint" },
+    { "name": "dark_mode", "type": "bool", "default": true, "description": "Semantic theme polarity" },
+    { "name": "highlight_block_id", "type": "str", "default": "", "description": "Optional block ID currently highlighted via RevealBlockId" }
+  ],
+  "events": [
+    { "name": "on_source_edit", "payload": ["source_text:str"], "description": "Full raw source update from CodeMirror 6 source mode" },
+    { "name": "on_rich_patch", "payload": ["doc_uid:int", "doc_key:str", "doc_rev:int", "byte_start:int", "byte_end:int", "insert_text:str"], "description": "Lossless UTF-8 byte-range SrcPatch from block-rich mode (PLAN-052/059)" },
+    { "name": "on_rich_fallback", "payload": ["reason:str", "line:int", "byte_start:int", "byte_end:int", "pending_text:str"], "description": "Protected-syntax fallback notice without mutating source" },
+    { "name": "on_cursor_change", "payload": ["line:int", "col:int"], "description": "1-based real-time caret position" },
+    { "name": "on_block_focus", "payload": ["block_id:str", "byte_start:int", "byte_end:int"], "description": "Focused block identity for preview synchronization" },
+    { "name": "on_save_request", "payload": [], "description": "Host save request routed to PLAN-044 expected_version save gate" }
+  ],
+  "commands": [
+    { "name": "reveal_range", "args": ["start:int", "end:int"], "mutates_doc": false },
+    { "name": "reveal_block_id", "args": ["block_id:str"], "mutates_doc": false, "visual_feedback": ".jade-block-pulse (1500ms)" },
+    { "name": "set_mode", "args": ["mode:source|rich|read|preview"], "mutates_doc": false },
+    { "name": "undo", "args": [], "mutates_doc": true },
+    { "name": "redo", "args": [], "mutates_doc": true },
+    { "name": "focus", "args": [], "mutates_doc": false }
+  ],
+  "host_isolation": {
+    "owns_disk_storage": false,
+    "owns_vault_sidebar": false,
+    "owns_global_backlink_index": false,
+    "focus_scoped_per_host": true,
+    "draft_scoped_per_host": true,
+    "save_gate": "PLAN-044 expected_version",
+    "unmount_side_effects": "none"
+  }
+}

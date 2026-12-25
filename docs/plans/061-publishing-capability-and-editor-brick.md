@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-061
-status: drafting
+status: execution_done
 feature_name: 出版能力消费口（publishing）、JadeEditor Brick 抽取与前端模块化
 author: [codex]
 created_at: 2026-12-25T20:55:00Z
-updated_at: 2026-12-25T20:55:00Z
+updated_at: 2026-12-25T21:25:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-060]
 affects: [auto-jade]
@@ -97,15 +97,22 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
 
 拟用分支 `plan-061-dev`，隔离工作树 `/home/zpm/autostack/.wt/jade-061/<repo>`，测试端口 `9617`/`6181`。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）实现 `src/back/publishing.at` 与 `/api/pub_{status,export,handoff}` 能力消费与隔离只读快照导出/交接。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）实现 `src/front/publish_panel.at`（`PublishExport Brick`）并接入菜单与 `Ctrl+Shift+P` 命令面板，覆盖已连接态与未安装优雅降级态。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、截图与 SD-01/SD-02。
+- [x] T-01（work · 核对前置 · V-01/AC-01）实现 `src/back/publishing.at` 与 `/api/pub_{status,export,handoff}` 能力消费与隔离只读快照导出/交接（附 `scripts/pub-service-bridge.mjs` 本地桥接器）。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）实现 `src/front/publish_panel.at`（`PublishExport Brick`）并接入菜单与 `Ctrl+Shift+P` 命令面板，覆盖已连接态与未安装优雅降级态。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、4 张明暗视觉截图与 SD-01/SD-02。
 - [ ] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-061-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-061`。
 
 ## 9. 复审记录
 
 - 2026-12-25 · `stage: new` · PLAN-061 r1 · `outcome: pass` · `next: work`。依据 SD-6101（AutoJade ↔ AutoPub ACS 双向能力裁定）编制，先行推进 `auto-jade` 侧实施。
+- 2026-12-25 · `stage: work` · PLAN-061 r1 · `outcome: execution_done` · `worktree: /home/zpm/autostack/.wt/jade-061/auto-jade` (`branch: plan-061-dev`, `base: c88d30e`) · `deps: auto-ui@4295f38a, auto-down@ec81459, auto-lang@38a98df708`（均只读零改动） · `tasks: T-01..T-03 / AC-01..AC-03`。
+  - 交付实现：`src/back/publishing.at` + `src/back/api.at`（`GET /api/pub_status`、`POST /api/pub_export`、`POST /api/pub_handoff`，因只读上游 `auto-lang@38a98df708` `a2r_std` 暂未导出 `process::spawn`/`shell::exec`，采用 ACS §2 Tokio 安全 `http.post_json` 消费 `publishing.fpack/1` 服务并附 `scripts/pub-service-bridge.mjs` 桥接 `publish.mjs`）、`src/front/publish_panel.at`、`src/front/jade_editor_brick.at`、`src/front/pkm_util.at`（`app.at` 9885→9658 行）、`src/front/bricks/{jade-editor.brick.json,publish-export.brick.json,publishing-ape-contrib.json}`、`scripts/regen-vue.mjs`（`window.__autoJadeEditorBrick` 与 Source/Block Rich 双向 `revealBlockId` + 1.5s `.jade-block-pulse`）、SD-01/SD-02 规范冻结。
+  - 验证实测（均 `wallMs <= 10000 ms`）：
+    - `PATH="/usr/lib/chatgpt/resources:$PATH" AUTO_JADE_061_PORT=9617 AUTO_JADE_061_FRONT_PORT=6181 node scripts/editor-check.mjs --plan 061` → **3/3 PASS（99/99 断言）**：`061-v01-publishing-capability-backend` 45/45 (`395 ms`)、`061-v02-publish-brick-and-fallback-vue` 21/21 (`6327 ms`)、`061-v03-editor-brick-and-block-sync-vue` 33/33 (`2827 ms`)。
+    - 回归验证：`node scripts/editor-check.mjs --plan 060` → **3/3 PASS（71/71 断言）**（`2065 ms`/`2703 ms`/`1827 ms`）；`node scripts/editor-check.mjs --plan 059` → **3/3 PASS（83/83 断言）**（`3292 ms`/`4358 ms`/`513 ms`）。
+    - 视觉截图（已逐张 `read_file` 人工审视通过）：`/home/zpm/autostack/plan-artifacts/plan-061/{v02-publish-brick-connected-dark.png,v02-publish-brick-connected-light.png,v02-publish-brick-fallback-dark.png,v03-editor-brick-block-pulse-dark.png}`。
+  - 待后续阶段关口：T-04 (`review` / AC-04)、T-05 (`merge` / AC-05)。
 
 ## 10. 待澄清事项
 

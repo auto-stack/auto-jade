@@ -1,6 +1,6 @@
 # AutoJade ↔ AutoPub 双向能力契约（`publishing` Capability 与 `JadeEditor Brick`）
 
-> 2026-12-25 · 遵循 [AutoOS ACS 设计 11](../../../auto-os/docs/design/11-autoos-capability-system.md) 与 [AutoDown 出版设计 10](../../../auto-down/docs/designs/10-autodown-publishing.md) / [出版规范](../../../auto-down/docs/specs/publishing.md)。
+> 2026-12-25 · **状态：已实现（PLAN-061 SD-01 冻结，待独立终审）** · 遵循 [AutoOS ACS 设计 11](../../../auto-os/docs/design/11-autoos-capability-system.md) 与 [AutoDown 出版设计 10](../../../auto-down/docs/designs/10-autodown-publishing.md) / [出版规范](../../../auto-down/docs/specs/publishing.md)。
 > 本规范定义 `auto-jade` 与 `auto-pub` 保持两个独立主应用前提下的**双向能力互供边界、数据权威、优雅降级与 Brick / APE 交付形态**。
 
 ---
@@ -91,3 +91,19 @@
 | **输出 Events** | `on_source_edit`, `on_rich_patch`, `on_rich_fallback`, `on_cursor_change(line, col)`, `on_block_focus(block_id, byte_start, byte_end)`, `on_save_request` | 块级编辑严格输出 UTF-8 字节区间 `SrcPatch`（PLAN-052/059），零整文重序列化 |
 | **命令接口** | `reveal_range(start, end)`, `reveal_block_id(block_id)`, `undo()`, `redo()`, `focus()` | `reveal_block_id` 对接 `auto-pub` PLAN-085 分页预览点击回跳，精确滚动并柔和脉冲高亮目标块，零改写原文 |
 | **宿主隔离** | 焦点、未提交草稿、保存链、快捷键作用域按宿主实例隔离 | 遵循 ACS §3 原则：关闭或卸载 Brick 仅解绑视图，不影响宿主数据 |
+
+---
+
+## 4. PLAN-061 落地实现与已知边界（SD-01 冻结）
+
+- **后端消费口（`src/back/publishing.at` + `src/back/api.at`）**：
+  - `GET /api/pub_status`（纯读、零写盘、不入冷启动）：按序探测 `AUTO_JADE_PUB_PROVIDER` / `AUTO_JADE_PUB_URL`（支持 `none`/`disabled` 显式禁用、本地 `http://127.0.0.1:<port>` `publishing.fpack/1` 服务探测及伴随原型 `publish.mjs` 识别）。
+  - `POST /api/pub_export`（严格前置校验 + 隔离临时目录只读快照）：未保存脏稿（含 CRLF）仅写入 `<tmp>/jade-pub-<ts>-<rev>/input.<ext>`，透传 `base_dir`、导出后无条件清理临时快照目录；校验输出非空与真实磁盘 SHA-256；参数非法、路径穿越 `..`、覆盖 `.ad`/`.md` 源文件或提供方失败时零残留且源文档逐字节不动。
+  - `POST /api/pub_handoff`（纯读）：返回 `action: "open-in-autopub"`、`doc_path`、`base_dir`、`doc_rev`、`dirty`、`expected_version` 与 `conflict_guard: "PLAN-044 expected_version required for writeback"`。
+  - 伴随 CLI 桥接器：`scripts/pub-service-bridge.mjs` 将 `auto-down/autodown/prototypes/publishing/host/publish.mjs` 暴露为标准本地 `publishing.fpack/1` HTTP 服务。
+- **前端 Brick 与模块化**：
+  - `src/front/publish_panel.at`（`PublishExport Brick`）、`src/front/jade_editor_brick.at`（`JadeEditor Brick` 定位指示条与契约辅助）、`src/front/pkm_util.at`（自 `app.at` 拆出的 24 个纯函数模块，`app.at` 行数由 9885 降至 9658）、`src/front/bricks/{jade-editor.brick.json,publish-export.brick.json,publishing-ape-contrib.json}`。
+  - Vue 运行期桥接在 `window.__autoJadeEditorBrick` 暴露 `getContract()`、`getSnapshot()`、`revealBlockId(blockId)`、`setMode(mode)` 与 `focus()`；`revealBlockId` 在源码模式（CodeMirror 6 `revealRange` + rAF 行脉冲）与块级富文本模式（`.autodown-block-row` / `data-block-id` / `^anchor` 定位 + `.jade-block-pulse` 1.5s 脉冲）下均做到**零改写正文、零修订递增、零写盘**。
+- **已知上游边界（如实记录）**：
+  - 上游 `auto-lang`（`38a98df708`）的 `auto_host_runtime::a2r_std` 尚未向 `api: "rust"` 伴生模块导出 `process::spawn` / `shell::exec`，因此 `src/back/publishing.at` 严格通过 Tokio 安全的 `http.post_json` 对接 `publishing.fpack/1` 本地服务（完全对齐 AutoOS ACS §2 OS Service 形态）；检测到本地 CLI 脚本但未运行桥接服务时，`GET /api/pub_status` 如实报告 `available: false` 与 `scripts/pub-service-bridge.mjs` 启用提示，绝不伪报可用。
+  - `auto-pub` 主应用仓库侧的正式 `publishing-service` 注册与 `JadeEditor Brick` 宿主挂载按路线图移交 `auto-pub` 后续计划联合验收。

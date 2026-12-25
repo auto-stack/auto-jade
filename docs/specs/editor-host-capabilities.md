@@ -239,6 +239,20 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在无头环境完成 `auto-ui-tools` 单元测试（1/1）、无头 Chromium 全链（3 案 71/71 断言 + 6 张 Dark/Light 视觉截图）与 PLAN-058 回归（4 案 112/112 断言）；原生 AV 桌面窗口实机交互与图谱/Canvas/多 Vault 切换留待后续批次。
 
+### 1.16 出版能力消费口（`publishing.fpack/1`）、优雅降级与 `JadeEditor Brick` 双向块定位（PLAN-061 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/publishing.at` + `src/back/api.at`、`src/front/{publish_panel,jade_editor_brick,pkm_util,editor_store,app}.at`、`src/front/bricks/*.json`、`scripts/{regen-vue,pub-service-bridge}.mjs`。
+> 证据：`tests/default-editor/061/`（`node scripts/editor-check.mjs --plan 061`，3 案 99/99 断言，全案 `wallMs <= 6.4s`）、PLAN-060 回归（3 案 71/71）、PLAN-059 回归（3 案 83/83）及视觉截图 `/home/zpm/autostack/plan-artifacts/plan-061/`。
+
+| 能力 | Vue 轨（`PublishPanel` / `JadeEditorBrickBar` / `vm-natives.ts`） | 生成 Rust 后端（`src/back/publishing.at`） | 约束 |
+| --- | --- | --- | --- |
+| 出版能力按需发现与优雅降级 | `文件 → 出版级导出…` 与 `Ctrl+Shift+P` 唤起 `.jade-publish-dialog` 时惰性请求 `GET /api/pub_status`（冷启动零请求）；已连接态显示绿色胶囊与 5 类模板卡片及纸张/栏数/字号/格式控件；不可用态显示琥珀色降级卡、真实禁用「开始出版导出」钮并在面板内提供「导出原文副本」（`ExportCopy`）与「打印预览」（`window.print()`）；`Escape` 关闭并归还 `.cm-content` 焦点 | `GET /api/pub_status` 纯读探测 `AUTO_JADE_PUB_PROVIDER` / `AUTO_JADE_PUB_URL`（Tokio 安全 `http.post_json` 探活）与本地伴随路径，绝不伪报可用、零写盘 | 不入冷启动路径；不可用态零崩溃、零写盘 |
+| 脏快照只读出版导出与精排交接 | 导出直接传活动内存缓冲 `active_body`（支持未保存脏稿），展示产物路径/字节数/SHA-256 回执或错误诊断；「在 AutoPub 中深入精排」展示 `publishing.fpack/1` 交接载荷与 `PLAN-044 expected_version` 护栏 | `POST /api/pub_export` 先校验提供方/模板/纸张/栏数/字号/格式与输出路径（拒 `..` 穿越、拒覆盖 `.ad`/`.md` 源文件），再写隔离临时快照目录、调用服务、无条件删临时目录并核验非空与真实 SHA-256；失败删半成品；`POST /api/pub_handoff` 纯读计算 `base_dir` 与冲突守卫 | 源文档磁盘字节 100% 恒等；失败与越界零残留 |
+| `JadeEditor Brick` 契约与双向 `RevealBlockId` | 交付 `src/front/bricks/{jade-editor.brick.json,publish-export.brick.json,publishing-ape-contrib.json}`（APE 权限最小集 `document.read-snapshot` + `publishing.export`）并拆出 `pkm_util.at`（`app.at` 9885→9658 行）；`window.__autoJadeEditorBrick` 暴露 `getContract`/`getSnapshot`/`revealBlockId`/`setMode`/`focus`，`revealBlockId` 在源码与块级富文本模式下真实滚入视口并触发 1.5s `.jade-block-pulse` 脉冲与 `JadeEditorBrickBar` 提示条 | 零后端写请求 | 双向定位零改写正文、零 `active_rev` 递增、零写盘 |
+
+**已知未覆盖限制（如实保留）**：
+- `auto-lang`（`38a98df708`）的 `auto_host_runtime::a2r_std` 暂未导出 `process::spawn` / `shell::exec`，本地 CLI 原型需通过随仓 `scripts/pub-service-bridge.mjs` 暴露为 `publishing.fpack/1` 本地服务；原生 AV 桌面窗口交互与 `auto-pub` 主应用仓库侧宿主挂载留待后续联调。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

@@ -16,7 +16,8 @@
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
 use doc_format: strip_doc_ext
-use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin, asset_inspect_target, asset_insert, asset_save_as_preview, asset_save_as_apply, layout_prefs_get, layout_prefs_set, typography_prefs_set, layout_prefs_reset
+use pkm_util: pub_suggest_out_path, pub_replace_ext
+use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin, asset_inspect_target, asset_insert, asset_save_as_preview, asset_save_as_apply, layout_prefs_get, layout_prefs_set, typography_prefs_set, layout_prefs_reset, pub_status, pub_export, pub_handoff
 
 // PLAN-054: lightweight scalar JSON field extractors (store-safe on both VM & Vue).
 fn jget_str(raw str, key str) str {
@@ -902,6 +903,31 @@ store EditorStore {
         var typo_line_height_x100 int = 175
         var typo_font_family str = "sans"
         var typo_popover_open bool = false
+        // —— PLAN-061: PublishExport Brick (`publishing.fpack/1`) & JadeEditor Brick Reveal ——
+        var pub_open bool = false
+        var pub_loading bool = false
+        var pub_available bool = false
+        var pub_provider_id str = ""
+        var pub_provider_version str = ""
+        var pub_provider_path str = ""
+        var pub_reason str = ""
+        var pub_template str = "office_book"
+        var pub_paper str = "a4"
+        var pub_columns int = 1
+        var pub_font_size str = "11pt"
+        var pub_format str = "pdf"
+        var pub_out_path str = "export/document.pdf"
+        var pub_exporting bool = false
+        var pub_result_ok bool = false
+        var pub_result_path str = ""
+        var pub_result_bytes int = 0
+        var pub_result_sha str = ""
+        var pub_result_ms int = 0
+        var pub_error str = ""
+        var pub_handoff_note str = ""
+        var pub_handoff_json str = ""
+        var brick_reveal_block_id str = ""
+        var brick_reveal_note str = ""
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -968,6 +994,10 @@ store EditorStore {
         TypoSetReadableWidth(bool), TypoSetFontSize(int), TypoSetLineHeight(int), TypoSetFontFamily(str),
         TypoPrefsSave,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
+        PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
+        PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
+        PubSetOutPath(str), PubRunExport, PubRunHandoff,
+        BrickRevealMark(str, str), BrickRevealClear,
     }
 
     on {
@@ -6270,6 +6300,161 @@ store EditorStore {
             console_log("layout-prefs-reset: ok")
             store.FocusReturn()
             .console = console_lines()
+        }
+
+        // ---- PLAN-061: PublishExport Brick (`publishing.fpack/1`) & JadeEditor Brick ----
+
+        .PubStatusRefresh -> {
+            .pub_loading = true
+            var raw str = ""
+            try {
+                raw = pub_status().wait
+            } catch (e) {
+                raw = ""
+            }
+            .pub_loading = false
+            if raw == "" {
+                .pub_available = false
+                .pub_provider_id = ""
+                .pub_provider_version = ""
+                .pub_provider_path = ""
+                .pub_reason = "无法连接出版状态探测接口（可继续使用原文导出副本或浏览器打印）"
+            } else {
+                .pub_available = jget_bool(raw, "available")
+                .pub_provider_id = jget_str(raw, "provider_id")
+                .pub_provider_version = jget_str(raw, "provider_version")
+                .pub_provider_path = jget_str(raw, "provider_path")
+                .pub_reason = jget_str(raw, "reason")
+                if !.pub_available && .pub_reason == "" {
+                    .pub_reason = "未检测到 AutoPub 出版服务（可继续使用原文导出副本或浏览器打印）"
+                }
+            }
+            console_log("pub-status: available=" + .pub_available.str())
+            .console = console_lines()
+        }
+
+        .PubOpen -> {
+            .pub_open = true
+            .pub_result_ok = false
+            .pub_result_path = ""
+            .pub_result_bytes = 0
+            .pub_result_sha = ""
+            .pub_result_ms = 0
+            .pub_error = ""
+            .pub_handoff_note = ""
+            .pub_handoff_json = ""
+            .pub_out_path = pub_suggest_out_path(.active_path, .pub_format)
+            store.PubStatusRefresh()
+        }
+
+        .PubOpenHandoff -> {
+            store.PubOpen()
+            store.PubRunHandoff()
+        }
+
+        .PubClose -> {
+            .pub_open = false
+            .pub_exporting = false
+            store.FocusReturn()
+        }
+
+        .PubSetTemplate(t str) -> {
+            .pub_template = t
+            .pub_error = ""
+        }
+
+        .PubSetPaper(p str) -> {
+            .pub_paper = p
+            .pub_error = ""
+        }
+
+        .PubSetColumns(c int) -> {
+            .pub_columns = c
+            .pub_error = ""
+        }
+
+        .PubSetFontSize(fs str) -> {
+            .pub_font_size = fs
+            .pub_error = ""
+        }
+
+        .PubSetFormat(fm str) -> {
+            .pub_format = fm
+            .pub_out_path = pub_replace_ext(.pub_out_path, fm)
+            .pub_error = ""
+        }
+
+        .PubSetOutPath(v str) -> {
+            .pub_out_path = v
+            .pub_error = ""
+        }
+
+        .PubRunExport -> {
+            if !.pub_available || .pub_exporting {
+                return
+            }
+            .pub_exporting = true
+            .pub_result_ok = false
+            .pub_error = ""
+            var raw str = ""
+            try {
+                raw = pub_export(.active_path, .active_rev, .active_body, "", .pub_template, .pub_paper, .pub_columns, .pub_font_size, .pub_format, .pub_out_path).wait
+            } catch (e) {
+                raw = ""
+            }
+            .pub_exporting = false
+            if raw != "" && jget_bool(raw, "ok") {
+                .pub_result_ok = true
+                .pub_result_path = jget_str(raw, "out_path")
+                .pub_result_bytes = jget_int(raw, "bytes", 0)
+                .pub_result_sha = jget_str(raw, "sha256")
+                .pub_result_ms = jget_int(raw, "duration_ms", 0)
+                .pub_error = ""
+                console_log("pub-export: ok " + .pub_result_path)
+            } else {
+                .pub_result_ok = false
+                var rsn str = jget_str(raw, "reason")
+                if rsn == "" {
+                    rsn = "出版导出失败，原文档未被修改"
+                }
+                .pub_error = rsn
+                console_log("pub-export: err " + rsn)
+            }
+            .console = console_lines()
+        }
+
+        .PubRunHandoff -> {
+            var ev str = ""
+            if .tab >= 0 && .tab < .tabs.len() {
+                ev = .tabs[.tab].disk_version
+            }
+            var raw str = ""
+            try {
+                raw = pub_handoff(.active_path, .active_rev, .active_dirty, ev, .pub_template, .pub_paper).wait
+            } catch (e) {
+                raw = ""
+            }
+            .pub_handoff_json = raw
+            if raw != "" && jget_bool(raw, "ok") {
+                var bd str = jget_str(raw, "base_dir")
+                var dp str = jget_str(raw, "doc_path")
+                var guard str = jget_str(raw, "conflict_guard")
+                .pub_handoff_note = "doc=" + dp + " · rev=" + .active_rev.str() + " · base_dir=" + bd + " · " + guard
+                console_log("pub-handoff: ok " + dp)
+            } else {
+                .pub_handoff_note = "无法生成精排交接载荷"
+            }
+            .console = console_lines()
+        }
+
+        .BrickRevealMark(block_id str, note str) -> {
+            .brick_reveal_block_id = block_id
+            .brick_reveal_note = note
+        }
+
+        .BrickRevealClear -> {
+            .brick_reveal_block_id = ""
+            .brick_reveal_note = ""
         }
     }
 }

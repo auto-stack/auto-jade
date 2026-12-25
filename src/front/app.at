@@ -23,6 +23,7 @@
 
 use editor_store: EditorStore
 use doc_format: strip_doc_ext, doc_ext_of, doc_fmt_label_of, file_label_of, doc_fmt_of
+use pkm_util: show_ribbon_of, show_left_panel_of, show_right_panel_of, left_panel_cls_of, right_panel_cls_of, editor_stage_cls_of, sidebar_tab_cls, ribbon_btn_cls, typo_lh_label_of, typo_opt_cls, cmd_catalog, cmd_fuzzy_score, cmd_filter, split_toggle_btn_cls, split_mode_cls, split_sync_cls, search_regex_cls, tab_is_pinned, split_render_key_of, ws_display_name, rename_effective_path, rename_current_title, expand_ancestors_of
 use status_bar: StatusBar
 use console_panel: ConsolePanel
 use backlinks_panel: BacklinksPanel
@@ -30,6 +31,8 @@ use find_panel: FindPanel
 use tags_panel: TagsPanel
 use history_panel: HistoryPanel
 use outline_panel: OutlinePanel
+use publish_panel: PublishPanel
+use jade_editor_brick: JadeEditorBrickBar
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -41,178 +44,15 @@ use back.api: lc_impact_b, lc_recover, tree, ws_root, link_index, search_wiki, p
 
 style warn_label = "text-[12px] text-amber-500 dark:text-amber-400 mr-1"
 
-// PLAN-056 / PLAN-058: 3-column workspace, minimal Ribbon, Focus Mode, narrow drawer & typography pure helpers.
-fn show_ribbon_of(focus bool, bp str) bool {
-    if focus { return false }
-    return bp != "narrow"
-}
-
-fn show_left_panel_of(focus bool, bp str, open bool, drawer str) bool {
-    if focus { return false }
-    if bp == "narrow" { return drawer == "left" }
-    return open
-}
-
-fn show_right_panel_of(focus bool, bp str, open bool, drawer str) bool {
-    if focus { return false }
-    if bp == "narrow" { return drawer == "right" }
-    return open
-}
-
-fn left_panel_cls_of(bp str, drawer str) str {
-    if bp == "narrow" && drawer == "left" {
-        return "jade-narrow-drawer jade-narrow-drawer-left fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] border-r border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden transition-transform duration-150"
-    }
-    return "jade-left-sidebar shrink-0 border-r border-border bg-card text-foreground flex flex-col overflow-hidden"
-}
-
-fn right_panel_cls_of(bp str, drawer str) str {
-    if bp == "narrow" && drawer == "right" {
-        return "jade-narrow-drawer jade-narrow-drawer-right fixed inset-y-0 right-0 z-50 w-[280px] max-w-[85vw] border-l border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden transition-transform duration-150"
-    }
-    return "jade-right-sidebar shrink-0 border-l border-border bg-card text-foreground flex flex-col overflow-hidden"
-}
-
-fn editor_stage_cls_of(focus bool, readable bool) str {
-    var width_cls str = "jade-canvas-full"
-    if readable {
-        width_cls = "jade-canvas-readable"
-    }
-    if focus {
-        return "jade-editor-stage jade-focus-stage " + width_cls + " relative flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-4xl mx-auto px-6 py-4 overflow-hidden"
-    }
-    return "jade-editor-stage " + width_cls + " relative flex-1 flex flex-col min-h-0 min-w-0 w-full overflow-hidden"
-}
-
-fn sidebar_tab_cls(active bool) str {
-    if active {
-        return "flex-1 h-7 px-1.5 text-[11px] font-medium rounded-md bg-primary text-primary-foreground shrink-0 transition-colors duration-150"
-    }
-    return "flex-1 h-7 px-1.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md shrink-0 transition-colors duration-150"
-}
-
-fn ribbon_btn_cls(extra str, active bool) str {
-    if active {
-        return extra + " relative h-9 w-10 px-0 rounded-none border-l-2 border-primary bg-muted/60 text-foreground flex items-center justify-center transition-colors duration-150"
-    }
-    return extra + " relative h-9 w-10 px-0 rounded-none border-l-2 border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
-}
-
-fn typo_lh_label_of(x100 int) str {
-    is x100 {
-        150 -> { return "1.5" }
-        165 -> { return "1.65" }
-        190 -> { return "1.9" }
-        else -> { return "1.75" }
-    }
-}
-
-fn typo_opt_cls(extra str, active bool) str {
-    if active {
-        return extra + " flex-1 h-7 px-2 text-[11px] font-medium rounded-md bg-primary text-primary-foreground transition-colors duration-150"
-    }
-    return extra + " flex-1 h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md border border-border/60 transition-colors duration-150"
-}
-
+// PLAN-061: Layout, Ribbon, Command Palette, Split & Path helpers moved to src/front/pkm_util.at.
+// Template-bound row class helpers stay local so Vue SFC template scope resolves them directly.
 fn tree_row_cls(selected bool, is_dir bool) str {
     var kind_cls str = "jade-tree-file"
-    if is_dir {
-        kind_cls = "jade-tree-dir"
-    }
+    if is_dir { kind_cls = "jade-tree-dir" }
     if selected {
         return "jade-tree-row " + kind_cls + " items-center rounded-md bg-muted/80 text-foreground transition-colors duration-150"
     }
     return "jade-tree-row " + kind_cls + " items-center rounded-md hover:bg-muted/50 transition-colors duration-150"
-}
-
-// ---- PLAN-060: 命令面板、自动补全、分屏、属性卡与搜索算子纯函数 ----
-
-fn cmd_catalog() List {
-    return [
-        { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
-        { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
-        { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },
-        { id: "mode.rich", title: "切换到块级富文本", shortcut: "", keywords: "rich block 块级 富文本" },
-        { id: "mode.read", title: "切换到阅读模式", shortcut: "Ctrl+Shift+E", keywords: "read reading 阅读" },
-        { id: "mode.preview", title: "切换到只读预览", shortcut: "Ctrl+E", keywords: "preview 预览" },
-        { id: "file.new", title: "新建文档", shortcut: "Ctrl+N", keywords: "new file 新建" },
-        { id: "file.daily", title: "新建今日笔记", shortcut: "Ctrl+Alt+N", keywords: "daily note 今日 笔记 日记" },
-        { id: "view.quick-open", title: "快速打开文件", shortcut: "Ctrl+P", keywords: "quick open file 快开" },
-        { id: "view.typo", title: "排版设置", shortcut: "", keywords: "typography font line width 排版 字体 行宽" },
-        { id: "view.theme", title: "切换亮/暗主题", shortcut: "", keywords: "theme dark light 主题 浅色 深色" },
-        { id: "view.outline", title: "打开/关闭大纲", shortcut: "Ctrl+Shift+L", keywords: "outline toc 大纲 目录" },
-        { id: "view.backlinks", title: "打开/关闭反链", shortcut: "Ctrl+L", keywords: "backlinks links 反链 双链" },
-        { id: "view.history", title: "打开版本历史", shortcut: "Ctrl+Shift+H", keywords: "history snapshot 历史 版本" },
-        { id: "view.properties", title: "展开/折叠属性卡片", shortcut: "", keywords: "properties frontmatter yaml 属性 标签 别名" },
-        { id: "file.insert-asset", title: "插入图片/附件", shortcut: "", keywords: "image asset attach 图片 附件" },
-        { id: "file.save-as", title: "另存为…", shortcut: "Ctrl+Shift+S", keywords: "save as 另存为" },
-        { id: "file.save", title: "保存当前文档", shortcut: "Ctrl+S", keywords: "save 保存" },
-        { id: "view.find-text", title: "工作区全文检索", shortcut: "Ctrl+Shift+F", keywords: "search find grep 检索 搜索 正则" },
-        { id: "view.reset-layout", title: "重置布局", shortcut: "", keywords: "reset layout 重置 布局" }
-    ]
-}
-
-fn cmd_fuzzy_score(hay str, q str) int {
-    if q == "" { return 100 }
-    var h str = hay.lower()
-    var ql str = q.lower()
-    if h == ql { return 1000 }
-    if h.starts_with(ql) { return 800 }
-    if h.contains(ql) { return 500 }
-    // 子序列模糊匹配（支持缩写/跨字匹配）
-    var hi int = 0
-    var qi int = 0
-    var hlen int = h.len()
-    var qlen int = ql.len()
-    while hi < hlen && qi < qlen {
-        if h.slice(hi, hi + 1) == ql.slice(qi, qi + 1) {
-            qi = qi + 1
-        }
-        hi = hi + 1
-    }
-    if qi == qlen {
-        return 200
-    }
-    return 0
-}
-
-fn cmd_filter(q str) List {
-    var all List = cmd_catalog()
-    var qt str = q.trim()
-    if qt == "" {
-        return all
-    }
-    var hi_rows List = []
-    var mid_rows List = []
-    var low_rows List = []
-    var i int = 0
-    while i < all.len() {
-        var c = all[i]
-        var s1 int = cmd_fuzzy_score(c.title, qt)
-        var s2 int = cmd_fuzzy_score(c.keywords + " " + c.shortcut + " " + c.id, qt)
-        var best int = s1
-        if s2 > best { best = s2 }
-        if best >= 800 {
-            hi_rows.push(c)
-        } else {
-            if best >= 500 {
-                mid_rows.push(c)
-            } else {
-                if best > 0 {
-                    low_rows.push(c)
-                }
-            }
-        }
-        i = i + 1
-    }
-    var out List = []
-    var j int = 0
-    while j < hi_rows.len() { out.push(hi_rows[j]); j = j + 1 }
-    j = 0
-    while j < mid_rows.len() { out.push(mid_rows[j]); j = j + 1 }
-    j = 0
-    while j < low_rows.len() { out.push(low_rows[j]); j = j + 1 }
-    return out
 }
 
 fn cmd_row_cls(active bool) str {
@@ -227,99 +67,6 @@ fn ac_row_cls(active bool) str {
         return "jade-ac-item jade-ac-item-active w-full px-2.5 py-1.5 rounded-md bg-primary/18 text-foreground flex items-center gap-2 text-left transition-colors duration-75"
     }
     return "jade-ac-item w-full px-2.5 py-1.5 rounded-md text-foreground/85 hover:bg-muted/60 flex items-center gap-2 text-left transition-colors duration-75"
-}
-
-fn split_toggle_btn_cls(active bool) str {
-    if active {
-        return "jade-btn-split-toggle h-7 px-2 gap-1.5 rounded-md bg-primary/15 text-primary hover:bg-primary/20 transition-colors duration-150 shrink-0"
-    }
-    return "jade-btn-split-toggle h-7 px-2 gap-1.5 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
-}
-
-fn split_mode_cls(active bool) str {
-    if active {
-        return "h-6 px-2 text-[11px] font-medium rounded bg-primary/15 text-primary shrink-0"
-    }
-    return "h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground rounded shrink-0"
-}
-
-fn split_sync_cls(active bool) str {
-    if active {
-        return "jade-split-sync-btn h-6 px-2 gap-1 text-[11px] font-medium rounded bg-primary/15 text-primary border border-primary/30 shrink-0"
-    }
-    return "jade-split-sync-btn h-6 px-2 gap-1 text-[11px] text-muted-foreground hover:text-foreground rounded border border-border/60 shrink-0"
-}
-
-fn search_regex_cls(active bool) str {
-    if active {
-        return "jade-search-regex-btn h-7 px-2 text-[11px] font-mono font-semibold rounded border border-primary/60 bg-primary/15 text-primary shrink-0"
-    }
-    return "jade-search-regex-btn h-7 px-2 text-[11px] font-mono text-muted-foreground hover:text-foreground rounded border border-border/70 shrink-0"
-}
-
-fn tab_is_pinned(tabs List, idx int) bool {
-    if idx < 0 || idx >= tabs.len() {
-        return false
-    }
-    var t = tabs[idx]
-    return t.pinned
-}
-
-fn split_render_key_of(path str, mode str, seq int) str {
-    return "split:" + path + ":" + mode + ":" + seq.str()
-}
-
-fn ws_display_name(name str) str {
-    if name.trim() != "" {
-        return name
-    }
-    return "工作区"
-}
-
-fn rename_effective_path(target str, active_path str) str {
-    if target != "" {
-        return target
-    }
-    return active_path
-}
-
-fn rename_current_title(target str, active_title str) str {
-    if target != "" {
-        return path_stem(target)
-    }
-    return active_title
-}
-
-fn expand_ancestors_of(expanded List, target_path str) List {
-    var out List = []
-    var i int = 0
-    while i < expanded.len() {
-        out.push(expanded[i])
-        i = i + 1
-    }
-    var segs = target_path.split("/")
-    var cur str = ""
-    var k int = 0
-    var lim int = segs.len() - 1
-    while k < lim {
-        if k > 0 {
-            cur = cur + "/"
-        }
-        cur = cur + segs[k]
-        var seen bool = false
-        var j int = 0
-        while j < out.len() {
-            if out[j] == cur {
-                seen = true
-            }
-            j = j + 1
-        }
-        if !seen && cur != "" {
-            out.push(cur)
-        }
-        k = k + 1
-    }
-    return out
 }
 
 fn str_to_int(s str) int {
@@ -2176,6 +1923,8 @@ widget App {
         PropsTagInputEdit(str), PropsTagAdd, PropsTagRemove(str),
         PropsAliasInputEdit(str), PropsAliasAdd, PropsAliasRemove(str),
         FindToggleRegex, FindApplyRegexResult(int, str, str),
+        // PLAN-061：出版能力消费口（PublishExport Brick）与 AutoPub 精排交接。
+        ActPublishExport, ActPublishHandoff,
     }
 
     model {
@@ -2580,6 +2329,10 @@ widget App {
         action (id: "file.web-import", handler: .ActWebImport, title: "导入本地文件…", icon: "upload")
         action (id: "file.export-copy", handler: .ActExportCopy, title: "导出副本", icon: "download",
                 enabled_if: ".store.tab_count > 0")
+        action (id: "file.publish-export", handler: .ActPublishExport, title: "出版级导出…", icon: "book-open",
+                enabled_if: ".store.tab_count > 0")
+        action (id: "view.publish-handoff", handler: .ActPublishHandoff, title: "在 AutoPub 中深入精排", icon: "book-open",
+                enabled_if: ".store.tab_count > 0")
         action (id: "file.rename", handler: .RenameOpen, title: "重命名…", shortcut: "F2",
                 enabled_if: ".store.active_path != \"\" && !.store.active_dirty")
         action (id: "file.meta", handler: .ActMeta, title: "页面属性…", icon: "sliders-horizontal", shortcut: "Ctrl+I")
@@ -2721,6 +2474,7 @@ widget App {
                             menubar-item (title: "另存为…", icon: "save", shortcut: "Ctrl+Shift+S", enabled: .store.tab_count > 0) { onclick: .ActSaveAs }
                             menubar-item (title: "导入本地文件…", icon: "upload") { onclick: .ActWebImport }
                             menubar-item (title: "导出副本", icon: "download", enabled: .store.tab_count > 0) { onclick: .ActExportCopy }
+                            menubar-item (title: "出版级导出…", icon: "book-open", enabled: .store.tab_count > 0) { onclick: .ActPublishExport }
                             menubar-item (title: "重命名…", shortcut: "F2") { onclick: .RenameOpen }
                             menubar-item (title: "移动到目录…", shortcut: "Ctrl+Shift+M") { onclick: .ActMove }
                             menubar-item (title: "页面属性…", icon: "sliders-horizontal", shortcut: "Ctrl+I") { onclick: .ActMeta }
@@ -3386,6 +3140,7 @@ widget App {
                         }
                         row (style: "jade-editor-split-row flex-1 min-h-0 min-w-0 w-full flex flex-row overflow-hidden") {
                         col (class: .editor_stage_cls) {
+                            JadeEditorBrickBar {}
                             // —— PLAN-060 文档顶部结构化 Properties 卡片（无 frontmatter 默认折叠，绝不改写正文任何字节）——
                             if !.store.focus_mode && !.store.history_diff_open {
                                 col (style: "jade-props-dock w-full shrink-0 px-6 pt-2 pb-1") {
@@ -4352,6 +4107,9 @@ widget App {
                     }
                 }
             }
+
+            // —— PLAN-061 PublishExport Brick（publishing.fpack/1 出版级导出与优雅降级）——
+            PublishPanel {}
 
             // —— PLAN-060 编辑态 [[ 双链 / #标题 / #标签 实时自动补全弹层（光标锚定、单步撤销）——
             if .ac_open {
@@ -9549,6 +9307,8 @@ widget App {
         .CmdPaletteRun(id str) -> {
             .cmd_open = false
             is id {
+                "file.publish-export" -> { .ActPublishExport() }
+                "view.publish-handoff" -> { .ActPublishHandoff() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9879,6 +9639,18 @@ widget App {
                     .find_rows = parsed
                     .find_ran = true
                 }
+            }
+        }
+
+        .ActPublishExport -> {
+            if .store.tab_count > 0 {
+                store.PubOpen()
+            }
+        }
+
+        .ActPublishHandoff -> {
+            if .store.tab_count > 0 {
+                store.PubOpenHandoff()
             }
         }
     }

@@ -1,0 +1,44 @@
+{
+  "plan": "061",
+  "cases": [
+    {
+      "id": "061-v01-publishing-capability-backend",
+      "plan": "061",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: /api/pub_status (unavailable + connected), /api/pub_export (unsaved dirty CRLF snapshot + base_dir + SHA-256 + invalid template/paper/columns/traversal/source-overwrite/fail cleanup), /api/pub_handoff (expected_version guard, zero writes)",
+      "track": "generated Rust backend (HTTP)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/061/v01-publishing-capability-backend.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/061/.results/061-v01-publishing-capability-backend.json"
+    },
+    {
+      "id": "061-v02-publish-brick-and-fallback-vue",
+      "plan": "061",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: PublishExport Brick via File menu & Ctrl+Shift+P in connected state (template/paper/columns/format/export receipt/handoff/Dark+Light screenshots/Escape focus return) and unavailable graceful-fallback state (amber card, disabled export, Export Copy works)",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/061/v02-publish-brick-and-fallback-vue.test.mjs"],
+      "expected_assertions": 21,
+      "result_file": "tests/default-editor/061/.results/061-v02-publish-brick-and-fallback-vue.json"
+    },
+    {
+      "id": "061-v03-editor-brick-and-block-sync-vue",
+      "plan": "061",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: ACS Brick/APE manifests validation, app.at modularization check, window.__autoJadeEditorBrick contract & bidirectional revealBlockId in Source and Block Rich modes with viewport scroll, .jade-block-pulse & zero doc mutation/rev bump/disk writes",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/061/v03-editor-brick-and-block-sync-vue.test.mjs"],
+      "expected_assertions": 24,
+      "result_file": "tests/default-editor/061/.results/061-v03-editor-brick-and-block-sync-vue.json"
+    }
+  ]
+}

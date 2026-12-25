@@ -30,6 +30,7 @@ use versioned_save: read_source_versioned_impl, write_source_versioned_impl
 use history: h_diff, h_list, h_pin, h_prune, h_read, h_status
 use assets: asset_read_impl, asset_inspect_target_impl, asset_insert_impl, asset_save_as_preview_impl, asset_save_as_apply_impl
 use layout_prefs: layout_prefs_get_impl, layout_prefs_set_impl, typography_prefs_set_impl, layout_prefs_reset_impl
+use publishing: pub_status_impl, pub_export_impl, pub_handoff_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -763,4 +764,27 @@ pub fn layout_prefs_reset() str {
 #[api(method = "POST", path = "/api/typography_prefs_set")]
 pub fn typography_prefs_set(readable_width bool, font_size int, line_height_x100 int, font_family str) str {
     return typography_prefs_set_impl(readable_width, font_size, line_height_x100, font_family)
+}
+
+// ---- 出版能力消费口契约（PLAN-061 T-01；`publishing.fpack/1`；实现 src/back/publishing.at） ----
+
+/// 出版能力服务发现与只读状态（零写盘、不入冷启动路径）。
+/// GET /api/pub_status
+#[api(method = "GET", path = "/api/pub_status")]
+pub fn pub_status() str {
+    return pub_status_impl()
+}
+
+/// 版本化只读快照出版导出（隔离临时目录快照，支持未保存脏稿与 base_dir，绝不改写源文档）。
+/// POST /api/pub_export
+#[api(method = "POST", path = "/api/pub_export")]
+pub fn pub_export(doc_path str, doc_rev int, source_text str, base_dir str, template str, paper str, columns int, font_size str, format str, out_path str) str {
+    return pub_export_impl(doc_path, doc_rev, source_text, base_dir, template, paper, columns, font_size, format, out_path)
+}
+
+/// 生成携带 expected_version 防冲突守卫的「在 AutoPub 中深入精排」只读交接载荷。
+/// POST /api/pub_handoff
+#[api(method = "POST", path = "/api/pub_handoff")]
+pub fn pub_handoff(doc_path str, doc_rev int, dirty bool, expected_version str, template str, paper str) str {
+    return pub_handoff_impl(doc_path, doc_rev, dirty, expected_version, template, paper)
 }

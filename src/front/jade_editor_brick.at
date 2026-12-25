@@ -1,0 +1,47 @@
+// jade_editor_brick.at — PLAN-061 embeddable `JadeEditor Brick` surface contract
+// & bidirectional block-ID reveal indicator (`jade-editor.brick/1`).
+//
+// Decoupled from knowledge-base vault sidebars, backlink graphs, trash, and
+// daily notes so host applications (such as `auto-pub`) can embed the lossless
+// block/source editing surface with isolated focus, draft, and save lifecycle.
+
+use editor_store: EditorStore
+
+pub fn jade_brick_contract_version() str {
+    return "jade-editor.brick/1"
+}
+
+pub fn jade_brick_mode_label(mode str) str {
+    is mode {
+        "rich" -> { return "块级富文本" }
+        "read" -> { return "阅读模式" }
+        "preview" -> { return "只读预览" }
+        else -> { return "源码模式" }
+    }
+}
+
+widget JadeEditorBrickBar {
+    msg { DismissReveal }
+
+    view {
+        if .store.brick_reveal_block_id != "" {
+            row (style: "jade-brick-reveal-banner items-center justify-between gap-2 px-3 py-1 bg-primary/10 border-b border-primary/25 text-[11px] shrink-0") {
+                row (style: "items-center gap-2 min-w-0") {
+                    text "定位块" { style: "text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/20 text-primary shrink-0" }
+                    text .store.brick_reveal_block_id { style: "jade-brick-reveal-id font-mono text-[11px] text-foreground truncate" }
+                    if .store.brick_reveal_note != "" {
+                        text .store.brick_reveal_note { style: "text-[11px] text-muted-foreground truncate" }
+                    }
+                }
+                button (text: "×", variant: "ghost") {
+                    onclick: .DismissReveal
+                    style: "h-5 w-5 px-0 text-[12px] text-muted-foreground hover:text-foreground rounded"
+                }
+            }
+        }
+    }
+
+    on {
+        .DismissReveal -> { store.BrickRevealClear() }
+    }
+}

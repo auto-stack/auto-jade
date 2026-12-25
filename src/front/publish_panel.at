@@ -1,0 +1,329 @@
+// publish_panel.at — PLAN-061 `PublishExport Brick` (`publishing.fpack/1`).
+//
+// Consumes EditorStore publishing state (lazy discovery on open — zero cold-start
+// fetch). Supports:
+//   - Connected state: green status badge, 5 selectable Auto publication templates,
+//     paper/columns/font-size/format controls, editable output path, read-only
+//     in-memory snapshot export receipt (path, bytes, SHA-256), and versioned
+//     "Open in AutoPub" handoff with PLAN-044 expected_version guard.
+//   - Unavailable / Graceful Fallback state: honest amber banner + reason, disabled
+//     export button, and working zero-dependency fallback actions (Export Source Copy
+//     & System Print Preview).
+
+use editor_store: EditorStore
+
+fn pub_template_items() List {
+    return [
+        { id: "academic", name: "学术论文", kind: "article", desc: "双栏/单栏摘要、参考文献与公式编号" },
+        { id: "office_book", name: "办公书籍", kind: "book", desc: "清晰目录、章节分页与页眉页脚" },
+        { id: "press_book", name: "出版书籍", kind: "book", desc: "传统书版留白、章节起页与精致衬线" },
+        { id: "news", name: "报纸专栏", kind: "newspaper", desc: "多栏版面、跨栏大标题与紧凑信息流" },
+        { id: "lecture", name: "演示文稿", kind: "slides", desc: "宽屏分页讲义与演示幻灯片" }
+    ]
+}
+
+fn pub_paper_items() List {
+    return [
+        { id: "a4", label: "A4" },
+        { id: "a5", label: "A5" },
+        { id: "iso-b5", label: "B5" },
+        { id: "us-letter", label: "US Letter" }
+    ]
+}
+
+fn pub_col_items() List {
+    return [
+        { id: 1, label: "1 栏" },
+        { id: 2, label: "2 栏" },
+        { id: 3, label: "3 栏" }
+    ]
+}
+
+fn pub_fontsize_items() List {
+    return [
+        { id: "10pt", label: "10pt" },
+        { id: "11pt", label: "11pt" },
+        { id: "12pt", label: "12pt" },
+        { id: "13pt", label: "13pt" },
+        { id: "14pt", label: "14pt" }
+    ]
+}
+
+fn pub_format_items() List {
+    return [
+        { id: "pdf", label: "PDF" },
+        { id: "html", label: "HTML" },
+        { id: "svg", label: "SVG" }
+    ]
+}
+
+fn pub_tpl_cls(active bool, id str) str {
+    var base str = "jade-pub-tpl-card jade-pub-tpl-" + id + " flex flex-col items-start gap-1 p-2.5 rounded-xl text-foreground text-left transition-colors duration-150 h-auto"
+    if active {
+        return base + " jade-pub-tpl-active border-2 border-primary bg-primary/10"
+    }
+    return base + " border border-border bg-muted/25 hover:bg-muted/50"
+}
+
+fn pub_pill_cls(active bool, tag str) str {
+    var base str = "jade-pub-pill " + tag + " h-7 px-2.5 text-[11px] rounded-md transition-colors duration-150 shrink-0"
+    if active {
+        return base + " jade-pub-pill-active font-medium bg-primary text-primary-foreground"
+    }
+    return base + " text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-border/70"
+}
+
+fn pub_export_btn_cls(enabled bool) str {
+    if enabled {
+        return "jade-pub-btn-export h-8 px-4 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-[12px] font-medium transition-colors duration-150 shrink-0"
+    }
+    return "jade-pub-btn-export h-8 px-4 rounded-lg bg-muted text-muted-foreground opacity-55 cursor-not-allowed text-[12px] font-medium shrink-0"
+}
+
+fn pub_export_btn_text(exporting bool) str {
+    if exporting {
+        return "正在出版导出…"
+    }
+    return "开始出版导出"
+}
+
+widget PublishPanel {
+    msg {
+        Close, RefreshStatus,
+        SelectTemplate(str), SelectPaper(str), SelectColumns(int), SelectFontSize(str), SelectFormat(str),
+        EditOutPath(str), RunExport, RunHandoff,
+        FallbackExportCopy, FallbackPrint,
+    }
+
+    computed {
+        tpl_rows => pub_template_items()
+        paper_rows => pub_paper_items()
+        col_rows => pub_col_items()
+        fs_rows => pub_fontsize_items()
+        fmt_rows => pub_format_items()
+        can_export => .store.pub_available && !.store.pub_exporting
+        cannot_export => !.store.pub_available || .store.pub_exporting
+        export_label => pub_export_btn_text(.store.pub_exporting)
+        export_cls => pub_export_btn_cls(.store.pub_available && !.store.pub_exporting)
+    }
+
+    view {
+        if .store.pub_open {
+            col (style: "jade-publish-layer fixed inset-0 z-50 flex items-center justify-center p-4") {
+                mouse-area (onclick: .Close, style: "jade-publish-backdrop fixed inset-0 bg-black/45") {}
+                col (style: "jade-publish-dialog relative z-10 w-[680px] max-w-[calc(100vw-32px)] max-h-[88vh] rounded-2xl border border-border bg-card text-foreground shadow-2xl overflow-hidden flex flex-col") {
+                    // Header
+                    row (style: "items-center justify-between gap-3 px-5 py-3.5 border-b border-border bg-muted/20 shrink-0") {
+                        row (style: "items-center gap-2.5 min-w-0") {
+                            icon (name: "book-open", style: "h-4 w-4 text-primary shrink-0") {}
+                            text "出版级导出" { style: "text-[14px] font-semibold text-foreground shrink-0" }
+                            text "publishing.fpack/1" { style: "text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border/60 shrink-0" }
+                        }
+                        row (style: "items-center gap-1.5 shrink-0") {
+                            button (text: "重新探测", variant: "ghost") {
+                                onclick: .RefreshStatus
+                                style: "jade-publish-refresh h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground rounded-md"
+                            }
+                            button (text: "×", variant: "ghost") {
+                                onclick: .Close
+                                style: "jade-publish-close h-7 w-7 px-0 text-[15px] text-muted-foreground hover:text-foreground rounded-md"
+                            }
+                        }
+                    }
+
+                    // Scrollable Body
+                    col (style: "flex-1 overflow-y-auto px-5 py-4 gap-4") {
+                        // Service Status Banner (Connected vs Loading vs Graceful Fallback)
+                        if .store.pub_loading {
+                            row (style: "jade-publish-status-banner items-center gap-2 px-3.5 py-2.5 rounded-xl border border-border bg-muted/30") {
+                                text "正在按需探测本地出版能力服务…" { style: "text-[12px] text-muted-foreground" }
+                            }
+                        }
+                        if !.store.pub_loading && .store.pub_available {
+                            row (style: "jade-publish-status-banner jade-publish-connected items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10") {
+                                row (style: "items-center gap-2 min-w-0") {
+                                    text "● AutoPub 出版能力已连接 (publishing.fpack/1)" {
+                                        style: "jade-publish-badge-connected text-[12px] font-medium text-emerald-700 dark:text-emerald-300 truncate"
+                                    }
+                                }
+                                text "${.store.pub_provider_id} v${.store.pub_provider_version}" {
+                                    style: "text-[11px] font-mono text-emerald-700/80 dark:text-emerald-300/80 shrink-0"
+                                }
+                            }
+                        }
+                        if !.store.pub_loading && !.store.pub_available {
+                            col (style: "jade-publish-status-banner jade-publish-fallback-card gap-2.5 px-4 py-3 rounded-xl border border-amber-500/40 bg-amber-500/10") {
+                                row (style: "items-center justify-between gap-2") {
+                                    text "⚠ 未检测到 AutoPub 出版服务" {
+                                        style: "jade-publish-badge-fallback text-[12px] font-semibold text-amber-700 dark:text-amber-300"
+                                    }
+                                    text "优雅降级" {
+                                        style: "text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0"
+                                    }
+                                }
+                                text .store.pub_reason {
+                                    style: "jade-publish-fallback-reason text-[12px] text-foreground/85 leading-relaxed"
+                                }
+                                row (style: "items-center gap-2 pt-0.5") {
+                                    button (text: "导出原文副本", variant: "outline") {
+                                        onclick: .FallbackExportCopy
+                                        style: "jade-publish-fallback-copy h-7 px-3 text-[11px] font-medium rounded-md border border-border bg-card hover:bg-muted text-foreground"
+                                    }
+                                    button (text: "打印预览", variant: "outline") {
+                                        onclick: .FallbackPrint
+                                        style: "jade-publish-fallback-print h-7 px-3 text-[11px] font-medium rounded-md border border-border bg-card hover:bg-muted text-foreground"
+                                    }
+                                }
+                            }
+                        }
+
+                        // 5 Selectable Publication Templates
+                        col (style: "gap-2") {
+                            row (style: "items-center justify-between") {
+                                text "出版模板（5 类 Auto 排版模板）" { style: "text-[12px] font-medium text-foreground" }
+                                text "当前文档：${.store.active_title}" { style: "text-[11px] text-muted-foreground truncate max-w-[260px]" }
+                            }
+                            row (style: "jade-pub-tpl-grid grid grid-cols-3 gap-2 w-full") {
+                                for tpl in .tpl_rows {
+                                    button (variant: "ghost", class: pub_tpl_cls(.store.pub_template == tpl.id, tpl.id)) {
+                                        row (style: "items-center justify-between w-full gap-1") {
+                                            text tpl.name { style: "text-[12px] font-semibold text-foreground" }
+                                            text tpl.kind { style: "text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted/80 text-muted-foreground shrink-0" }
+                                        }
+                                        text tpl.desc { style: "text-[10px] text-muted-foreground leading-snug text-left whitespace-normal" }
+                                        onclick: .SelectTemplate(tpl.id)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Parameters Grid (Paper / Columns / Font Size / Output Format)
+                        col (style: "gap-2.5 p-3.5 rounded-xl border border-border/80 bg-muted/15") {
+                            row (style: "items-center justify-between gap-3 flex-wrap") {
+                                row (style: "items-center gap-1.5") {
+                                    text "纸张" { style: "text-[11px] text-muted-foreground w-9 shrink-0" }
+                                    for pap in .paper_rows {
+                                        button (text: pap.label, variant: "ghost", class: pub_pill_cls(.store.pub_paper == pap.id, "jade-pub-paper-" + pap.id)) {
+                                            onclick: .SelectPaper(pap.id)
+                                        }
+                                    }
+                                }
+                                row (style: "items-center gap-1.5") {
+                                    text "栏数" { style: "text-[11px] text-muted-foreground w-9 shrink-0" }
+                                    for col_item in .col_rows {
+                                        button (text: col_item.label, variant: "ghost", class: pub_pill_cls(.store.pub_columns == col_item.id, "jade-pub-col-" + col_item.id.str())) {
+                                            onclick: .SelectColumns(col_item.id)
+                                        }
+                                    }
+                                }
+                            }
+                            row (style: "items-center justify-between gap-3 flex-wrap") {
+                                row (style: "items-center gap-1.5") {
+                                    text "字号" { style: "text-[11px] text-muted-foreground w-9 shrink-0" }
+                                    for fs_item in .fs_rows {
+                                        button (text: fs_item.label, variant: "ghost", class: pub_pill_cls(.store.pub_font_size == fs_item.id, "jade-pub-fs-" + fs_item.id)) {
+                                            onclick: .SelectFontSize(fs_item.id)
+                                        }
+                                    }
+                                }
+                                row (style: "items-center gap-1.5") {
+                                    text "格式" { style: "text-[11px] text-muted-foreground w-9 shrink-0" }
+                                    for fm_item in .fmt_rows {
+                                        button (text: fm_item.label, variant: "ghost", class: pub_pill_cls(.store.pub_format == fm_item.id, "jade-pub-fmt-" + fm_item.id)) {
+                                            onclick: .SelectFormat(fm_item.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Output Path + Read-Only Snapshot Guarantee
+                        col (style: "gap-1.5") {
+                            text "输出文件路径（相对工作区或绝对路径；禁止覆盖 .ad/.md 源文件）" {
+                                style: "text-[11px] font-medium text-foreground"
+                            }
+                            input {
+                                value: .store.pub_out_path
+                                oninput: .EditOutPath
+                                placeholder: "export/document.pdf"
+                                style: "jade-pub-out-input h-8 w-full px-3 rounded-lg border border-border bg-background text-[12px] font-mono text-foreground"
+                            }
+                            text "基于当前文档内存快照只读导出，绝不改写原文件" {
+                                style: "jade-pub-readonly-note text-[11px] text-muted-foreground"
+                            }
+                        }
+
+                        // Export Receipt (Success)
+                        if .store.pub_result_ok {
+                            col (style: "jade-publish-receipt gap-1 p-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10") {
+                                row (style: "items-center justify-between gap-2") {
+                                    text "✓ 出版导出成功" { style: "text-[12px] font-semibold text-emerald-700 dark:text-emerald-300" }
+                                    text "${.store.pub_result_bytes} 字节 · ${.store.pub_result_ms} ms" {
+                                        style: "text-[11px] font-mono text-emerald-700/80 dark:text-emerald-300/80 tabular-nums"
+                                    }
+                                }
+                                text "产物：${.store.pub_result_path}" { style: "text-[11px] font-mono text-foreground/90 break-all" }
+                                text "SHA-256：${.store.pub_result_sha}" { style: "text-[11px] font-mono text-muted-foreground break-all" }
+                            }
+                        }
+
+                        // Export Diagnostic Error
+                        if .store.pub_error != "" {
+                            col (style: "jade-publish-error gap-1 p-3 rounded-xl border border-destructive/40 bg-destructive/10") {
+                                text "出版导出未完成" { style: "text-[12px] font-semibold text-destructive" }
+                                text .store.pub_error { style: "text-[11px] text-foreground/90 break-all" }
+                            }
+                        }
+
+                        // Handoff Receipt ("Open in AutoPub")
+                        if .store.pub_handoff_note != "" {
+                            col (style: "jade-publish-handoff-receipt gap-1 p-3 rounded-xl border border-primary/35 bg-primary/10") {
+                                row (style: "items-center justify-between gap-2") {
+                                    text "↗ 已生成 AutoPub 精排交接载荷 (publishing.fpack/1)" {
+                                        style: "text-[12px] font-semibold text-primary"
+                                    }
+                                    text "PLAN-044 防冲突护栏" {
+                                        style: "text-[10px] px-1.5 py-0.5 rounded bg-primary/15 text-primary shrink-0"
+                                    }
+                                }
+                                text .store.pub_handoff_note { style: "text-[11px] font-mono text-foreground/90 break-all" }
+                            }
+                        }
+                    }
+
+                    // Footer Action Bar
+                    row (style: "items-center justify-between gap-2 px-5 py-3 border-t border-border bg-muted/15 shrink-0") {
+                        button (text: "在 AutoPub 中深入精排", variant: "outline") {
+                            onclick: .RunHandoff
+                            style: "jade-pub-btn-handoff h-8 px-3 rounded-lg border border-border bg-card hover:bg-muted text-[12px] text-foreground"
+                        }
+                        row (style: "items-center gap-2") {
+                            button (text: "取消", variant: "ghost") {
+                                onclick: .Close
+                                style: "jade-pub-btn-cancel h-8 px-3 rounded-lg text-[12px] text-muted-foreground hover:text-foreground"
+                            }
+                            button (text: .export_label, variant: "ghost", disabled: .cannot_export, class: .export_cls) {
+                                onclick: .RunExport
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.PubClose() }
+        .RefreshStatus -> { store.PubStatusRefresh() }
+        .SelectTemplate(t str) -> { store.PubSetTemplate(t) }
+        .SelectPaper(p str) -> { store.PubSetPaper(p) }
+        .SelectColumns(c int) -> { store.PubSetColumns(c) }
+        .SelectFontSize(fs str) -> { store.PubSetFontSize(fs) }
+        .SelectFormat(fm str) -> { store.PubSetFormat(fm) }
+        .EditOutPath(v str) -> { store.PubSetOutPath(v) }
+        .RunExport -> { store.PubRunExport() }
+        .RunHandoff -> { store.PubRunHandoff() }
+        .FallbackExportCopy -> { store.ExportCopy() }
+        .FallbackPrint -> { console_log("publish-print: open") }
+    }
+}

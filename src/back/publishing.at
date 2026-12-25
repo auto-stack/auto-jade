@@ -1,0 +1,609 @@
+// back/publishing.at — PLAN-061 `publishing` Capability consumer (`publishing.fpack/1`).
+//
+// Invariants (SD-6101 / AC-01):
+// 1. Pure read-only discovery (`pub_status_impl`): ZERO disk writes, NEVER invoked
+//    during cold start. Discovers configured `AUTO_JADE_PUB_PROVIDER` / `AUTO_JADE_PUB_URL`
+//    or companion publishing prototype honestly without faking availability.
+// 2. Strict read-only snapshot export (`pub_export_impl`): validates provider,
+//    template/paper/columns/font_size/format and out_path BEFORE any disk I/O
+//    (rejects `..` traversal and overwriting `.ad`/`.md` source documents).
+//    Writes the active unsaved buffer snapshot to an isolated temp directory,
+//    invokes the publishing.fpack/1 service via Tokio-safe `http.post_json`,
+//    unconditionally deletes the temp snapshot dir, verifies output existence &
+//    non-zero size & real SHA-256, and leaves ZERO partial files on failure.
+// 3. Versioned handoff (`pub_handoff_impl`): pure read-only descriptor carrying
+//    `doc_path`, `base_dir`, `doc_rev`, `dirty`, `expected_version`, `template`,
+//    `paper` and PLAN-044 conflict guard notice.
+
+use wsys
+use util
+
+fn pub_json_str(s str) str {
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return "\"" + r + "\""
+}
+
+fn pub_slash_norm(p str) str {
+    var p0 str = p
+    return p0.replace("\\", "/")
+}
+
+fn pub_is_abs(p str) bool {
+    var p0 str = p
+    if p0.starts_with("/") {
+        return true
+    }
+    if p0.starts_with("\\") {
+        return true
+    }
+    if p0.len() > 1 {
+        if p0.slice(1, 2) == ":" {
+            return true
+        }
+    }
+    return false
+}
+
+fn pub_dir_of(path str) str {
+    var p0 str = pub_slash_norm(path)
+    var segs List<str> = p0.split("/")
+    if segs.len() <= 1 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    while i < segs.len() - 1 {
+        if i > 0 {
+            out = out + "/"
+        }
+        out = out + segs[i]
+        i = i + 1
+    }
+    if p0.starts_with("/") {
+        if !out.starts_with("/") {
+            out = "/" + out
+        }
+    }
+    return out
+}
+
+fn pub_strip_trailing_slash(s str) str {
+    var r str = s.trim()
+    while r.len() > 1 && r.ends_with("/") {
+        r = r.slice(0, r.len() - 1)
+    }
+    return r
+}
+
+fn pub_has_traversal(p str) bool {
+    var p0 str = pub_slash_norm(p)
+    var segs List<str> = p0.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i].trim()
+        if seg == ".." {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn pub_is_source_doc_ext(p str) bool {
+    var low str = p.trim().lower()
+    if low.ends_with(".ad") {
+        return true
+    }
+    if low.ends_with(".md") {
+        return true
+    }
+    return false
+}
+
+fn pub_doc_ext_of(doc_path str) str {
+    var low str = doc_path.trim().lower()
+    if low.ends_with(".md") {
+        return "md"
+    }
+    return "ad"
+}
+
+fn pub_base_dir_for(doc_path str, explicit_base str) str {
+    var eb str = explicit_base.trim()
+    if eb != "" {
+        var eb_norm str = pub_slash_norm(eb)
+        var eb_can str = fs.canonical(eb_norm)
+        if eb_can != "" {
+            return pub_slash_norm(eb_can)
+        }
+        return eb_norm
+    }
+    var d0 str = doc_path.trim()
+    var ws str = pub_slash_norm(wsys.root_dir())
+    if d0 == "" {
+        var ws_can str = fs.canonical(ws)
+        if ws_can != "" {
+            return pub_slash_norm(ws_can)
+        }
+        return ws
+    }
+    var full str = pub_slash_norm(wsys.resolve_path(d0))
+    var dir str = pub_dir_of(full)
+    if dir == "" {
+        dir = ws
+    }
+    var can str = fs.canonical(dir)
+    if can != "" {
+        return pub_slash_norm(can)
+    }
+    return dir
+}
+
+fn pub_templates_json() str {
+    var t1 str = "{\"id\":\"academic\",\"name\":\"学术论文\",\"view\":\"article\",\"desc\":\"双栏/单栏摘要、参考文献与公式编号\"}"
+    var t2 str = "{\"id\":\"office_book\",\"name\":\"办公书籍\",\"view\":\"book\",\"desc\":\"清晰目录、章节分页与页眉页脚\"}"
+    var t3 str = "{\"id\":\"press_book\",\"name\":\"出版书籍\",\"view\":\"book\",\"desc\":\"传统书版留白、章节起页与精致衬线排版\"}"
+    var t4 str = "{\"id\":\"news\",\"name\":\"报纸专栏\",\"view\":\"newspaper\",\"desc\":\"多栏版面、跨栏大标题与紧凑信息流\"}"
+    var t5 str = "{\"id\":\"lecture\",\"name\":\"演示文稿\",\"view\":\"slides\",\"desc\":\"宽屏分页讲义与演示幻灯片\"}"
+    return "[" + t1 + "," + t2 + "," + t3 + "," + t4 + "," + t5 + "]"
+}
+
+fn pub_template_valid(t str) bool {
+    if t == "academic" { return true }
+    if t == "office_book" { return true }
+    if t == "press_book" { return true }
+    if t == "news" { return true }
+    if t == "lecture" { return true }
+    return false
+}
+
+fn pub_paper_valid(p str) bool {
+    if p == "a4" { return true }
+    if p == "a5" { return true }
+    if p == "iso-b5" { return true }
+    if p == "us-letter" { return true }
+    return false
+}
+
+fn pub_font_size_valid(fsz str) bool {
+    if fsz == "10pt" { return true }
+    if fsz == "11pt" { return true }
+    if fsz == "12pt" { return true }
+    if fsz == "13pt" { return true }
+    if fsz == "14pt" { return true }
+    return false
+}
+
+fn pub_format_valid(fmt str) bool {
+    if fmt == "pdf" { return true }
+    if fmt == "html" { return true }
+    if fmt == "svg" { return true }
+    return false
+}
+
+fn pub_is_http_url(s str) bool {
+    var low str = s.trim().lower()
+    if low.starts_with("http://") {
+        return true
+    }
+    if low.starts_with("https://") {
+        return true
+    }
+    return false
+}
+
+fn pub_json_str_field(raw str, key str, fallback str) str {
+    var r0 str = raw
+    var k0 str = key
+    var fb str = fallback
+    var val str = ""
+    try {
+        var frag str = json.get(r0, k0)
+        if frag != "" && frag != "null" {
+            var parsed = json.parse(frag)
+            val = json.as_string(parsed)
+        }
+    } catch (e) {
+        val = ""
+    }
+    if val == "" {
+        return fb
+    }
+    return val
+}
+
+fn pub_json_int_field(raw str, key str, fallback int) int {
+    var r0 str = raw
+    var k0 str = key
+    var fb int = fallback
+    var out int = fb
+    try {
+        var frag str = json.get(r0, k0)
+        if frag != "" && frag != "null" {
+            var parsed = json.parse(frag)
+            out = json.as_int(parsed)
+        }
+    } catch (e) {
+        out = fb
+    }
+    return out
+}
+
+fn pub_json_ok_true(raw str) bool {
+    var r0 str = raw.trim()
+    if r0 == "" {
+        return false
+    }
+    var ok_flag bool = false
+    try {
+        var frag str = json.get(r0, "ok")
+        if frag == "true" {
+            ok_flag = true
+        }
+    } catch (e) {
+        ok_flag = false
+    }
+    return ok_flag
+}
+
+/// Probe configured or default publishing provider (pure read-only, zero writes).
+/// Returns a 5-element List<str>:
+///   [0] "1" if available else "0"
+///   [1] provider_id
+///   [2] provider_version
+///   [3] provider_path
+///   [4] transport ("http" | "cli-needs-bridge" | "none")
+///   [5] reason
+fn pub_discover() List<str> {
+    var out List<str> = []
+    var cfg str = Env.get("AUTO_JADE_PUB_PROVIDER").trim()
+    if cfg == "" {
+        cfg = Env.get("AUTO_JADE_PUB_URL").trim()
+    }
+    var cfg_low str = cfg.lower()
+    if cfg_low == "none" || cfg_low == "disabled" {
+        out.push("0")
+        out.push("")
+        out.push("")
+        out.push("")
+        out.push("none")
+        out.push("出版能力已禁用（AUTO_JADE_PUB_PROVIDER=none），可使用原文导出副本或打印预览")
+        return out
+    }
+    if cfg != "" {
+        if pub_is_http_url(cfg) {
+            var base_url str = pub_strip_trailing_slash(cfg)
+            var resp str = ""
+            try {
+                resp = http.post_json(base_url + "/status", "{}")
+            } catch (e) {
+                resp = ""
+            }
+            if pub_json_ok_true(resp) {
+                var pid str = pub_json_str_field(resp, "provider_id", "auto-pub")
+                var pver str = pub_json_str_field(resp, "provider_version", "0.1.0")
+                out.push("1")
+                out.push(pid)
+                out.push(pver)
+                out.push(base_url)
+                out.push("http")
+                out.push("")
+                return out
+            }
+            out.push("0")
+            out.push("")
+            out.push("")
+            out.push(base_url)
+            out.push("http")
+            out.push("配置的出版服务不可达: " + base_url + "（可继续使用原文导出副本或浏览器打印）")
+            return out
+        }
+        if !File.exists(cfg) {
+            out.push("0")
+            out.push("")
+            out.push("")
+            out.push(cfg)
+            out.push("none")
+            out.push("配置的出版提供方不存在: " + cfg)
+            return out
+        }
+        out.push("0")
+        out.push("auto-pub-cli")
+        out.push("0.1.0")
+        out.push(cfg)
+        out.push("cli-needs-bridge")
+        out.push("检测到本地出版提供方 " + cfg + "，请通过 publishing.fpack/1 本地服务桥接（node scripts/pub-service-bridge.mjs）连接，或使用原文导出副本与浏览器打印")
+        return out
+    }
+    // Default discovery when no env var is set: check AUTO_PUB_BIN or companion prototype path.
+    var pub_bin str = Env.get("AUTO_PUB_BIN").trim()
+    if pub_bin != "" && File.exists(pub_bin) {
+        out.push("0")
+        out.push("auto-pub-cli")
+        out.push("0.1.0")
+        out.push(pub_bin)
+        out.push("cli-needs-bridge")
+        out.push("已发现 AUTO_PUB_BIN，请启动 publishing.fpack/1 本地服务后使用，或继续使用原文导出副本与浏览器打印")
+        return out
+    }
+    var companion str = "../auto-down/autodown/prototypes/publishing/host/publish.mjs"
+    if File.exists(companion) {
+        var can str = fs.canonical(companion)
+        if can == "" {
+            can = companion
+        }
+        out.push("0")
+        out.push("auto-pub-prototype")
+        out.push("0.1.0")
+        out.push(pub_slash_norm(can))
+        out.push("cli-needs-bridge")
+        out.push("未检测到运行中的 AutoPub 出版服务（已发现伴随原型 publish.mjs，可通过 scripts/pub-service-bridge.mjs 启用；或继续使用原文导出副本与浏览器打印）")
+        return out
+    }
+    out.push("0")
+    out.push("")
+    out.push("")
+    out.push("")
+    out.push("none")
+    out.push("未检测到 AutoPub 出版服务（可继续使用原文导出副本或浏览器打印）")
+    return out
+}
+
+/// GET /api/pub_status — pure read-only capability discovery (zero disk writes).
+pub fn pub_status_impl() str {
+    var d List<str> = pub_discover()
+    var avail_s str = "false"
+    if d[0] == "1" {
+        avail_s = "true"
+    }
+    var pid str = d[1]
+    var pver str = d[2]
+    var ppath str = d[3]
+    var trans str = d[4]
+    var reason str = d[5]
+    return "{\"ok\":true,\"capability\":\"publishing\",\"protocol\":\"publishing.fpack/1\",\"available\":" + avail_s + ",\"provider_id\":" + pub_json_str(pid) + ",\"provider_version\":" + pub_json_str(pver) + ",\"provider_path\":" + pub_json_str(ppath) + ",\"transport\":" + pub_json_str(trans) + ",\"formats\":[\"pdf\",\"html\",\"svg\"],\"templates\":" + pub_templates_json() + ",\"reason\":" + pub_json_str(reason) + "}"
+}
+
+fn pub_err_json(code str, reason str, exit_code int, diag_msg str) str {
+    var c0 str = code
+    var r0 str = reason
+    var d0 str = diag_msg
+    var diags str = "[]"
+    if d0 != "" {
+        diags = "[{\"code\":" + pub_json_str(c0) + ",\"detail\":" + pub_json_str(d0) + "}]"
+    }
+    return "{\"ok\":false,\"protocol\":\"publishing.fpack/1\",\"error\":" + pub_json_str(c0) + ",\"exit_code\":" + exit_code.str() + ",\"reason\":" + pub_json_str(r0) + ",\"diagnostics\":" + diags + "}"
+}
+
+/// POST /api/pub_export — strict validated read-only snapshot export.
+pub fn pub_export_impl(doc_path str, doc_rev int, source_text str, base_dir str, template str, paper str, columns int, font_size str, out_fmt str, out_path str) str {
+    var dp str = doc_path.trim()
+    var src str = source_text
+    var bd_in str = base_dir
+    var tmpl str = template.trim()
+    var pap str = paper.trim().lower()
+    var cols int = columns
+    var fsz str = font_size.trim().lower()
+    var fmt str = out_fmt.trim().lower()
+    var out_in str = out_path.trim()
+
+    // 1. Validate provider availability FIRST (zero writes on unavailable).
+    var d List<str> = pub_discover()
+    if d[0] != "1" {
+        return pub_err_json("provider-unavailable", d[5], -1, d[5])
+    }
+    var provider_url str = d[3]
+
+    // 2. Strict parameter validation (zero writes on reject).
+    if !pub_template_valid(tmpl) {
+        return pub_err_json("invalid-template", "不支持的出版模板: " + tmpl, -1, "template must be academic|office_book|press_book|news|lecture")
+    }
+    if !pub_paper_valid(pap) {
+        return pub_err_json("invalid-paper", "不支持的纸张规格: " + pap, -1, "paper must be a4|a5|iso-b5|us-letter")
+    }
+    if cols < 1 || cols > 3 {
+        return pub_err_json("invalid-columns", "栏数必须在 1..3 之间", -1, "columns out of range 1..3")
+    }
+    if !pub_font_size_valid(fsz) {
+        return pub_err_json("invalid-font-size", "不支持的正文字号: " + fsz, -1, "font_size must be 10pt..14pt")
+    }
+    if !pub_format_valid(fmt) {
+        return pub_err_json("invalid-format", "不支持的输出格式: " + fmt, -1, "format must be pdf|html|svg")
+    }
+    if out_in == "" {
+        return pub_err_json("invalid-out-path", "输出路径不能为空", -1, "out_path is empty")
+    }
+    if pub_has_traversal(out_in) {
+        return pub_err_json("invalid-out-path", "输出路径禁止包含上级目录穿越（..）", -1, "path traversal rejected: " + out_in)
+    }
+    if pub_is_source_doc_ext(out_in) {
+        return pub_err_json("source-overwrite-forbidden", "输出路径禁止覆盖 .ad / .md 源文档", -1, "cannot export over source document extension: " + out_in)
+    }
+
+    var out_norm str = pub_slash_norm(out_in)
+    var out_abs str = out_norm
+    if !pub_is_abs(out_norm) {
+        var ws_dir str = pub_slash_norm(wsys.root_dir())
+        var rel_clean str = out_norm
+        while rel_clean.starts_with("./") {
+            rel_clean = rel_clean.slice(2, rel_clean.len())
+        }
+        out_abs = ws_dir + "/" + rel_clean
+    }
+    if dp != "" {
+        var doc_abs str = pub_slash_norm(wsys.resolve_path(dp))
+        if out_abs == doc_abs {
+            return pub_err_json("source-overwrite-forbidden", "输出路径禁止与当前源文档路径相同", -1, "out_path matches source doc_path")
+        }
+    }
+
+    var eff_base str = pub_base_dir_for(dp, bd_in)
+    var existed_before bool = File.exists(out_abs)
+
+    // 3. Write unsaved buffer snapshot to an isolated temp directory (NEVER touch doc_path!).
+    var tmp_root str = Env.get("AUTO_JADE_PUB_TMPDIR").trim()
+    if tmp_root == "" {
+        tmp_root = Env.get("TMPDIR").trim()
+    }
+    if tmp_root == "" {
+        tmp_root = "/tmp"
+    }
+    tmp_root = pub_strip_trailing_slash(pub_slash_norm(tmp_root))
+    var ts_ms int = time.now_ms()
+    var tmp_dir str = tmp_root + "/jade-pub-" + ts_ms.str() + "-" + doc_rev.str()
+    var mk_ok bool = fs.mkdir_all(tmp_dir)
+    if !mk_ok && !File.is_dir(tmp_dir) {
+        return pub_err_json("snapshot-failed", "无法创建隔离快照临时目录", -1, tmp_dir)
+    }
+    var fext str = pub_doc_ext_of(dp)
+    var tmp_input str = tmp_dir + "/input." + fext
+    var wr_rc int = File.write_text(tmp_input, src)
+    if wr_rc != 0 || !File.exists(tmp_input) {
+        fs.remove_dir_all(tmp_dir)
+        return pub_err_json("snapshot-failed", "无法写入内存快照临时文件", -1, tmp_input)
+    }
+
+    // Ensure output parent directory exists after validation passed.
+    var out_parent str = pub_dir_of(out_abs)
+    if out_parent != "" && !File.is_dir(out_parent) {
+        fs.mkdir_all(out_parent)
+    }
+
+    // 4. Invoke publishing.fpack/1 provider with isolated snapshot & base_dir.
+    var req_json str = "{"
+    req_json = req_json + "\"protocol\":\"publishing.fpack/1\","
+    req_json = req_json + "\"source_file\":" + pub_json_str(tmp_input) + ","
+    req_json = req_json + "\"source_text\":" + pub_json_str(src) + ","
+    req_json = req_json + "\"base_dir\":" + pub_json_str(eff_base) + ","
+    req_json = req_json + "\"doc_path\":" + pub_json_str(dp) + ","
+    req_json = req_json + "\"doc_rev\":" + doc_rev.str() + ","
+    req_json = req_json + "\"template\":" + pub_json_str(tmpl) + ","
+    req_json = req_json + "\"paper\":" + pub_json_str(pap) + ","
+    req_json = req_json + "\"columns\":" + cols.str() + ","
+    req_json = req_json + "\"font_size\":" + pub_json_str(fsz) + ","
+    req_json = req_json + "\"format\":" + pub_json_str(fmt) + ","
+    req_json = req_json + "\"out_path\":" + pub_json_str(out_abs)
+    req_json = req_json + "}"
+
+    var t_start int = time.now_ms()
+    var resp str = ""
+    try {
+        resp = http.post_json(provider_url + "/export", req_json)
+    } catch (e) {
+        resp = ""
+    }
+    var dur_ms int = time.now_ms() - t_start
+    if dur_ms < 0 {
+        dur_ms = 0
+    }
+
+    // 5. Always delete isolated temporary snapshot directory!
+    fs.remove_dir_all(tmp_dir)
+
+    if !pub_json_ok_true(resp) {
+        if !existed_before && File.exists(out_abs) {
+            File.delete(out_abs)
+        }
+        var exit_c int = pub_json_int_field(resp, "exit_code", 1)
+        var err_reason str = pub_json_str_field(resp, "reason", "出版导出失败或提供方返回错误")
+        var err_diag str = pub_json_str_field(resp, "detail", err_reason)
+        return pub_err_json("export-failed", err_reason, exit_c, err_diag)
+    }
+
+    // 6. Verify output file exists, is non-empty, and compute real SHA-256 on disk.
+    if !File.exists(out_abs) {
+        return pub_err_json("export-failed", "出版提供方返回成功但未产出目标文件", 1, "missing output: " + out_abs)
+    }
+    var out_bytes int = File.size(out_abs)
+    if out_bytes <= 0 {
+        if !existed_before {
+            File.delete(out_abs)
+        }
+        return pub_err_json("export-failed", "出版输出文件为空（0 字节），已清理残留", 1, "empty output: " + out_abs)
+    }
+    var out_sha str = ""
+    try {
+        out_sha = Hash.file_sha256(out_abs).lower()
+    } catch (e) {
+        out_sha = ""
+    }
+    if out_sha == "" {
+        return pub_err_json("export-failed", "无法计算输出文件 SHA-256 校验和", 1, out_abs)
+    }
+
+    var diag_raw str = "[]"
+    try {
+        var df str = json.get(resp, "diagnostics")
+        if df != "" && df.starts_with("[") {
+            diag_raw = df
+        }
+    } catch (e) {
+        diag_raw = "[]"
+    }
+
+    var ok_json str = "{"
+    ok_json = ok_json + "\"ok\":true,"
+    ok_json = ok_json + "\"protocol\":\"publishing.fpack/1\","
+    ok_json = ok_json + "\"out_path\":" + pub_json_str(out_abs) + ","
+    ok_json = ok_json + "\"display_out_path\":" + pub_json_str(out_in) + ","
+    ok_json = ok_json + "\"format\":" + pub_json_str(fmt) + ","
+    ok_json = ok_json + "\"template\":" + pub_json_str(tmpl) + ","
+    ok_json = ok_json + "\"paper\":" + pub_json_str(pap) + ","
+    ok_json = ok_json + "\"columns\":" + cols.str() + ","
+    ok_json = ok_json + "\"font_size\":" + pub_json_str(fsz) + ","
+    ok_json = ok_json + "\"bytes\":" + out_bytes.str() + ","
+    ok_json = ok_json + "\"sha256\":" + pub_json_str(out_sha) + ","
+    ok_json = ok_json + "\"duration_ms\":" + dur_ms.str() + ","
+    ok_json = ok_json + "\"doc_path\":" + pub_json_str(dp) + ","
+    ok_json = ok_json + "\"doc_rev\":" + doc_rev.str() + ","
+    ok_json = ok_json + "\"base_dir\":" + pub_json_str(eff_base) + ","
+    ok_json = ok_json + "\"diagnostics\":" + diag_raw
+    ok_json = ok_json + "}"
+    return ok_json
+}
+
+/// POST /api/pub_handoff — pure read-only versioned handoff descriptor to AutoPub.
+pub fn pub_handoff_impl(doc_path str, doc_rev int, dirty bool, expected_version str, template str, paper str) str {
+    var dp str = doc_path.trim()
+    var ev str = expected_version.trim()
+    var tmpl str = template.trim()
+    if !pub_template_valid(tmpl) {
+        tmpl = "office_book"
+    }
+    var pap str = paper.trim().lower()
+    if !pub_paper_valid(pap) {
+        pap = "a4"
+    }
+    var eff_base str = pub_base_dir_for(dp, "")
+    var d List<str> = pub_discover()
+    var avail_s str = "false"
+    if d[0] == "1" {
+        avail_s = "true"
+    }
+    var dirty_s str = "false"
+    if dirty {
+        dirty_s = "true"
+    }
+    var out str = "{"
+    out = out + "\"ok\":true,"
+    out = out + "\"protocol\":\"publishing.fpack/1\","
+    out = out + "\"action\":\"open-in-autopub\","
+    out = out + "\"doc_path\":" + pub_json_str(dp) + ","
+    out = out + "\"base_dir\":" + pub_json_str(eff_base) + ","
+    out = out + "\"doc_rev\":" + doc_rev.str() + ","
+    out = out + "\"dirty\":" + dirty_s + ","
+    out = out + "\"expected_version\":" + pub_json_str(ev) + ","
+    out = out + "\"template\":" + pub_json_str(tmpl) + ","
+    out = out + "\"paper\":" + pub_json_str(pap) + ","
+    out = out + "\"available\":" + avail_s + ","
+    out = out + "\"provider_id\":" + pub_json_str(d[1]) + ","
+    out = out + "\"provider_path\":" + pub_json_str(d[3]) + ","
+    out = out + "\"reason\":" + pub_json_str(d[5]) + ","
+    out = out + "\"conflict_guard\":\"PLAN-044 expected_version required for writeback\""
+    out = out + "}"
+    return out
+}
