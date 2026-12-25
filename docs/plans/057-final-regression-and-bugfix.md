@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-057
-status: execution_done
+status: reviewed
 feature_name: 集中收尾、缺陷修复、完整回归与默认关联决策
 author: [codex]
 created_at: 2026-12-22T08:14:58Z
-updated_at: 2026-12-25T09:05:00Z
+updated_at: 2026-12-25T09:15:00Z
 plan_revision: 2
-current_step: 5
+current_step: 6
 total_steps: 7
 depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -148,11 +148,15 @@ T-04 拟生成本地清单 `e2e/.runtime/default-editor/057/candidate.json`，�
 - [ ] T-03（work · 依赖 T-02 · V-03/AC-03）**外部人工门禁 PENDING**：已完成试用登记模板与诚实性自动化审计（`v02-v03-v05-audit-integrity` 严禁伪造 5×10 记录）；真实 5 位作者 × 连续 10 个工作日自愿试用须由外部人工团队在隔离副本上执行回填。
 - [x] T-04（work · 依赖 T-03 · V-04/AC-04）auto-jade 交付 `tests/default-editor/057/freeze-candidate.mjs`，冻结四仓及 `auto-os`/`auto-explorer` 提交、10 项构建工件 SHA-256 与 `.md`/`.ad` 独立回退基线至 `e2e/.runtime/default-editor/057/candidate.json`，静态核验负例拒绝与零窗口通过。
 - [x] T-05（work · 依赖 T-04 · V-05/AC-05）在同一冻结候选上完成 `--final 057` 唯一完整无头回归（74/74 实跑通过、0 失败、35 项桌面真机诚实跳过、共 14,735 项断言/单测通过），在 `docs/analysis/default-editor-final-report.md` 与 `docs/specs/release-readiness.md` §9 中逐项诚实签署 `暂缓默认切换（保留现有关联；可开放隔离副本自选试用）` 并附分格式独立回退手册。
-- [ ] T-06（review · 依赖 T-05 · AC-06）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-06（review · 依赖 T-05 · AC-06）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-07（merge · 依赖 T-06 · AC-07）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: review` · PLAN-057 r2 · `scope: final` · `outcome: pass` · `next: merge`（T-07）。详见 [PLAN-057-review.md](../reviews/PLAN-057-review.md)。
+  - 受审基线：`auto-jade` `36c856f`（含代码冻结 `ca06812`，基点 `9d57a8d`）、`auto-ui` `14f3b636`（基点 `9f801b1e`）、`auto-down` `99b994b`（0 提交干净）、`auto-lang` `b10a78911f`（0 提交干净）；`artifact_fingerprint = ff660993c3b94e587f9150a2debbdf439866934940677bb19d28c6eec4ddaaec`，`final-run.json` 精确绑定 `36c856f` 单候选指纹 `ffb777a59f30692346076805f38e7a79cce2a6b555a36a409f6dd411f6f6247d`（74/109 实跑全绿、0 失败、35 项桌面跳过、14,735 断言/单测、零跨版本拼凑）。
+  - 独立实测：`--plan 057` 3/3 PASS（50/50 断言，`wallMs` 324/792/5 ms 均 ≤10 s）；`--final 057 --list` 零窗口/零子进程（519 ms）；12/12 独立对抗篡改探针全过；全部 6 项真实产品回归修复（`DEF-057-03/04/05/06/10/12`）经源码审读及 `--plan 044`/`050`/`051` + `043/045/047` 定向复跑实证通过，6 项测试/上游漂移未弱化原断言意图；SD-01（`release-readiness.md` §9）一致，`e2e/.runtime/` 未入库，legacy `specs.json` 零写入。
+  - 诚实外部放行门禁：T-03 5 位真实作者 × 10 工作日自愿试用（零伪造）与 35 项 `--desktop-only` 物理桌面/Wayland/Windows 项仍为开放外部放行门禁，故 AC-05 全部平台 × 格式（`.md`/`.ad`）× 模式诚实维持 `暂缓默认切换 / 保留现有关联`；非阻断观察 O-1（work 遗留 `pid=4007067` 监听 `9519`）与 O-2 移交 T-07 merge 知悉。
 - 2026-12-25 · `stage: work` · PLAN-057 T-01..T-05 · `outcome: execution_done`（自动化全绿；外部人工/真机门禁诚实保留为 PENDING）· `next: review`。
   - 工作树与分支：`/home/zpm/autostack/.wt/jade-057/`，`auto-jade` `plan-057-dev`（代码冻结提交 `ca06812` + 文档收尾提交）、`auto-ui` `plan-057-dev`（`14f3b636`）、`auto-down` `plan-057-dev`（`99b994b`，0 提交干净）、`auto-lang` `plan-057-dev`（`b10a78911f`，0 提交干净）。
   - 单候选指纹：代码冻结 `fingerprint = a64d52a053a2595ebb8bcef4cc26da52044d3be86d9248924c17294cbdb1d60e`，不变量 `artifact_fingerprint = ff660993c3b94e587f9150a2debbdf439866934940677bb19d28c6eec4ddaaec`（最终文档提交后已重新冻结 `e2e/.runtime/default-editor/057/candidate.json` 并再次整套跑通 `/home/zpm/autostack/plan-artifacts/plan-057/final-run.json`）。
