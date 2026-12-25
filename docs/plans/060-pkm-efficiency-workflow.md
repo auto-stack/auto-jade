@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-060
-status: execution_done
+status: reviewed
 feature_name: Obsidian 知识库效率工作流（双链补全、命令面板、分屏与属性卡）
 author: [codex]
 created_at: 2026-12-25T18:22:00Z
-updated_at: 2026-12-25T19:32:00Z
+updated_at: 2026-12-25T19:45:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-058, PLAN-059]
 affects: [auto-jade, auto-down, auto-ui]
@@ -98,7 +98,7 @@ AutoUI 语义令牌、CodeMirror 6 光标前缀监听与单笔插入事务、既
 - [x] T-01（work · 核对前置 · V-01/AC-01）实现 `Ctrl+Shift+P` 统一命令面板与编辑态 `[[`（含 `#锚点`）/`#标签` 实时自动补全。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）实现左右分屏对照、固定标签与只读双链悬停预览卡片。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）实现文档顶部结构化 Properties 卡片与工作区 `path:`/`tag:`/正则检索增强，补齐 `tests/default-editor/060/` 与 SD-01/SD-02。
-- [ ] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-060-review.md`。
+- [x] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-060-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-060`。
 
 ## 9. 复审记录
@@ -113,6 +113,10 @@ AutoUI 语义令牌、CodeMirror 6 光标前缀监听与单笔插入事务、既
     - 回归验证 `node scripts/editor-check.mjs --plan 058`：4/4 PASS（112/112 断言，零回归）。
     - 视觉截图（均经人工/模型目视复核零重叠零裁切）：`/home/zpm/autostack/plan-artifacts/plan-060/` 下 `v01-dark-cmd-palette.png`、`v01-dark-autocomplete-props.png`、`v02-dark-split-pane.png`、`v02-light-split-pane.png`、`v02-dark-hover-preview.png`、`v03-dark-properties-search-ops.png`。
   - 待后续门禁：T-04 独立终审（AC-04）与 T-05 合并归档（AC-05）。
+- 2026-12-25 · `stage: review` · PLAN-060 r1 · `review_scope: final` · `outcome: pass` · `next: merge`。
+  - 受审基线：`auto-jade` `f60bca2`（基线 `612ab16`）、`auto-ui` `4295f38a`（基线 `2fe93e53`，仅改 `crates/auto-ui-tools/src/vue.rs`）、`auto-down` `ec81459`（只读干净）。
+  - 独立复核：复跑 `--plan 060` 3/3 PASS（71/71 断言，全案 `wallMs <= 2383 ms`）、`auto-ui-tools` `plan060_` 1/1 PASS、回归 `--plan 059` 3/3 PASS（83/83 断言）与 `--plan 058` 4/4 PASS（112/112 断言）；完成 2 轮独立 Chromium 对抗探针（AC-01..AC-03、BOM+CRLF 逐字节无损、反链与快速悬停取消、双链重名/脏锚点与检索算子）及 6 张明暗主题截图目视复核；冻结规范增量 SD-01/SD-02 一致，零阻断发现（记录 O-1..O-3 低风险观察）。
+  - 正式评审报告：[PLAN-060-review.md](../reviews/PLAN-060-review.md)；待办门禁：T-05（merge / AC-05）。
 
 ## 10. 待澄清事项
 
