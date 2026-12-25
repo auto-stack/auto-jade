@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-054
-status: execution_done
+status: reviewed
 feature_name: 支持相对图片预览、粘贴与附件管理
 author: [codex]
 created_at: 2026-12-22T08:13:23Z
-updated_at: 2026-12-25T07:08:00Z
+updated_at: 2026-12-25T07:15:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-047, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -95,11 +95,12 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-jade、auto-ui 打通相对资源解析与图片显示，在 047 文件操作中接地址预览。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui、auto-lang 在 `assets.at` 与文件服务实现先确认文件再插入，验证同名及撤销。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade、auto-ui 增加占位、残留说明和会话释放，对错误资源与切页做定向验收。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: review` · PLAN-054 r2 · `review_scope: final` · `outcome: pass` · `status: reviewed` · `current_step: 4` · `next: merge`（T-05）。独立终审受审提交 `reviewed_commit: a9ee7f1`（跨仓 `auto-lang` `8109129de5`、`auto-down` `cbfd093`、`auto-ui` `320597c4`）：亲跑 `a2r-std` `plan054_` 1/1、`auto-ui-runtime` `plan054_` 4/4、`node scripts/editor-check.mjs --plan 054` 3/3（125/125 断言，wallMs 1593/204/2053 ms 均 ≤10 s）及 6 组独立边界探针 31/31 全绿；核验 `v02-insert-conflict-dialog.png` 与 SD-01（`docs/specs/document-lifecycle.md` §7）一致、零写入 legacy `specs.json`；保留 `--desktop-only` 真机剪贴板/OS 拖放限制。详见正式评审报告 [PLAN-054-review.md](../reviews/PLAN-054-review.md)。
 - 2026-12-25 · `stage: work` · PLAN-054 r2 · `outcome: execution_done` · `current_step: 3` · `next: review`（T-04）。
   - **工作树与分支**：`/home/zpm/autostack/.wt/jade-054/<repo>`，分支 `plan-054-dev`。
   - **跨仓基点与候选提交**：
