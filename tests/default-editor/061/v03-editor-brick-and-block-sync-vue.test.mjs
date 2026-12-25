@@ -76,6 +76,9 @@ sections.push('## 核心结论与锚点目标')
 sections.push('')
 sections.push('此处为 AutoPub 预览回跳的目标关键段落，定位后应平滑滚入视口并柔和脉冲高亮，同时保证原文档零改写。 ^pub-target')
 sections.push('')
+sections.push('第一行多行段落正文，用于验证 F-02 跨行块级富文本字节区间定位。')
+sections.push('第二行末尾携带块锚点，确保多行段落也能在块级富文本模式下精准命中。 ^multi-para')
+sections.push('')
 for (let i = 19; i <= 24; i++) {
   sections.push(`## 附录 ${i}`)
   sections.push('')
@@ -148,6 +151,13 @@ try {
 
   // Capture screenshot while .jade-block-pulse is active in Block Rich Mode!
   await page.screenshot({ path: path.join(ARTIFACTS_DIR, 'v03-editor-brick-block-pulse-dark.png') })
+
+  // F-02: Multi-line paragraph trailing ^multi-para anchor resolves cleanly in Block Rich Mode via [data-byte-start, data-byte-end]
+  const multiRichReveal = await page.evaluate(() => window.__autoJadeEditorBrick.revealBlockId('^multi-para'))
+  await page.waitForTimeout(80)
+  r.eq(multiRichReveal?.ok, true, 'F-02: Block Rich Mode revealBlockId("^multi-para") on multi-line paragraph succeeds')
+  const multiRichText = await page.evaluate(() => document.querySelector('.jade-rich-inner .jade-block-pulse')?.textContent || '')
+  r.check(multiRichText.includes('第二行末尾携带块锚点'), 'F-02: pulsed rich block contains exact multi-line paragraph target text', multiRichText)
 
   // Verify snapshot & zero mutation / zero rev bump / zero disk writes
   const snapAfter = await page.evaluate(() => window.__autoJadeEditorBrick.getSnapshot())

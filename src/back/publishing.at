@@ -442,9 +442,8 @@ pub fn pub_export_impl(doc_path str, doc_rev int, source_text str, base_dir str,
     }
 
     var eff_base str = pub_base_dir_for(dp, bd_in)
-    var existed_before bool = File.exists(out_abs)
 
-    // 3. Write unsaved buffer snapshot to an isolated temp directory (NEVER touch doc_path!).
+    // 3. Write unsaved buffer snapshot to an isolated temp directory (NEVER touch doc_path or out_parent yet!).
     var tmp_root str = Env.get("AUTO_JADE_PUB_TMPDIR").trim()
     if tmp_root == "" {
         tmp_root = Env.get("TMPDIR").trim()
@@ -467,13 +466,11 @@ pub fn pub_export_impl(doc_path str, doc_rev int, source_text str, base_dir str,
         return pub_err_json("snapshot-failed", "无法写入内存快照临时文件", -1, tmp_input)
     }
 
-    // Ensure output parent directory exists after validation passed.
-    var out_parent str = pub_dir_of(out_abs)
-    if out_parent != "" && !File.is_dir(out_parent) {
-        fs.mkdir_all(out_parent)
-    }
+    // Stage provider output strictly inside tmp_dir so failures NEVER create workspace dirs
+    // or corrupt any pre-existing target file at out_abs (F-03).
+    var staged_out str = tmp_dir + "/output." + fmt
 
-    // 4. Invoke publishing.fpack/1 provider with isolated snapshot & base_dir.
+    // 4. Invoke publishing.fpack/1 provider with isolated snapshot, base_dir, and staged output path.
     var req_json str = "{"
     req_json = req_json + "\"protocol\":\"publishing.fpack/1\","
     req_json = req_json + "\"source_file\":" + pub_json_str(tmp_input) + ","
@@ -486,7 +483,7 @@ pub fn pub_export_impl(doc_path str, doc_rev int, source_text str, base_dir str,
     req_json = req_json + "\"columns\":" + cols.str() + ","
     req_json = req_json + "\"font_size\":" + pub_json_str(fsz) + ","
     req_json = req_json + "\"format\":" + pub_json_str(fmt) + ","
-    req_json = req_json + "\"out_path\":" + pub_json_str(out_abs)
+    req_json = req_json + "\"out_path\":" + pub_json_str(staged_out)
     req_json = req_json + "}"
 
     var t_start int = time.now_ms()
@@ -501,38 +498,58 @@ pub fn pub_export_impl(doc_path str, doc_rev int, source_text str, base_dir str,
         dur_ms = 0
     }
 
-    // 5. Always delete isolated temporary snapshot directory!
-    fs.remove_dir_all(tmp_dir)
-
     if !pub_json_ok_true(resp) {
-        if !existed_before && File.exists(out_abs) {
-            File.delete(out_abs)
-        }
+        fs.remove_dir_all(tmp_dir)
         var exit_c int = pub_json_int_field(resp, "exit_code", 1)
         var err_reason str = pub_json_str_field(resp, "reason", "出版导出失败或提供方返回错误")
         var err_diag str = pub_json_str_field(resp, "detail", err_reason)
         return pub_err_json("export-failed", err_reason, exit_c, err_diag)
     }
 
-    // 6. Verify output file exists, is non-empty, and compute real SHA-256 on disk.
-    if !File.exists(out_abs) {
-        return pub_err_json("export-failed", "出版提供方返回成功但未产出目标文件", 1, "missing output: " + out_abs)
+    // 5. Verify staged output file exists, is non-empty, and compute SHA-256 BEFORE touching workspace.
+    if !File.exists(staged_out) {
+        fs.remove_dir_all(tmp_dir)
+        return pub_err_json("export-failed", "出版提供方返回成功但未产出目标文件", 1, "missing staged output: " + staged_out)
+    }
+    var staged_bytes int = File.size(staged_out)
+    if staged_bytes <= 0 {
+        fs.remove_dir_all(tmp_dir)
+        return pub_err_json("export-failed", "出版输出文件为空（0 字节），已清理残留", 1, "empty staged output: " + staged_out)
+    }
+    var staged_sha str = ""
+    try {
+        staged_sha = Hash.file_sha256(staged_out).lower()
+    } catch (e) {
+        staged_sha = ""
+    }
+    if staged_sha == "" {
+        fs.remove_dir_all(tmp_dir)
+        return pub_err_json("export-failed", "无法计算输出文件 SHA-256 校验和", 1, staged_out)
+    }
+
+    // 6. Commit verified artifact into out_abs (creating out_parent only now) and clean tmp_dir unconditionally.
+    var out_parent str = pub_dir_of(out_abs)
+    if out_parent != "" && !File.is_dir(out_parent) {
+        var p_ok bool = fs.mkdir_all(out_parent)
+        if !p_ok && !File.is_dir(out_parent) {
+            fs.remove_dir_all(tmp_dir)
+            return pub_err_json("export-failed", "无法创建输出目录", 1, out_parent)
+        }
+    }
+    var cp_rc int = File.copy(staged_out, out_abs)
+    fs.remove_dir_all(tmp_dir)
+    if cp_rc != 0 || !File.exists(out_abs) {
+        return pub_err_json("export-failed", "无法写入最终输出文件", 1, out_abs)
     }
     var out_bytes int = File.size(out_abs)
-    if out_bytes <= 0 {
-        if !existed_before {
-            File.delete(out_abs)
-        }
-        return pub_err_json("export-failed", "出版输出文件为空（0 字节），已清理残留", 1, "empty output: " + out_abs)
-    }
     var out_sha str = ""
     try {
         out_sha = Hash.file_sha256(out_abs).lower()
     } catch (e) {
         out_sha = ""
     }
-    if out_sha == "" {
-        return pub_err_json("export-failed", "无法计算输出文件 SHA-256 校验和", 1, out_abs)
+    if out_bytes != staged_bytes || out_sha != staged_sha {
+        return pub_err_json("export-failed", "最终输出文件读回校验不一致", 1, out_abs)
     }
 
     var diag_raw str = "[]"

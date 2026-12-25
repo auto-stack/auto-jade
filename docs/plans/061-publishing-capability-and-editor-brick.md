@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-061
-status: executing
+status: execution_done
 feature_name: 出版能力消费口（publishing）、JadeEditor Brick 抽取与前端模块化
 author: [codex]
 created_at: 2026-12-25T20:55:00Z
-updated_at: 2026-12-25T21:40:00Z
+updated_at: 2026-12-25T21:55:00Z
 plan_revision: 1
-current_step: 1
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-060]
 affects: [auto-jade]
@@ -97,9 +97,9 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
 
 拟用分支 `plan-061-dev`，隔离工作树 `/home/zpm/autostack/.wt/jade-061/<repo>`，测试端口 `9617`/`6181`。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01 · 复审重开 F-01/F-03）实现 `src/back/publishing.at` 与 `/api/pub_{status,export,handoff}` 能力消费与隔离只读快照导出/交接（附 `scripts/pub-service-bridge.mjs` 本地桥接器）。
+- [x] T-01（work · 核对前置 · V-01/AC-01 · 复审修复 F-01/F-03 已闭环）实现 `src/back/publishing.at` 与 `/api/pub_{status,export,handoff}` 能力消费与隔离只读快照导出/交接（附 `scripts/pub-service-bridge.mjs` 本地桥接器）。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）实现 `src/front/publish_panel.at`（`PublishExport Brick`）并接入菜单与 `Ctrl+Shift+P` 命令面板，覆盖已连接态与未安装优雅降级态。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03 · 复审重开 F-02）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、4 张明暗视觉截图与 SD-01/SD-02。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03 · 复审修复 F-02 已闭环）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、4 张明暗视觉截图与 SD-01/SD-02。
 - [ ] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-061-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-061`。
 
@@ -114,6 +114,13 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
     - 视觉截图（已逐张 `read_file` 人工审视通过）：`/home/zpm/autostack/plan-artifacts/plan-061/{v02-publish-brick-connected-dark.png,v02-publish-brick-connected-light.png,v02-publish-brick-fallback-dark.png,v03-editor-brick-block-pulse-dark.png}`。
   - 待后续阶段关口：T-04 (`review` / AC-04)、T-05 (`merge` / AC-05)。
 - 2026-12-25 · `stage: review` · PLAN-061 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: auto-jade@49b2765`（只读依赖 `auto-ui@4295f38a`, `auto-down@ec81459`, `auto-lang@38a98df708` 干净零改动） · `affected: T-01/AC-01 (F-01, F-03), T-03/AC-03 (F-02)` · `unaffected: T-02/AC-02` · `next: work` · 详单见 [PLAN-061-review.md](../reviews/PLAN-061-review.md)。复跑 `--plan 061` 3/3 PASS（`477 ms`/`8723 ms`/`3624 ms`）、`--plan 060` 3/3 PASS、`--plan 059` 3/3 PASS、4 张截图目视通过，但独立对抗探针复现 3 项阻断发现（F-01 `pub-service-bridge.mjs` 未校验路径/参数/格式且忽略 `base_dir`；F-02 块级富文本多行段落末尾 `^anchor` 定位返回 `block-not-found`；F-03 `pub_export_impl` 预建 `out_parent` 导致失败残留新建空目录且可能污染既有输出）。
+- 2026-12-25 · `stage: work`（修复轮次 1 / Repair Cycle 1）· PLAN-061 r1 · `outcome: execution_done` · `worktree: /home/zpm/autostack/.wt/jade-061/auto-jade` (`branch: plan-061-dev`, `deps: auto-ui@4295f38a, auto-down@ec81459, auto-lang@38a98df708` 均只读零改动) · `closed: F-01, F-02, F-03`（`T-01/AC-01`, `T-03/AC-03`）：
+  - **F-01（`scripts/pub-service-bridge.mjs`）**：新增 16 MiB 请求体上限（`413 payload-too-large`）、独立白名单校验 `template`/`paper`/`columns (1..3)`/`font_size (10pt..14pt)` 与拒绝 `-` 标志位、独立拦截 `source_file` / `out_path` 空值、`..` 穿越、`.ad`/`.md` 源文档后缀及同路径覆写；诚实校验 `format`，非 `pdf` 返回 `{ ok: false, error: "unsupported-format", reason: "pub-service-bridge 仅支持 PDF 输出" }` 不再误将 PDF 字节复制到 `.html`/`.svg`；支持只读暂存 `body.base_dir` 相对资源（软链/只读拷贝非点文件资源至隔离 `stageDir/src/`，零写入 `base_dir` 且 `finally` 清理）。已在 `061-v01` 新增直连桥接安全与格式/资源回归断言。
+  - **F-02（`scripts/regen-vue.mjs`）**：`computeSourceBlocks` 补充 `endLine` 范围，`resolveBlockTarget` 计算 UTF-8 `byteStart`/`byteEnd` 并按行区间命中块；Block Rich Mode 中 `revealBlockId` 优先按 `.autodown-block-row` 的权威 `[data-byte-start, data-byte-end]` 区间匹配，使多行段落末尾 `^anchor`（如 `Line one\nLine two ^multi-para`）在块级富文本与源码模式下均精准定位与脉冲高亮；已在 `061-v03` 新增多行段落末尾 `^multi-para` 断言并重新运行 `scripts/regen-vue.mjs`。
+  - **F-03（`src/back/publishing.at::pub_export_impl`）**：移除调用提供方前预建 `out_parent` 与直写 `out_abs`；改为先要求提供方输出至隔离临时目录 `tmp_dir/output.<fmt>`，完成响应 `ok: true`、存在性、非空字节数与 SHA-256 核验后，方才创建 `out_parent` 并将已验证产物拷贝至 `out_abs`（含读回字节数与 SHA-256 一致性校验），且所有路径无条件清理 `tmp_dir`。已重编后端并在 `061-v01` 新增双回归用例（向全新嵌套目录失败导出零新建目录；向既有有效 PDF 路径失败导出逐字节保留原文件）。同步更新 SD-01/SD-02 规范。
+  - 验证实测（均 `wallMs <= 10000 ms`）：
+    - `PATH="/usr/lib/chatgpt/resources:$PATH" CARGO_TARGET_DIR=/home/zpm/autostack/.wt/jade-061/target AUTO_JADE_061_PORT=9617 AUTO_JADE_061_FRONT_PORT=6181 node scripts/editor-check.mjs --plan 061` → **3/3 PASS（119/119 断言）**：`061-v01-publishing-capability-backend` 63/63 (`624 ms`)、`061-v02-publish-brick-and-fallback-vue` 21/21 (`6124 ms`)、`061-v03-editor-brick-and-block-sync-vue` 35/35 (`2716 ms`)。
+  - 待复审关口：T-04 复核 F-01/F-02/F-03 后进入 T-05 合并归档。
 
 ## 10. 待澄清事项
 

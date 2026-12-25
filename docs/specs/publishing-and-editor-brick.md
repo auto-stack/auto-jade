@@ -98,12 +98,12 @@
 
 - **后端消费口（`src/back/publishing.at` + `src/back/api.at`）**：
   - `GET /api/pub_status`（纯读、零写盘、不入冷启动）：按序探测 `AUTO_JADE_PUB_PROVIDER` / `AUTO_JADE_PUB_URL`（支持 `none`/`disabled` 显式禁用、本地 `http://127.0.0.1:<port>` `publishing.fpack/1` 服务探测及伴随原型 `publish.mjs` 识别）。
-  - `POST /api/pub_export`（严格前置校验 + 隔离临时目录只读快照）：未保存脏稿（含 CRLF）仅写入 `<tmp>/jade-pub-<ts>-<rev>/input.<ext>`，透传 `base_dir`、导出后无条件清理临时快照目录；校验输出非空与真实磁盘 SHA-256；参数非法、路径穿越 `..`、覆盖 `.ad`/`.md` 源文件或提供方失败时零残留且源文档逐字节不动。
+  - `POST /api/pub_export`（严格前置校验 + 隔离临时目录只读快照 + 临时目录暂存输出）：未保存脏稿（含 CRLF）仅写入 `<tmp>/jade-pub-<ts>-<rev>/input.<ext>`，透传 `base_dir`、提供方输出先暂存于 `<tmp>/jade-pub-.../output.<fmt>`；仅在提供方返回成功且校验暂存产物非空与 SHA-256 通过后才创建 `out_parent` 并复制到最终 `out_path`，结束后无条件清理临时目录；参数非法、路径穿越 `..`、覆盖 `.ad`/`.md` 源文件或提供方失败时**零工作区写入、零空目录残留、既有旧产物逐字节完好**。
   - `POST /api/pub_handoff`（纯读）：返回 `action: "open-in-autopub"`、`doc_path`、`base_dir`、`doc_rev`、`dirty`、`expected_version` 与 `conflict_guard: "PLAN-044 expected_version required for writeback"`。
-  - 伴随 CLI 桥接器：`scripts/pub-service-bridge.mjs` 将 `auto-down/autodown/prototypes/publishing/host/publish.mjs` 暴露为标准本地 `publishing.fpack/1` HTTP 服务。
+  - 伴随 CLI 桥接器：`scripts/pub-service-bridge.mjs` 将 `auto-down/autodown/prototypes/publishing/host/publish.mjs` 暴露为标准本地 `publishing.fpack/1` HTTP 服务，独立实施请求体大小上限、模板/纸张/栏数/字号白名单、`..`/`.ad`/`.md` 防护、非 PDF 格式如实返回 `unsupported-format`（不伪造非 PDF 产物）及基于 `base_dir` 的只读相对资源暂存。
 - **前端 Brick 与模块化**：
   - `src/front/publish_panel.at`（`PublishExport Brick`）、`src/front/jade_editor_brick.at`（`JadeEditor Brick` 定位指示条与契约辅助）、`src/front/pkm_util.at`（自 `app.at` 拆出的 24 个纯函数模块，`app.at` 行数由 9885 降至 9658）、`src/front/bricks/{jade-editor.brick.json,publish-export.brick.json,publishing-ape-contrib.json}`。
-  - Vue 运行期桥接在 `window.__autoJadeEditorBrick` 暴露 `getContract()`、`getSnapshot()`、`revealBlockId(blockId)`、`setMode(mode)` 与 `focus()`；`revealBlockId` 在源码模式（CodeMirror 6 `revealRange` + rAF 行脉冲）与块级富文本模式（`.autodown-block-row` / `data-block-id` / `^anchor` 定位 + `.jade-block-pulse` 1.5s 脉冲）下均做到**零改写正文、零修订递增、零写盘**。
+  - Vue 运行期桥接在 `window.__autoJadeEditorBrick` 暴露 `getContract()`、`getSnapshot()`、`revealBlockId(blockId)`、`setMode(mode)` 与 `focus()`；`revealBlockId` 在源码模式（CodeMirror 6 `revealRange` + rAF 行脉冲）与块级富文本模式（优先按 `.autodown-block-row` 的 `[data-byte-start, data-byte-end]` 与 `data-block-id` / 多行范围匹配，涵盖多行段落末尾 `^anchor`，并施加 1.5s `.jade-block-pulse` 脉冲）下均做到**零改写正文、零修订递增、零写盘**。
 - **已知上游边界（如实记录）**：
   - 上游 `auto-lang`（`38a98df708`）的 `auto_host_runtime::a2r_std` 尚未向 `api: "rust"` 伴生模块导出 `process::spawn` / `shell::exec`，因此 `src/back/publishing.at` 严格通过 Tokio 安全的 `http.post_json` 对接 `publishing.fpack/1` 本地服务（完全对齐 AutoOS ACS §2 OS Service 形态）；检测到本地 CLI 脚本但未运行桥接服务时，`GET /api/pub_status` 如实报告 `available: false` 与 `scripts/pub-service-bridge.mjs` 启用提示，绝不伪报可用。
   - `auto-pub` 主应用仓库侧的正式 `publishing-service` 注册与 `JadeEditor Brick` 宿主挂载按路线图移交 `auto-pub` 后续计划联合验收。
