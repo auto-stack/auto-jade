@@ -1,0 +1,75 @@
+---
+plan_id: PLAN-065
+status: drafting
+feature_name: 本地优先 AI 知识副驾驶（AutoAI aaid ACS 消费口 + 双栏 Diff 无损应用）
+author: [codex]
+created_at: 2026-12-26T00:55:00Z
+updated_at: 2026-12-26T00:55:00Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-064]
+affects: [auto-jade]
+supersedes_spec_components:
+  - docs/specs/editor-host-capabilities.md
+  - docs/specs/editor-safety.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-25-beyond-obsidian-notion-phase3-roadmap.md#plan-065
+---
+
+# PLAN-065 · P1 · 本地优先 AI 知识副驾驶（AutoAI `aaid` ACS 消费口 + 双栏 Diff 无损应用）
+
+## 0. 变更摘要
+
+**auto-jade 牵头。** 遵循 AutoOS ACS 体系（[11-autoos-capability-system.md](../../../auto-os/docs/design/11-autoos-capability-system.md)）消费兄弟仓 `auto-ai` 的 `auto-ai-daemon`（`aaid`）本地 HTTP 网关，同时超越 **Notion AI（云端锁定、直接改正文、隐私不可控）** 与 **Obsidian 第三方插件（缺乏统一密钥托管、无单步撤销与 Frontmatter 无损保证）**：
+1. **零密钥托管与本地优先优雅降级**：`auto-jade` 绝不直连外部 LLM、绝不保存 API Key，只通过本地 `http://127.0.0.1:17654`（可由 `AUTO_JADE_AI_URL` 覆盖，`none`/`disabled` 显式禁用）按 `aaid` 规范协议（`GET /v1/status`、`GET /v1/models`、`POST /v1/chat/completions`）按需调用；当 `aaid` 未启动或被禁用时，**零联网、零写盘**优雅降级，并仍提供纯本地确定性「文档结构摘要 / 关键词标签建议 / 行动项提取」离线辅助能力；
+2. **显式可控的知识邻域上下文**：支持「仅当前文档」与「当前文档 + 1 跳双链邻域（反链/出链）」两种上下文范围，发送前明确展示已纳入的文档清单与字符预算，支持点击引用徽章 `[1] 文档名` 一键跳源；
+3. **双栏/行级 Diff 审查 + 单步可撤销无损应用**：所有 AI 改写建议**绝不直接覆写编辑区或磁盘**，必须在副驾驶面板内展示清晰的行级 Diff 审查视图（红删绿增），绑定 `base_rev` 修订校验；用户确认后经 CM6 隔离事务写入（**一次 `Ctrl+Z` 整体撤销**），或一键「追加建议标签到 Frontmatter」（复用 PLAN-063 `[0, fmEnd)` 逐字节无损补丁）或「另存为新笔记」（PLAN-044 排他新建）。
+
+## 1. 目标
+
+让知识库内的 AI 问答、润色、结构化提炼与标签建议做到**“上下文透明、隐私可控、改动可审、撤销一步、离线可用”**。
+
+## 2. 架构方案
+
+| 模块 | 交付责任 |
+| --- | --- |
+| `src/back/ai_copilot.at` + `src/back/api.at` | 新增 `GET /api/ai_status`（纯读探测 `AUTO_JADE_AI_URL` 或默认 `http://127.0.0.1:17654` 的 `GET /v1/status` + `/v1/models`，零写盘、不入冷启动；不可达或禁用时如实返回 `available: false` 与 `offline_fallback: true`）、`POST /api/ai_assist`（接收 `action`: `ask`\|`summarize`\|`polish`\|`outline`\|`suggest_tags`、`doc_path`、`doc_rev`、`source_text`、`selection_text`、`question`、`include_neighbors`、`model`、`max_context_chars`；仅当 `include_neighbors: true` 时在后端纯读提取 1 跳关联文档标题与摘要，返回透明 `context_sources` 清单；`aaid` 可用时发送标准 canonical `CompletionRequest` 至 `POST /v1/chat/completions` 解析 `ContentBlock::Text`，不可用时走纯本地确定性离线分析器返回结构化结果；全程**零磁盘写入**）。 |
+| `src/front/ai_panel.at` + `scripts/ai-copilot-client.ts` + `src/front/app.at` + `src/front/editor_store.at` + `scripts/regen-vue.mjs` | 右栏新增第五页签「AI 副驾驶」（`Ctrl+Shift+I` / Ribbon 图标 / `Ctrl+Shift+P` 打开）：顶部提供服务状态胶囊（`AutoAI 已连接 · <model>` / `离线本地模式`）、上下文范围开关（`当前文档` / `+1跳邻域`）与透明上下文来源条；4 个快捷动作按钮（`摘要`、`润色`、`提炼行动项`、`推荐标签`）+ 问答输入框；结果区支持带引用跳转的回答卡、行级 Diff 审查卡（红删绿增，绑定 `base_rev`）与四项安全落地按钮（`应用到编辑区 [单步撤销]`、`追加标签 [无损FM]`、`另存为新笔记`、`复制`）；修订漂移或只读态时拒绝直接覆盖并提示重新生成。 |
+| `src/front/bricks/ai-copilot-ape-contrib.json` | 声明 `ai-copilot` 能力消费契约（对齐 ACS §5，最小权限 `document.read-snapshot` + `ai.complete`，不含直接写源权限）。 |
+
+## 3. 详细设计
+
+### 界面设计图
+
+![PLAN-065 本地优先 AI 知识副驾驶（AutoAI ACS 消费口与双栏 Diff 无损应用）设计图](attachments/designs/065-local-ai-knowledge-copilot.jpg)
+
+### 核心规格
+- **ACS 协议对齐（`auto-ai-daemon` `aaid`）**：
+  - 探测优先级：`AUTO_JADE_AI_URL`（支持 `none`/`disabled` 显式关闭，仅允许回环地址 `http://127.0.0.1:<port>` / `http://localhost:<port>`，拒绝任意公网 SSRF URL！）→ 默认 `http://127.0.0.1:17654`。
+  - Canonical 请求体严格符合 `ai-config/src/wire.at`：`{ model, system_prompt, messages: [{ role: "user", content: [{ type: "text", text: "..." }] }], max_tokens, stream: false, tools: [], model_chain: [] }`；解析返回 `content` 中的 `{ type: "text", text }` 块。
+- **离线本地辅助回退（Offline Fallback）**：当 `aaid` 不可达或禁用时，绝不报错瘫痪，而是明确标示「离线本地辅助模式」，本地纯计算支持：文档摘要（提取标题层级与首段要点）、行动项提取（扫描 `- [ ]` / `TODO` 与关键句）、推荐标签（基于词频与工作区已有标签匹配，绝不凭空编造）及基于当前文档+1跳邻域的关键句检索问答。
+- **Diff 审查与修订门禁**：
+  - 凡返回 `proposed_text`（如润色、追加摘要节）时，前端以 LCS 行级 Diff 渲染 `.jade-ai-diff-card`（显示 `-` 删除行与 `+` 新增行，并标注基准 `doc_rev`）。
+  - 点击「应用到编辑区」前校验：(1) 编辑器非只读且处于源码编辑态；(2) 当前文档路径与 `doc_rev` 与生成时一致（若已被用户修改，拒绝覆写并提示「文档已变更，请重新生成或复制」）；(3) 应用通过 CM6 隔离单步事务执行，**一次 `Ctrl+Z` 完整回退**。
+  - 点击「追加建议标签」先检查当前标签是否干净，再经 PLAN-063 `/api/base_patch_prop`（带 `expected_version`）仅修补 `[0, fmEnd)` Frontmatter（若当前标签有未保存修改则拒绝写盘并提示先保存）。
+  - 全程 `ai_status` 与 `ai_assist` **零磁盘写入**，`Escape` 归还焦点至 `.cm-content`。
+
+### 规范增量
+- SD-01 · `docs/specs/editor-host-capabilities.md` · 新增 §1.20（本地优先 AI 知识副驾驶、`auto-ai` `aaid` ACS 消费口、1 跳邻域透明上下文与离线回退）。
+- SD-02 · `docs/specs/editor-safety.md` · 新增 §13（AI 建议零自动覆写、回环地址 SSRF 防护、行级 Diff 修订门禁与单步撤销应用契约）。
+
+## 4. 测试设计（`tests/default-editor/065/`，每案 `wallMs <= 10000 ms`）
+- `065-v01-ai-copilot-backend-and-aaid-contract`：启动本地 mock `aaid` HTTP 服务与禁用模式双路径测试，验证 `GET /api/ai_status` 纯读零写与 SSRF 非回环 URL 拒绝；验证 `POST /api/ai_assist` 发送标准 `aaid` canonical `ContentBlock` 请求、1 跳邻域 `context_sources` 提取、`aaid` 不可达时纯离线本地摘要/标签/问答回退，以及全流程工作区零磁盘写入。
+- `065-v02-ai-copilot-diff-apply-vue`：无头 Chromium 验证 `Ctrl+Shift+I` / `Ctrl+Shift+P` / 右栏「AI 副驾驶」打开、连接 mock `aaid` 展示模型与 1 跳上下文引用点击跳源、润色生成行级 Diff 审查卡（红删绿增）、点击「应用到编辑区」后一次 `Ctrl+Z` 完整撤销、文档变更后修订门禁拒绝过期 Diff 应用、离线降级模式展示、一键另存为新笔记与明暗双主题截图。
+
+## 5. 执行步骤
+- [ ] T-01（work · V-01/AC-01）实现 `src/back/ai_copilot.at` + `src/back/api.at`（`ai_status`、`ai_assist`、`aaid` canonical 协议、回环校验、1 跳邻域上下文与本地离线回退）。
+- [ ] T-02（work · V-02/AC-02）实现 `src/front/ai_panel.at` + `scripts/ai-copilot-client.ts` + `src/front/bricks/ai-copilot-ape-contrib.json`（右栏 AI 副驾驶、透明上下文条、行级 Diff 审查卡、修订门禁与单步撤销应用）。
+- [ ] T-03（work）补齐 `tests/default-editor/065/`、明暗截图与 SD-01/SD-02，确认 `--plan 065` 与 `--plan 063`/`064` 零回归。
+- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-065-review.md`。
+- [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-065`。
+
+## 6. 复审记录
+- 2026-12-26 · `stage: new` · PLAN-065 r1 · `outcome: pass` · `next: work`。
