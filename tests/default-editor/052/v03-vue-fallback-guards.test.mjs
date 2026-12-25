@@ -21,9 +21,7 @@ const DOC_A = [
   '',
   '在受限保真模式下，您可以直接编辑普通段落文字，同时保留 [[双链与反链]] 原样。',
   '',
-  '```rust',
-  'let range = SourceRange::new(10, 20);',
-  '```',
+  '    let range = SourceRange::new(10, 20);',
   '',
 ].join('\n')
 const DOC_B = '# 另一文档\n\n普通正文。\n'
@@ -57,7 +55,7 @@ try {
   const body = t0()
 
   // Switch to Rich Mode
-  await page.getByRole('button', { name: '富文本 (受限保真)' }).click()
+  await page.getByRole('button', { name: /块级富文本|富文本 \(受限保真\)/ }).click()
   await page.locator('[data-lossless-editor="true"]').waitFor({ state: 'visible', timeout: 5000 })
   await page.waitForTimeout(80)
 

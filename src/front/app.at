@@ -3034,13 +3034,13 @@ widget App {
                                 }
                                 if .store.editor_mode == "rich" {
                                     button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500 text-white") {
-                                        text "富文本 (受限保真)" {}
+                                        text "块级富文本" {}
                                         onclick: .ActModeRich
                                     }
                                 }
                                 if .store.editor_mode != "rich" {
                                     button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded") {
-                                        text "富文本 (受限保真)" {}
+                                        text "块级富文本" {}
                                         onclick: .ActModeRich
                                     }
                                 }

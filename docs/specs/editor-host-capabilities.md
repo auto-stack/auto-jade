@@ -207,6 +207,22 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在无头环境完成 `auto-ui-runtime` 单元测试（3 项 `plan058_*`）、编译 Rust 后端偏好接口实测及无头 Chromium 全流程（V-01/V-02/V-03）；原生 AV 桌面窗口实机指针拖拽与物理 DPI 渲染（`--desktop-only`）继续单独记账，不以无头证据外推。
 
+### 1.14 飞书 / Notion 风格块级无损富文本编辑（PLAN-059 · SD-01）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-down` `src/editor/engine/lossless-rich-patch.ts` + `EngineEditor.vue`（`losslessMode`）+ `autodown-editor.css`、`auto-ui` `crates/auto-ui-runtime/src/ui/autodown_editor/lossless.rs`、`auto-jade` `src/front/app.at` + `scripts/regen-vue.mjs`。
+> 证据：`tests/default-editor/059/`（`node scripts/editor-check.mjs --plan 059`，3 案 83/83 断言；含 `@autodown/engine` Vitest 16/16 与 `auto-ui-runtime` `plan059_` 6/6）及视觉截图 `/home/zpm/autostack/plan-artifacts/plan-059/`。
+
+| 能力 | Vue 轨（`EngineEditor.vue` `losslessMode` + `app.at` + `vm-natives.ts`） | 原生内核（`auto-ui-runtime::ui::autodown_editor::lossless`） | 约束 |
+| --- | --- | --- | --- |
+| 模式切换与舒适画布 | 顶栏模式切换升级为「源码 \| 块级富文本 \| 阅读模式 \| 只读预览」，状态栏同步显示 `块级富文本`；无边框全幅滚动容器 + `.jade-canvas-readable` 居中 `760px`（`720px` 正文 + `40px` 左侧手柄区），共享 PLAN-058 `--jade-editor-font-size`/`--jade-editor-line-height`/`--jade-editor-font-family` 排版变量 | 同源 `LosslessRichSession` 无损字节模型 | 切入块级富文本零重序列化、零脏标、零修订递增 |
+| 块左侧悬停手柄与块操作菜单 | 每块包裹于 `.autodown-block-row`；悬停/聚焦柔和显示左侧 `+`（打开 `/` 斜杠菜单在当前块后插块）与 `⋮⋮`（HTML5 拖拽重排 + 点击打开 `.autodown-block-menu`：`转换为` 10 种块类型、`复制块副本`、`上移块`、`下移块`、`删除块`）；拖拽显示蓝色 `.autodown-drop-indicator` 落点线 | `parse_lossless_blocks`、`move_block_patch`、`delete_block_patch`、`convert_block_type_patch`（`plan059_*` 单测） | 受保护块（YAML/raw HTML/`$Ext`）不暴露删除/拖拽手柄；所有块操作走单笔原子 `SrcPatch` |
+| `/` 斜杠命令面板与选区 Bubble Menu | 空块或段首/空白后键入 `/` 或点击 `+` 弹出可检索双列 `.autodown-slash-menu`（支持中英文/拼音首字母过滤、`ArrowUp`/`ArrowDown`/`Enter`/`Escape`，覆盖 12 类块）；选中可编辑片段内文字弹出 `.autodown-bubble-menu`（加粗 `Ctrl+B`、斜体 `Ctrl+I`、删除线、行内代码、高亮 `==`、链接 `Ctrl+K`），再次点击智能剥离标记 | `toggle_inline_mark_patch`（严格 UTF-8 字符边界校验与智能包裹/剥离） | 严禁跨块/跨受保护语法节点触发行内格式改写 |
+| 交互式多类块无损编辑 | 任务清单/列表（复选框精确 1 字节 `[ ]` ↔ `[x]` 切换、项正文局部编辑、Enter 续项）、Callout 提示块（`NOTE`/`TIP`/`WARNING`/`IMPORTANT`/`CAUTION` 类型切换与正文编辑）、引用块、围栏代码块（顶部语言胶囊下拉 + 一键复制 + 正文编辑，保留围栏与行尾）、GFM 表格（单元格就地编辑、`+ 行`、`+ 列`，保留分隔行）、分割线 `hr` | `toggle_task_item_patch`（精确 1 字节补丁）及受保护块/版本/边界拒写守卫 | 仍未开放的复杂块（YAML、raw HTML、`$Ext(`、缩进代码、数学/Mermaid）诚实保留 `🔒 只读保护` |
+| 跨模式单一撤销与 044 保存门 | 所有块操作复用 10 参 `rich-patch` 事件进入 `EditorStore.RichPatch` → CodeMirror 6 单笔隔离事务（`isolateHistory('full')`），块插入/移动/转换/勾选/删改均支持块态与源码态连续单步 `Ctrl+Z`/`Ctrl+Y` 撤销重做，保存统一走 PLAN-044 原子保存门 | `LosslessRichSession` 与 `invertPatches` 逐字节往返校验 | 绝不调用整文 `serialize()`；未编辑字节（BOM/YAML/CRLF/`[[双链]]`/raw HTML）逐字节 100% 恒等 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在无头环境验证了 `@autodown/engine` Vitest（16/16）、`auto-ui-runtime` `plan059_` 原生内核单测（6/6）及无头 Chromium 端到端链路（3 案 83/83 断言 + 5 张视觉截图）与 PLAN-052 回归（4 案 223/223 断言）；原生 AV 桌面窗口实机交互与实时多人协同（CRDT）不在本计划范围。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

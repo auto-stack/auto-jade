@@ -322,3 +322,20 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 4. **视图恢复零写不变量（AC-03）**：
    - 切页、查找定位（`revealRange`）及重载后视图状态恢复均以 `addToHistory: false`
      的纯选区/视口操作执行，绝不改动 `body`/`original_body`/`dirty`/撤销栈。
+
+## 11. 块级无损补丁（增删移转/行内格式）字节不变式与保护边界（PLAN-059 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-down` `src/editor/engine/lossless-rich-patch.ts`（`toggleTaskItemPatch` / `insertListItemAfterPatch` / `insertBlockAfterPatch` / `deleteBlockPatch` / `duplicateBlockPatch` / `moveBlockPatch` / `convertBlockTypePatch` / `toggleInlineMarkPatch` / `editCodeBlockLangPatch` / `editCodeBlockBodyPatch` / `editCalloutTypePatch` / `editTableCellPatch` / `addTableRowPatch` / `addTableColPatch`）、`auto-ui` `crates/auto-ui-runtime/src/ui/autodown_editor/lossless.rs`、`auto-jade` `src/front/editor_store.at`。验证：`tests/default-editor/059/`（`059-v01` / `059-v02` / `059-v03`）。
+
+1. **单笔最小包围字节区间不变式**：
+   - 全部 12+ 类块级操作均生成**单笔精确 UTF-8 字节区间 `SrcPatch`（`[byteStart, byteEnd) -> replacement`）**，严禁调用整文 `serialize()`。
+   - **任务勾选**：`toggleTaskItemPatch` 仅改写 `[ ]` ↔ `[x]` 中间的 **1 个字节**（`byteEnd - byteStart == 1`），不动缩进、列表标记、行内文本与 `[[双链]]`。
+   - **块移动（拖拽 / 上移下移）**：`moveBlockPatch` 仅构造覆盖被移动块与目标位最小连续范围 `[minStart, maxEnd)` 的单笔原子补丁，直接切片拼接参与块的原始字节与原始空行间隔，范围外全部块逐字节零改动，且单次 `Ctrl+Z` 原子还原。
+   - **块转换 / 代码块 / Callout / 表格**：各自仅修补对应块字节范围、语言标识区间、Callout 类型标识（`[!TYPE]` 内 2–16 字节）或单个单元格区间，保留围栏字符/长度、表格分隔行及外部全部块原样。
+2. **UTF-8 BOM、YAML Frontmatter 与 LF/CRLF 保真**：
+   - 所有块级补丁均强制 `byteStart >= bomBytes`（绝不触碰文件头 3 字节 BOM），且检测整文行尾规范（`detectDocumentEol`：含 `\r\n` 则新插/转换/代码块正文统一使用 CRLF，否则 LF）。
+   - YAML Frontmatter（含 BOM 前缀情形）受绝对置顶与只读保护：在文档首部插块（`afterBlockId == ""`）自动落于 YAML Frontmatter 之后；禁止对 YAML Frontmatter 执行删除、复制、转换或跨其拖拽移动。
+3. **UTF-8 字符边界、语法边界与版本一致双端校验**：
+   - TS 引擎与 Rust 原生内核双端统一强制校验 `expectedVersion == currentVersion`、`isByteBoundary`（拒绝落入多字节 CJK/Emoji 字符内部的偏移，返回 `cut_codepoint`）、`0 <= byteStart <= byteEnd <= byteLength`（越界返回 `out_of_range`）、围栏闭合注入与表格未转义 `|` 注入拦截，以及 `invertPatches` 逐字节往返一致性校验。
+4. **未支持复杂块安全回退边界**：
+   - 原始 HTML 块（CommonMark 块级标签如 `<div>`/`<details>`/`<!--`）、YAML Frontmatter、未知扩展 `$Ext(...)`、缩进代码块及数学/Mermaid 块继续归类为 `protected`，保留 `🔒 只读保护` 卡片，任何键入、删除、复制、转换或移动均以 `protected_syntax:<kind>` 拒绝（零原文改动、零磁盘写请求），并沿用 §9 安全回退横幅与源码显式确认路径。

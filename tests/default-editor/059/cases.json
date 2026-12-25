@@ -1,0 +1,44 @@
+{
+  "plan": "059",
+  "cases": [
+    {
+      "id": "059-v01-block-lossless-ops-vue",
+      "plan": "059",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 (Vue): interactive task checkbox 1-byte toggle, list edit, Callout type/body edit, Code block lang/body edit, Table cell/+row/+col, readable width & typography CSS vars, and PLAN-044 save/reopen preserving BOM/YAML/CRLF/[[wikilink]]/raw HTML byte-for-byte across .ad and .md",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/059/v01-block-lossless-ops-vue.test.mjs"],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/059/.results/059-v01-block-lossless-ops-vue.json"
+    },
+    {
+      "id": "059-v02-gutter-slash-bubble-undo-vue",
+      "plan": "059",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 (Vue): left gutter + / ⋮⋮ handles, / Slash command menu insert, Block action menu (convert/duplicate/move/delete), HTML5 drag reorder, Selection Bubble Menu (bold wrap+unwrap/italic/code), and single-step Ctrl+Z undo across Block Rich and Source modes",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/059/v02-gutter-slash-bubble-undo-vue.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/059/.results/059-v02-gutter-slash-bubble-undo-vue.json"
+    },
+    {
+      "id": "059-v03-guards-and-parity",
+      "plan": "059",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 (Vue + engine + native): protected raw HTML / YAML / stale revision / out-of-range / read-only zero-write guards, @autodown/engine Vitest lossless-rich-patch + lossless-block-ops, and auto-ui-runtime plan059_ Rust unit tests",
+      "track": "vue + engine Vitest + native Rust kernel",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/059/v03-guards-and-parity.test.mjs"],
+      "expected_assertions": 18,
+      "result_file": "tests/default-editor/059/.results/059-v03-guards-and-parity.json"
+    }
+  ]
+}

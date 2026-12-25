@@ -40,7 +40,7 @@ try {
   r.eq(st.active_rev, 0, 'initial revision is 0')
 
   // 2. Switch to Rich Mode ("富文本 (受限保真)") -> zero re-serialization, no Save button
-  await page.getByRole('button', { name: '富文本 (受限保真)' }).click()
+  await page.getByRole('button', { name: /块级富文本|富文本 \(受限保真\)/ }).click()
   await page.locator('[data-lossless-editor="true"]').waitFor({ state: 'visible', timeout: 5000 })
   await page.waitForTimeout(80)
 
@@ -110,7 +110,7 @@ try {
   r.eq(st.editor_mode, 'preview', 'switched to preview mode')
   r.eq(st.active_body, expectedAfterReplace, 'preview mode does not mutate body')
 
-  await page.getByRole('button', { name: '富文本 (受限保真)' }).click()
+  await page.getByRole('button', { name: /块级富文本|富文本 \(受限保真\)/ }).click()
   await page.locator('[data-lossless-editor="true"]').waitFor({ state: 'visible', timeout: 5000 })
   await page.waitForTimeout(80)
 
