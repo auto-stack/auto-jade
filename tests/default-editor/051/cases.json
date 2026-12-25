@@ -37,7 +37,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/051/v03-coalesce-and-inc-index.test.mjs"],
-      "expected_assertions": 35,
+      "expected_assertions": 50,
       "result_file": "tests/default-editor/051/.results/051-v03-coalesce-and-inc-index.json"
     }
   ]

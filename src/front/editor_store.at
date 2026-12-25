@@ -2126,6 +2126,9 @@ store EditorStore {
                                             .tabs[j].draft_state = "pending"
                                         }
                                         console_log("draft-saved: " + fd_doc + ":" + fd_erev.str())
+                                    } else {
+                                        .tabs[j].draft_state = "error"
+                                        console_log("draft-error: " + fd_doc + " " + fdr)
                                     }
                                 }
                             }

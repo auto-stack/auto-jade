@@ -126,11 +126,63 @@ try {
   r.eq(fs.readFileSync(path.join(ws, corpus.deepCjkMdRel), 'utf8'), mdFinal, 'save: exact final bytes written on disk')
   r.eq(v(store2.active_dirty), false, 'save: tab clean after save')
 
-  // === Part B: Incremental Workspace Index Exact Parity, Corrupt Fallback & Stale Non-Backfill ===
-  // 1. Cold full build
+  // F-02 regression: SaveSeq pre-drain draft_checkpoint transient failure + save conflict
+  // must reset draft_state to "error" (never stuck in "sending") so subsequent edits recover!
+  const store3 = mod.createEditorStore()
+  await store3.Open(corpus.indexRel)
+  const idxOrig3 = v(store3.active_body)
+  await store3.SrcEdit(idxOrig3 + '\nF02首笔\n')
+  r.eq(await until(() => v(store3.tabs)[0]?.draft_seq >= 1), true, 'f02: initial checkpoint confirmed')
+  store3.SrcEdit(idxOrig3 + '\nF02二笔\n')
+  store3.SrcEdit(idxOrig3 + '\nF02三笔\n')
+  r.eq(v(store3.tabs)[0].draft_state, 'pending', 'f02: tab enters pending coalesced window')
+
+  const realFetch = globalThis.fetch
+  let injectFault = true
+  globalThis.fetch = (input, init) => {
+    const s = String(input)
+    if (injectFault && s.includes('/api/draft_checkpoint')) {
+      return Promise.resolve(new Response(JSON.stringify('err:transient'), { status: 200, headers: { 'content-type': 'application/json' } }))
+    }
+    if (injectFault && s.includes('/api/write_source_versioned')) {
+      return Promise.resolve(new Response(JSON.stringify('conflict\nv-ext\nexternal change\n'), { status: 200, headers: { 'content-type': 'application/json' } }))
+    }
+    return realFetch(input, init)
+  }
+  try {
+    await store3.SaveSeq(0)
+  } finally {
+    injectFault = false
+    globalThis.fetch = realFetch
+  }
+  r.eq(v(store3.save_result), 'conflict', 'f02: save reported conflict as injected')
+  r.eq(v(store3.tabs)[0].draft_state, 'error', 'f02: failed SaveSeq pre-drain resets draft_state to error (not stuck in sending)')
+
+  // Subsequent rapid edits after fault clears MUST resume checkpointing and confirm latest revision!
+  const f02Final = idxOrig3 + '\nF02故障恢复最终版\n'
+  for (let k = 4; k <= 8; k++) {
+    store3.SrcEdit(k === 8 ? f02Final : idxOrig3 + `\nF02后续-${k}\n`)
+  }
+  r.eq(
+    await until(() => v(store3.tabs)[0]?.draft_state === 'saved' && v(store3.tabs)[0]?.draft_conf === 8, 80),
+    true,
+    'f02: subsequent edits after pre-drain failure resume checkpointing and confirm latest rev 8',
+  )
+  r.eq(v(store3.tabs)[0].draft_conf, 8, 'f02: confirmed revision advanced to 8 after recovery')
+
+  // === Part B: Incremental Workspace Index Exact Parity, Ground-Truth Tags, Corrupt Fallback & Stale Non-Backfill ===
+  // 1. Cold full build + F-01 ground-truth tags_index assertions on full 200-page corpus
   const coldLinks = await back.getRaw('link_index?path=&depth=8')
+  const coldTagsRaw = await back.getRaw('tags_index?path=&depth=8')
+  const coldTags = JSON.parse(coldTagsRaw)
   const stCold = await back.get('index_status')
   r.eq(stCold.cached_files, 200, 'inc-index: cold build caches all 200 workspace files')
+  const coldEmptyTags = coldTags.filter((t) => !Array.isArray(t.paths) || t.paths.length === 0)
+  r.eq(coldEmptyTags.length, 0, 'f01-truth: zero tags with empty paths[] on 200-page corpus')
+  const coldPerfTag = coldTags.find((t) => t.tag === '性能基准')
+  r.eq(coldPerfTag?.paths?.length, 200, 'f01-truth: 性能基准 tag covers all 200 corpus pages')
+  const coldDailyTag = coldTags.find((t) => t.tag === 'daily100k')
+  r.eq(JSON.stringify(coldDailyTag?.paths), JSON.stringify([corpus.daily100kRel]), 'f01-truth: daily100k tag contains 100 KiB doc path')
 
   // 2. Edit + save 1 file (adding new wikilink, tag, alias, and title)
   const editTarget = 'guide/中文模块/notes/specs/drafts/page-005.ad'
@@ -138,7 +190,7 @@ try {
   const p5 = raw5.split('\n')
   const newBody5 =
     `---\ntitle: 增量修改标题五\ntags:\n- inc-tag-alpha\n- 增量标签\naliases:\n- 增量别名五\n---\n\n` +
-    `# 增量修改标题五\n\n新增双链 [[首页]] 与 [[page-007]] 与行内标签 #inline_inc_051。\n`
+    `# 增量修改标题五\n\n新增双链 [[首页]] 与 [[page-007]] 与行内标签 #inline_inc_051 结束。\n`
   const w5 = String(await back.post('write_source_versioned', {
     path: editTarget,
     expected_version: p5[1],
@@ -161,9 +213,12 @@ try {
   const stAfterRename = await back.get('index_status')
   r.check(stAfterRename.last_hits >= 190, 'inc-index: after rename >=190 unchanged files still hit cache', stAfterRename.last_hits)
 
-  // 4. Delete 1 .ad file via delete_page
+  // 4. Delete 1 .ad file via delete_page + O-1 dirty.txt hygiene check
   const delRes = await back.post('delete_page', { path: 'page-009.ad' })
   r.eq(delRes, 'page-009.ad', 'inc-index: deleted page-009.ad')
+  const dirtyAfterDel = fs.readFileSync(path.join(ws, '.auto-jade', 'index-cache', 'v1', 'dirty.txt'), 'utf8')
+  r.check(dirtyAfterDel.split('\n').includes('page-009.ad'), 'o01: delete records clean path in dirty.txt')
+  r.eq(dirtyAfterDel.includes('\t'), false, 'o01: dirty.txt contains no raw tab-delimited trash pairs')
 
   const incLinksFinal = await back.getRaw('link_index?path=&depth=8')
   const incTagsFinal = await back.getRaw('tags_index?path=&depth=8')
@@ -186,6 +241,13 @@ try {
   r.check(incLinksFinal.includes('page-007-已改名.ad'), 'parity: renamed target reflected in link_index')
   r.check(incTagsFinal.includes('inline_inc_051'), 'parity: inline tag from edited file reflected in tags_index')
   r.check(incNamesFinal.includes('增量别名五'), 'parity: updated alias reflected in page_names')
+  // F-01 ground-truth tag membership assertions after edit + rename + delete
+  const finalTags = JSON.parse(incTagsFinal)
+  r.eq(finalTags.filter((t) => !Array.isArray(t.paths) || t.paths.length === 0).length, 0, 'f01-truth: zero empty-path tags after edit+rename+delete')
+  r.eq(finalTags.find((t) => t.tag === '性能基准')?.paths?.length, 198, 'f01-truth: 性能基准 updated to 198 pages after 1 edit-replace + 1 delete')
+  r.eq(JSON.stringify(finalTags.find((t) => t.tag === 'daily100k')?.paths), JSON.stringify([corpus.daily100kRel]), 'f01-truth: daily100k still maps to 100 KiB doc')
+  r.eq(JSON.stringify(finalTags.find((t) => t.tag === 'inline_inc_051')?.paths), JSON.stringify([editTarget]), 'f01-truth: inline_inc_051 maps strictly to edited page')
+  r.eq(JSON.stringify(finalTags.find((t) => t.tag === 'inc-tag-alpha')?.paths), JSON.stringify([editTarget]), 'f01-truth: inc-tag-alpha maps strictly to edited page')
 
   // 6. Corrupt cache fallback -> clean full rebuild + parity
   const entriesFile = path.join(ws, '.auto-jade', 'index-cache', 'v1', 'entries.idx')

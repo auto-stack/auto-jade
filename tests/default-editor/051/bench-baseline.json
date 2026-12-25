@@ -12,7 +12,7 @@
     "power": "AC/desktop(no-battery-sysfs)",
     "displayProtocol": "x11(:1)",
     "nodeVersion": "v24.24.0",
-    "recordedAt": "2026-12-25T07:13:28.172Z"
+    "recordedAt": "2026-12-25T07:25:49.103Z"
   },
   "corpus": {
     "pageCount": 200,
@@ -35,76 +35,76 @@
   "metrics": {
     "coldOpenStandalone": {
       "n": 30,
-      "min": 394.653,
-      "p50": 432.683,
-      "p95": 478.686,
-      "max": 1314.127,
-      "mean": 460.931
+      "min": 391.275,
+      "p50": 415.687,
+      "p95": 462.133,
+      "max": 1361.677,
+      "mean": 453.842
     },
     "coldOpenWorkspace200": {
       "n": 30,
-      "min": 397.552,
-      "p50": 433.244,
-      "p95": 465.18,
-      "max": 481.946,
-      "mean": 434.323
+      "min": 396.787,
+      "p50": 430.934,
+      "p95": 450.231,
+      "max": 464.377,
+      "mean": 428.083
     },
     "warmOpenStandalone": {
       "n": 50,
-      "min": 30.2,
-      "p50": 31.5,
-      "p95": 32.2,
-      "max": 34.3,
-      "mean": 31.532
+      "min": 27.4,
+      "p50": 31.4,
+      "p95": 32.6,
+      "max": 37,
+      "mean": 31.474
     },
     "warmOpenWorkspace200": {
       "n": 50,
-      "min": 26.9,
-      "p50": 31.6,
-      "p95": 48.2,
-      "max": 50.4,
-      "mean": 34.906
+      "min": 29.5,
+      "p50": 31.8,
+      "p95": 48.4,
+      "max": 48.8,
+      "mean": 36.134
     },
     "dailyInput100KiB": {
       "n": 500,
-      "min": 5.647,
-      "p50": 16.667,
-      "p95": 23.332,
-      "max": 28.184,
-      "mean": 16.712
+      "min": 7.375,
+      "p50": 16.692,
+      "p95": 22.954,
+      "max": 29.053,
+      "mean": 16.796
     },
     "standaloneZeroWalkVerified": true,
     "stress1MiB": {
       "bytes": 1052866,
-      "openMs": 532.39,
+      "openMs": 503.714,
       "typing": {
         "n": 15,
-        "min": 114.668,
-        "p50": 119.282,
-        "p95": 162.969,
-        "max": 162.969,
-        "mean": 123.79
+        "min": 117.564,
+        "p50": 122.792,
+        "p95": 148.932,
+        "max": 148.932,
+        "mean": 124.325
       },
-      "saveMs": 2842.262,
-      "reopenMs": 134.853,
+      "saveMs": 4089.064,
+      "reopenMs": 118.962,
       "exactBytesMatch": true,
       "reopenBytesMatch": true,
-      "backendPeakRssMiB": 30.32,
-      "harnessNodeRssMiB": 670.6,
+      "backendPeakRssMiB": 31.29,
+      "harnessNodeRssMiB": 592.55,
       "browserUsedJsHeapMiB": 87.45
     },
     "parseCache": {
-      "doc100kFullP95Ms": 17.149,
-      "doc100kIncrementalP95Ms": 1.657,
-      "doc1mFullP95Ms": 153.976,
-      "doc1mIncrementalP95Ms": 12.694
+      "doc100kFullP95Ms": 17.137,
+      "doc100kIncrementalP95Ms": 1.67,
+      "doc1mFullP95Ms": 156.291,
+      "doc1mIncrementalP95Ms": 12.634
     },
     "workspaceIndex200": {
-      "fullLinksMs": 230.719,
-      "hitLinksMs": 166.739,
-      "incLinksMs": 140.05,
-      "incTagsMs": 12.688,
-      "incNamesMs": 13.43,
+      "fullLinksMs": 218.954,
+      "hitLinksMs": 143.332,
+      "incLinksMs": 144.943,
+      "incTagsMs": 18.884,
+      "incNamesMs": 13.488,
       "fullStatus": {
         "gen": 0,
         "mode": "full",

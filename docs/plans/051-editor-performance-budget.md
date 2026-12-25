@@ -1,10 +1,10 @@
 ---
 plan_id: PLAN-051
-status: needs_fix
+status: execution_done
 feature_name: 控制启动、输入、草稿和索引延迟
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-25T07:25:00Z
+updated_at: 2026-12-25T07:30:00Z
 plan_revision: 2
 current_step: 3
 total_steps: 5
@@ -94,11 +94,23 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `tests/default-editor/051/` 建可复现基准，分段归因并消除单文件启动对整库的依赖。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down 根据帧和解析数据优化输入，更改前后同机比较并验证长文。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。（复审 F-01/F-02 退回修复）
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。（已完成 F-01/F-02/O-1 定向修复与复验）
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
+
+- 2026-12-25 · `stage: work` · PLAN-051 r2（T-03 定向修复 F-01 / F-02 / O-1）· `outcome: pass` · `next: review`（分支 `plan-051-dev`，`auto-down` 维持已通过的 `5e754d0` 未改动）：
+  - **F-01 修复**：`src/back/wsys.at:3039` `tags_json` pass-2 循环步进恢复 `i2 = i2 + 1`；重建后端二进制 `/home/zpm/autostack/.wt/jade-051/target/debug/auto-jade-e44d1241-back`；`v03-coalesce-and-inc-index.test.mjs` 新增全量与变更后真值断言（200 页语料 0 个空 `paths` 标签、`"性能基准"` 200→198 页、`"daily100k"` 精确映射 100 KiB 档、`inline_inc_051`/`inc-tag-alpha` 精确映射修改页）。
+  - **F-02 修复**：`src/front/editor_store.at:2078` `SaveSeq` 内联预排空补齐 `else { .tabs[j].draft_state = "error"; console_log("draft-error: " + fd_doc + " " + fdr) }`；运行 `node scripts/regen-vue.mjs` 重建 `gen/front/vue`；`v03` 新增瞬时 `draft_checkpoint` 失败 + 保存冲突故障注入回归，验证 `draft_state === "error"` 不卡死 `"sending"` 且后续连续编辑自动恢复落盘并确认 `draft_conf === 8`。
+  - **O-1 清理**：`src/back/lifecycle.at:1707` 改为 `wsys.index_invalidate_path(lc_pair_old(dtrash[it]))`，`v03` 断言删除后 `dirty.txt` 不含 `\t` 配对残串。
+  - **刷新后的全量基准（`run-bench.mjs`，`ALL BUDGETS MET: true`）**：
+    - `tags_index`（200 页完整 pass-2，缓存命中）：**`18.884 ms`**（原 `12.688 ms` 已刷新）；`link_index` 全量 `218.954 ms` / 缓存命中 `143.332 ms` / 单档增量 `144.943 ms`（`hits=199, misses=1`）；`page_names` `13.488 ms`；`parityExact: true`。
+    - 独立冷开 P95 `462.133 ms`（N=30）、工作区冷开 P95 `450.231 ms`（N=30）、独立热开 P95 `32.600 ms`（N=50）、工作区热开 P95 `48.400 ms`（N=50）、100 KiB 日常输入 P95 `22.954 ms`（N=500，代理帧时钟）、1 MiB 打开 `503.714 ms` / 输入 P95 `148.932 ms` / 保存 `4089.064 ms` / 重开 `118.962 ms` / 后端峰值 RSS `31.29 MiB` / 逐字节恒等；同步更新 `tests/default-editor/051/bench-baseline.json`、`/home/zpm/autostack/plan-artifacts/plan-051/bench-baseline.json` 与原始样本。
+  - **复跑验证（`AUTO_JADE_051_PORT=9517 AUTO_JADE_051_FRONT_PORT=5181 node scripts/editor-check.mjs --plan 051`）**：**3/3 PASS（117/117 断言，单项均 ≤10 s）**：
+    - `051-v01-open-and-zero-walk`：31/31 assertions（`4105 ms`）
+    - `051-v02-typing-and-1mib`：26/26 assertions（`7405 ms`）
+    - `051-v03-coalesce-and-inc-index`：60/60 assertions（`1806 ms`）
 
 - 2026-12-25 · `stage: review` · PLAN-051 r2（final · T-04）· `outcome: needs_fix` · `next: work (T-03)` · 详评见 [PLAN-051-review.md](../reviews/PLAN-051-review.md)：
   - **受审基线**：`auto-jade` `e4c955f`（base `9c8417d`）、`auto-down` `5e754d0`（base `9f69c39`），分支 `plan-051-dev`，工作树 `/home/zpm/autostack/.wt/jade-051/`。

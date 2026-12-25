@@ -3036,7 +3036,7 @@ pub fn tags_json(path str, depth int) str {
                 }
                 psb = psb + "\"" + json_esc(rel2) + "\""
             }
-            i2 = i + 1
+            i2 = i2 + 1
         }
         if sb.len() > 0 {
             sb = sb + ","
