@@ -16,7 +16,7 @@
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
 use doc_format: strip_doc_ext
-use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin, asset_inspect_target, asset_insert, asset_save_as_preview, asset_save_as_apply, layout_prefs_get, layout_prefs_set, layout_prefs_reset
+use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin, asset_inspect_target, asset_insert, asset_save_as_preview, asset_save_as_apply, layout_prefs_get, layout_prefs_set, typography_prefs_set, layout_prefs_reset
 
 // PLAN-054: lightweight scalar JSON field extractors (store-safe on both VM & Vue).
 fn jget_str(raw str, key str) str {
@@ -85,6 +85,26 @@ fn layout_bp_of(w int) str {
         return "compact"
     }
     return "narrow"
+}
+
+fn clamp_typo_font_size(sz int) int {
+    if sz < 10 || sz > 36 { return 16 }
+    if sz < 14 { return 14 }
+    if sz > 20 { return 20 }
+    return sz
+}
+
+fn clamp_typo_line_height(lh int) int {
+    if lh < 100 || lh > 300 { return 175 }
+    if lh < 150 { return 150 }
+    if lh > 190 { return 190 }
+    return lh
+}
+
+fn valid_typo_font_family(ff str) str {
+    if ff == "serif" { return "serif" }
+    if ff == "mono" { return "mono" }
+    return "sans"
 }
 
 // PLAN-044 envelope parser.  Backend envelopes are:
@@ -874,6 +894,14 @@ store EditorStore {
         var layout_pref_diag str = ""
         var draft_error_msg str = ""
         var focus_return_count int = 0
+        // —— PLAN-058: 实时光标行:列、舒适阅读行宽与排版偏好 ——
+        var cursor_line int = 1
+        var cursor_col int = 1
+        var typo_readable_width bool = true
+        var typo_font_size int = 16
+        var typo_line_height_x100 int = 175
+        var typo_font_family str = "sans"
+        var typo_popover_open bool = false
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -932,9 +960,14 @@ store EditorStore {
         RightSidebarToggle, RightTabSelect(str), RightSidebarClose,
         FocusModeToggle, FocusModeSet(bool),
         ViewportUpdate(int, int), NarrowDrawerOpen(str), NarrowDrawerClose,
-        LayoutWidthSet(str, int), LayoutWidthStep(str, int),
+        LayoutWidthSet(str, int), LayoutWidthStep(str, int), LayoutWidthPreview(str, int),
         LayoutPrefsLoad, LayoutPrefsSave, LayoutReset,
         FocusReturn, DraftErrorSet(str), DraftErrorClear,
+        CursorUpdate(int, int),
+        TypoToggle, TypoClose,
+        TypoSetReadableWidth(bool), TypoSetFontSize(int), TypoSetLineHeight(int), TypoSetFontFamily(str),
+        TypoPrefsSave,
+        CloseOtherTabs(int), CloseRightTabs(int),
     }
 
     on {
@@ -965,6 +998,8 @@ store EditorStore {
             .active_dirty = .tabs[i].dirty
             .active_uid = .tabs[i].tab_uid
             .sel_gen = .sel_gen + 1
+            .cursor_line = 1
+            .cursor_col = 1
             // PLAN-043 / PLAN-052：修订与只读原因随活动页投影；切页默认回到源码，
             // 清理旧文档的预览票据与安全回退横幅，防止跨文档串扰。
             .active_rev = .tabs[i].src_rev
@@ -5988,6 +6023,14 @@ store EditorStore {
             store.LayoutPrefsSave()
         }
 
+        .LayoutWidthPreview(side, px) -> {
+            if side == "left" {
+                .left_width = clamp_sidebar_w(px, 240)
+            } else if side == "right" {
+                .right_width = clamp_sidebar_w(px, 260)
+            }
+        }
+
         .LayoutWidthStep(side, delta) -> {
             if side == "left" {
                 .left_width = clamp_sidebar_w(.left_width + delta, 240)
@@ -5995,6 +6038,103 @@ store EditorStore {
                 .right_width = clamp_sidebar_w(.right_width + delta, 260)
             }
             store.LayoutPrefsSave()
+        }
+
+        .CursorUpdate(line, col) -> {
+            if line >= 1 {
+                .cursor_line = line
+            }
+            if col >= 1 {
+                .cursor_col = col
+            }
+        }
+
+        .TypoToggle -> {
+            if .typo_popover_open {
+                .typo_popover_open = false
+                store.FocusReturn()
+            } else {
+                .typo_popover_open = true
+            }
+        }
+
+        .TypoClose -> {
+            if .typo_popover_open {
+                .typo_popover_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .TypoSetReadableWidth(on) -> {
+            .typo_readable_width = on
+            store.TypoPrefsSave()
+        }
+
+        .TypoSetFontSize(sz) -> {
+            .typo_font_size = clamp_typo_font_size(sz)
+            store.TypoPrefsSave()
+        }
+
+        .TypoSetLineHeight(lh) -> {
+            .typo_line_height_x100 = clamp_typo_line_height(lh)
+            store.TypoPrefsSave()
+        }
+
+        .TypoSetFontFamily(ff) -> {
+            .typo_font_family = valid_typo_font_family(ff)
+            store.TypoPrefsSave()
+        }
+
+        .TypoPrefsSave -> {
+            try {
+                typography_prefs_set(.typo_readable_width, .typo_font_size, .typo_line_height_x100, .typo_font_family).wait
+            } catch (e) {
+                console_log("typo-prefs-save-failed")
+            }
+        }
+
+        .CloseOtherTabs(keep_idx) -> {
+            if keep_idx >= 0 && keep_idx < .tabs.len() {
+                var keep_key str = .tabs[keep_idx].key
+                var i int = .tabs.len() - 1
+                var stopped bool = false
+                while i >= 0 && !stopped {
+                    if .tabs[i].key != keep_key {
+                        if .tabs[i].dirty {
+                            store.CloseTab(i)
+                            stopped = true
+                        } else {
+                            store.RemoveAt(i)
+                        }
+                    }
+                    i = i - 1
+                }
+                if !stopped {
+                    var j int = 0
+                    while j < .tabs.len() {
+                        if .tabs[j].key == keep_key {
+                            store.TabActivate(j)
+                        }
+                        j = j + 1
+                    }
+                }
+            }
+        }
+
+        .CloseRightTabs(from_idx) -> {
+            if from_idx >= 0 && from_idx < .tabs.len() {
+                var i int = .tabs.len() - 1
+                var stopped bool = false
+                while i > from_idx && !stopped {
+                    if .tabs[i].dirty {
+                        store.CloseTab(i)
+                        stopped = true
+                    } else {
+                        store.RemoveAt(i)
+                    }
+                    i = i - 1
+                }
+            }
         }
 
         .LayoutPrefsLoad -> {
@@ -6022,6 +6162,10 @@ store EditorStore {
                 var rt str = jget_str(raw, "right_tab")
                 var rw int = clamp_sidebar_w(jget_int(raw, "right_width", 260), 260)
                 var fm bool = jget_bool(raw, "focus_mode")
+                var rdw bool = !raw.contains("\"readable_width\":false")
+                var fs int = clamp_typo_font_size(jget_int(raw, "font_size", 16))
+                var lh int = clamp_typo_line_height(jget_int(raw, "line_height_x100", 175))
+                var ff str = valid_typo_font_family(jget_str(raw, "font_family"))
                 if lt != "files" && lt != "search" && lt != "tags" && lt != "trash" {
                     lt = "files"
                 }
@@ -6037,6 +6181,10 @@ store EditorStore {
                 .right_tab = rt
                 .right_width = rw
                 .focus_mode = fm
+                .typo_readable_width = rdw
+                .typo_font_size = fs
+                .typo_line_height_x100 = lh
+                .typo_font_family = ff
                 if .standalone_mode {
                     // 单文件启动始终默认收起左侧工作区导航
                     .left_open = false
@@ -6094,6 +6242,11 @@ store EditorStore {
             .history_open = false
             .tags_open = false
             .find_open = false
+            .typo_readable_width = true
+            .typo_font_size = 16
+            .typo_line_height_x100 = 175
+            .typo_font_family = "sans"
+            .typo_popover_open = false
             .layout_pref_source = "reset"
             .layout_pref_corrupt = false
             .layout_pref_clamped = false

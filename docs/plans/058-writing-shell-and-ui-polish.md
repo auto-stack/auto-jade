@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-058
-status: drafting
+status: execution_done
 feature_name: 现代写作壳重塑与界面优雅度抛光
 author: [codex]
 created_at: 2026-12-25T17:58:00Z
-updated_at: 2026-12-25T17:58:00Z
+updated_at: 2026-12-25T18:28:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-056, PLAN-057]
 affects: [auto-jade, auto-ui]
@@ -110,15 +110,25 @@ AutoUI 语义主题令牌（零改 `vendor/themes`）、Lucide 统一图标、Co
 
 拟用分支 `plan-058-dev`，隔离工作树 `/home/zpm/autostack/.wt/jade-058/<repo>`，测试端口 `9587`/`5881`。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 重塑极简左侧 Ribbon、融合顶栏与 1px 拖拽分割线（移除 `- 240px +` 与树头调试词），统一 Lucide 图标与柔和过渡动效。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 实现文件树与标签页右键上下文菜单（接入 047 安全门与焦点归还）。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui + auto-jade 实现实时 `行:列` 光标桥、作家态状态栏（字数/字符数/阅读时长）、720px 舒适阅读行宽与排版设置弹层及独立持久化/回退，补齐 `tests/default-editor/058/` 与 SD-01/SD-02。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 重塑极简左侧 Ribbon、融合顶栏与 1px 拖拽分割线（移除 `- 240px +` 与树头调试词），统一 Lucide 图标与柔和过渡动效。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade 实现文件树与标签页右键上下文菜单（接入 047 安全门与焦点归还）。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui + auto-jade 实现实时 `行:列` 光标桥、作家态状态栏（字数/字符数/阅读时长）、720px 舒适阅读行宽与排版设置弹层及独立持久化/回退，补齐 `tests/default-editor/058/` 与 SD-01/SD-02。
 - [ ] T-04（review · 依赖 T-03 · AC-04）独立终审，复跑 `--plan 058`、截图核验与边界探针，出具 `docs/reviews/PLAN-058-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-058`。
 
 ## 9. 复审记录
 
 - 2026-12-25 · `stage: new` · PLAN-058 r1 · `outcome: pass` · `next: work`。依据二期体验路线编制，待嵌入设计图后启动 T-01。
+- 2026-12-25 · `stage: work` · PLAN-058 r1 · `outcome: execution_done` · `next: review`。
+  - 工作树与提交：`/home/zpm/autostack/.wt/jade-058/`；`auto-ui` 分支 `plan-058-dev`（基线 `14f3b636`，提交 `31cb8f9b`，仅改动 `crates/auto-ui-runtime/src/ui/workspace_layout.rs` 与 `crates/auto-ui-tools/src/vue.rs`）；`auto-jade` 分支 `plan-058-dev`（基线 `a9e0cb8`，提交见本提交，零改 `vendor/themes`）；只读依赖 `auto-down@99b994b`（`@autodown/engine` dist 印记 `9e9692a8f9552245`）。
+  - 交付覆盖：T-01..T-03 / AC-01..AC-03、SD-01（`docs/specs/editor-host-capabilities.md` §1.13）、SD-02（`docs/specs/theme-adoption.md`）。
+  - 预构建与验证命令：`PATH="/usr/lib/chatgpt/resources:$PATH" AUTO_JADE_058_PORT=9587 AUTO_JADE_058_FRONT_PORT=5881 node scripts/editor-check.mjs --plan 058` → **4/4 case(s) passed，105/105 断言全绿**（全部 `wallMs <= 10000 ms`）：
+    - `058-v01-ribbon-topbar-sash-vue`：34/34 断言，`4007 ms`（40px Ribbon、单行融合顶栏、无 `- 240px +` 与 `EXPLORER`/`ready`/`修订 #`/`单一撤销历史`、1px 左右拖拽分割线实时调宽 + 松手持久化 + 重启保留 + 零文档/草稿写盘、亮暗双主题无暗色孤岛）。
+    - `058-v02-context-menus-vue`：28/28 断言，`2769 ms`（文件树文件/目录行与标签页右键上下文菜单、视口边界避让、复制相对路径、接入 PLAN-047 重命名/删除/新建安全门、定位到文件树、关闭右侧/其他标签、`Escape` 归还编辑器焦点并保留选区）。
+    - `058-v03-status-bar-typography-vue`：39/39 断言，`1323 ms`（实时中英文字数/字符数/阅读时长与 CodeMirror 6 `行 L, 列 C`、720px 舒适行宽居中与铺满切换、排版弹层 14–20px / 1.5–1.9 / sans·serif·mono 实时生效且零文档/修订/草稿写入、重启保留、越界/损坏值安全回退默认及重置布局）。
+    - `058-v04-native-unit`：4/4 断言，`8 ms`（`auto-ui-runtime` `plan058_*` 3 项单元测试全绿，另 `plan056_*` 全部保持通过）。
+  - 视觉截图实证（已人工逐张核验）：`/home/zpm/autostack/plan-artifacts/plan-058/{v01-dark-1440x900-ribbon-sash.png,v01-light-1440x900.png,v02-context-menu-file-tree.png,v03-typography-popover-1440x900.png}`。
+  - 待办门禁：T-04 独立终审、T-05 归档合入，以及原生 AV 桌面实机拖拽与物理 DPI 渲染（`--desktop-only`）。
 
 ## 10. 待澄清事项
 

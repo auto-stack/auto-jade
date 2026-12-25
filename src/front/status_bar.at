@@ -1,103 +1,192 @@
-// status_bar.at — StatusBar 组件（PLAN-001 T-01 基座迁入适配）。
+// status_bar.at — 作家态状态栏组件（PLAN-058 T-03 去工程化重塑）。
 //
-// 基座 Plan 449 形态：无 props（标量状态经 `use editor_store` 直读
-// .store.*），自有 msg，handler 直调 store（vm 已验证模式）。
-// 相对基座的适配：autodown_editor 无 oncursor（T-00 实勘）——「行:列」
-// 光标三元组与 Sel/Fold 读数降级退役；右端改 tab 计数 + 脏标 + 保存注记。
-// 注：组件子树对 MCP 快照不可见（vm 已知边界）——测试断言走 autoui_state。
+// 展示作者真正关心的实时写作指标：
+//   · 中英文字数 · 字符数 · 预计阅读时长
+//   · 实时光标位置 `行 L, 列 C`（源码态由 CodeMirror 6 实时驱动）
+//   · 文档格式胶囊（.ad / .md）、编码（UTF-8）与简洁模式标签
+//   · 全部安全状态提示（未保存脏标、草稿异常、待恢复草稿、保存注记、冲突/只读）与 Console 切换钮
+// 移除了默认态的工程调试词（修订 #N、单一撤销历史、AutoJade、docs: N）。
 
 use editor_store: EditorStore
 use doc_format: doc_fmt_label_of
 
-/// 状态栏调用的本地包装（组件视图只解析本文件函数——导入函数须经
-/// 本地函数转调）。
 fn status_fmt_tag(path str) str {
     return doc_fmt_label_of(path)
 }
 
-style status_text = "text-[11px] text-muted-foreground"
-style status_alt = "text-[11px] text-muted-foreground"
-style mini_btn = "h-6 w-9 px-0 py-0"
+fn status_fmt_thousands(n int) str {
+    var s str = n.str()
+    var ln int = s.len()
+    if ln <= 3 {
+        return s
+    }
+    var out str = ""
+    var i int = 0
+    while i < ln {
+        var rem int = ln - i
+        if i > 0 && rem % 3 == 0 {
+            out = out + ","
+        }
+        out = out + s.substr(i, 1)
+        i = i + 1
+    }
+    return out
+}
+
+fn status_strip_frontmatter(body str) str {
+    var norm str = body.replace("\r\n", "\n")
+    if !norm.starts_with("---\n") {
+        return norm
+    }
+    var rest str = norm.substr(4, norm.len() - 4)
+    var lines = rest.split("\n")
+    var i int = 0
+    var end_idx int = -1
+    while i < lines.len() {
+        var t str = lines[i].trim()
+        if t == "---" || t == "..." {
+            end_idx = i
+            break
+        }
+        i = i + 1
+    }
+    if end_idx < 0 {
+        return norm
+    }
+    var out str = ""
+    var j int = end_idx + 1
+    while j < lines.len() {
+        if j > end_idx + 1 {
+            out = out + "\n"
+        }
+        out = out + lines[j]
+        j = j + 1
+    }
+    return out
+}
+
+/// 统计正文的中文字数 + 英文单词数、非空白字符数及预计阅读时长（300 字/分钟）。
+fn status_writer_metrics(body str) str {
+    var text str = status_strip_frontmatter(body)
+    var ascii_alnum str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    var ascii_punct str = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+    var cjk_punct str = "，。！？；：、“”‘’（）【】《》—…·、￥「」『』〔〕～"
+    var words int = 0
+    var chars int = 0
+    var in_word bool = false
+    var i int = 0
+    var n int = text.len()
+    while i < n {
+        var ch str = text.substr(i, 1)
+        if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
+            in_word = false
+        } else {
+            chars = chars + 1
+            if ascii_alnum.contains(ch) {
+                if !in_word {
+                    words = words + 1
+                    in_word = true
+                }
+            } else if ascii_punct.contains(ch) || cjk_punct.contains(ch) {
+                in_word = false
+            } else {
+                in_word = false
+                words = words + 1
+            }
+        }
+        i = i + 1
+    }
+    if words == 0 {
+        return "0 字 · " + status_fmt_thousands(chars) + " 字符"
+    }
+    var mins int = (words + 299) / 300
+    if mins < 1 {
+        mins = 1
+    }
+    return status_fmt_thousands(words) + " 字 · " + status_fmt_thousands(chars) + " 字符 · 约 " + mins.str() + " 分钟阅读"
+}
+
+fn status_mode_label(mode str) str {
+    is mode {
+        "rich" -> { return "块级富文本" }
+        "read" -> { return "阅读" }
+        "preview" -> { return "预览" }
+        else -> { return "源码" }
+    }
+}
+
+style status_text = "text-[11px] text-muted-foreground tabular-nums"
+style status_alt = "text-[11px] text-muted-foreground truncate"
+style status_pill = "text-[10px] px-1.5 py-0.5 rounded bg-muted/70 text-muted-foreground font-mono shrink-0"
+style mini_btn = "h-6 w-7 px-0 py-0 transition-colors duration-150"
+style console_icon(active: bool = false) = if active {
+    "h-3.5 w-3.5 text-foreground"
+} else {
+    "h-3.5 w-3.5 text-muted-foreground"
+}
+
 widget StatusBar {
     msg { ToggleConsole }
 
     view {
-        col (style: "w-full shrink-0") {
+        col (style: "jade-status-bar w-full shrink-0 select-none") {
             col (style: "h-px w-full bg-border")
-            row (style: "h-6 items-center bg-muted/30 shrink-0 w-full gap-3 px-2") {
-                text "AutoJade" { style: status_text }
-                // PLAN-050：独立文件模式显式标记（不强依赖知识库目录）。
-                if .store.standalone_mode {
-                    text "独立文件" { style: "text-[11px] text-emerald-400" }
-                }
-                // PLAN-046：当前文档的格式后缀（保留落盘拼写以外的格式
-                // 名——.ad/.md）与工作区相对路径；无文档时两者皆空。
+            row (style: "h-7 items-center bg-card/70 shrink-0 w-full gap-3 px-3") {
                 if .store.tab_count > 0 {
-                    text status_fmt_tag(.store.active_path) { style: status_text }
-                    text .store.active_path { style: status_alt }
-                    if .store.editor_mode == "rich" {
-                        text "富文本保真模式" { style: "text-[11px] text-indigo-400" }
+                    text status_writer_metrics(.store.active_body) {
+                        style: "jade-status-metrics text-[11px] text-muted-foreground tabular-nums shrink-0"
                     }
-                    if .store.editor_mode == "read" {
-                        text "● 阅读模式" { style: "text-[11px] text-emerald-400" }
-                    }
-                    if .store.editor_mode == "preview" {
-                        text "只读预览" { style: status_text }
-                    }
-                    if .store.editor_mode == "source" {
-                        text "源码模式" { style: status_text }
-                    }
-                    text "修订 #${.store.active_rev}" { style: status_text }
-                    text "单一撤销历史" { style: status_text }
                 }
-                if .store.history_diff_open {
-                    text "历史对比（只读）" { style: "text-[11px] text-sky-400" }
+                if .store.standalone_mode {
+                    text "独立文件" {
+                        style: "text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0"
+                    }
                 }
                 if .store.active_dirty {
-                    text "未保存" { style: "text-[11px] text-amber-400" }
+                    text "● 未保存" {
+                        style: "jade-status-dirty text-[11px] font-medium text-amber-600 dark:text-amber-400 shrink-0"
+                    }
+                }
+                if .store.history_diff_open {
+                    text "历史对比（只读）" { style: "text-[11px] text-sky-500 dark:text-sky-400 shrink-0" }
                 }
                 if .store.save_note != "" {
                     text .store.save_note { style: status_alt }
                 }
                 if .store.asset_status != "" {
-                    text .store.asset_status { style: "text-[11px] text-emerald-400" }
+                    text .store.asset_status { style: "text-[11px] text-emerald-600 dark:text-emerald-400 truncate" }
                 }
-                // 工作区规模警示（PLAN-021；P≤200 试用防线——D-35② 知情
-                // 不禁用口径：纯显示面条件行，功能路径零影响）。
                 if .store.ws_warn != "" {
-                    text .store.ws_warn { style: "text-[11px] text-amber-400" }
+                    text .store.ws_warn { style: "text-[11px] text-amber-600 dark:text-amber-400 truncate" }
                 }
                 if .store.draft_error_msg != "" {
-                    text .store.draft_error_msg { style: "text-[11px] text-destructive font-medium" }
+                    text .store.draft_error_msg { style: "text-[11px] text-destructive font-medium truncate" }
                 }
                 if .store.layout_pref_diag != "" {
-                    text .store.layout_pref_diag { style: "text-[11px] text-amber-500 dark:text-amber-400" }
+                    text .store.layout_pref_diag { style: "text-[11px] text-amber-600 dark:text-amber-400 truncate" }
                 }
-                // 待恢复草稿入口提示（PLAN-031 T-04；非模态——视图菜单
-                // 「待恢复草稿」开面板；关闭面板后条数同刷）。
                 if .store.recover_hint > 0 {
-                    text "待恢复草稿（视图菜单查看）" { style: "text-[11px] text-amber-500 dark:text-amber-400" }
+                    text "待恢复草稿（视图菜单查看）" { style: "text-[11px] text-amber-600 dark:text-amber-400 shrink-0" }
                 }
-                // 正文内链导航提示（PLAN-036 T-03；独立分域不占 save_note
-                // ——错误/锚点说明不覆盖保存与草稿注记，§5.3；迟到拒绝零
-                // 回写故无陈旧提示面）。
                 if .store.wiki_nav_note != "" {
-                    text .store.wiki_nav_note { style: "text-[11px] text-sky-400" }
+                    text .store.wiki_nav_note { style: "text-[11px] text-sky-500 dark:text-sky-400 truncate" }
                 }
 
-                text "docs: ${.store.tab_count}" {
-                    style: "text-[11px] text-muted-foreground ml-auto"
-                }
-                if .store.console_open == false {
-                    button (variant: "text") {
-                        icon (name: "terminal", style: "h-3.5 w-3.5 text-muted-foreground") {}
-                        onclick: .ToggleConsole
-                        style: mini_btn
+                row (style: "items-center gap-2.5 ml-auto shrink-0") {
+                    if .store.tab_count > 0 && .store.editor_mode == "source" {
+                        text "行 ${.store.cursor_line}, 列 ${.store.cursor_col}" {
+                            style: "jade-status-cursor text-[11px] text-muted-foreground tabular-nums shrink-0"
+                        }
                     }
-                }
-                if .store.console_open == true {
+                    if .store.tab_count > 0 {
+                        text "UTF-8" { style: status_text }
+                        text status_fmt_tag(.store.active_path) { style: status_pill }
+                        text status_mode_label(.store.editor_mode) {
+                            style: "jade-status-mode text-[11px] text-foreground/80 font-medium shrink-0"
+                        }
+                    }
                     button (variant: "text") {
-                        icon (name: "terminal", style: "h-3.5 w-3.5 text-foreground") {}
+                        icon (name: "terminal", style: console_icon(.store.console_open)) {}
                         onclick: .ToggleConsole
                         style: mini_btn
                     }

@@ -95,6 +95,149 @@ fn lp_valid_right_tab(t str) bool {
     return false
 }
 
+fn lp_valid_font_family(f str) bool {
+    if f == "sans" { return true }
+    if f == "serif" { return true }
+    if f == "mono" { return true }
+    return false
+}
+
+fn lp_clamp_font_size(raw int) List<int> {
+    var out List<int> = []
+    if raw < 10 || raw > 36 {
+        out.push(1)
+        out.push(16)
+        return out
+    }
+    if raw < 14 {
+        out.push(1)
+        out.push(14)
+        return out
+    }
+    if raw > 20 {
+        out.push(1)
+        out.push(20)
+        return out
+    }
+    out.push(0)
+    out.push(raw)
+    return out
+}
+
+fn lp_clamp_line_height_x100(raw int) List<int> {
+    var out List<int> = []
+    if raw < 100 || raw > 300 {
+        out.push(1)
+        out.push(175)
+        return out
+    }
+    if raw < 150 {
+        out.push(1)
+        out.push(150)
+        return out
+    }
+    if raw > 190 {
+        out.push(1)
+        out.push(190)
+        return out
+    }
+    out.push(0)
+    out.push(raw)
+    return out
+}
+
+/// 解析十进制行高（如 "1.75" / "1.5" / "-3" / "2"）为百倍整数（[ok_flag, x100]）。
+fn lp_parse_line_height_x100(raw str) List<int> {
+    var out List<int> = []
+    var t str = raw.trim()
+    if t == "" {
+        out.push(0)
+        out.push(0)
+        return out
+    }
+    var neg bool = false
+    var i int = 0
+    if t.starts_with("-") {
+        neg = true
+        i = 1
+        if t.len() == 1 {
+            out.push(0)
+            out.push(0)
+            return out
+        }
+    }
+    var int_part str = ""
+    var frac_part str = ""
+    var seen_dot bool = false
+    while i < t.len() {
+        var ch str = t.slice(i, i + 1)
+        if ch == "." {
+            if seen_dot {
+                out.push(0)
+                out.push(0)
+                return out
+            }
+            seen_dot = true
+        } else if lp_is_digit(ch) {
+            if !seen_dot {
+                int_part = int_part + ch
+            } else {
+                frac_part = frac_part + ch
+            }
+        } else {
+            out.push(0)
+            out.push(0)
+            return out
+        }
+        i = i + 1
+    }
+    if int_part == "" && frac_part == "" {
+        out.push(0)
+        out.push(0)
+        return out
+    }
+    if int_part.len() > 6 {
+        out.push(1)
+        if neg { out.push(-999999) } else { out.push(999999) }
+        return out
+    }
+    var whole int = 0
+    if int_part != "" {
+        whole = util.parse_int(int_part)
+    }
+    var frac int = 0
+    if frac_part.len() == 1 {
+        frac = util.parse_int(frac_part) * 10
+    } else if frac_part.len() >= 2 {
+        frac = util.parse_int(frac_part.slice(0, 2))
+    }
+    var val int = whole * 100 + frac
+    if neg {
+        val = 0 - val
+    }
+    out.push(1)
+    out.push(val)
+    return out
+}
+
+fn lp_format_line_height(x100 int) str {
+    var whole int = x100 / 100
+    var rem int = x100 - whole * 100
+    if rem < 0 { rem = 0 - rem }
+    if rem == 0 {
+        return whole.str() + ".0"
+    }
+    if rem < 10 {
+        return whole.str() + ".0" + rem.str()
+    }
+    var tens int = rem / 10
+    var ones int = rem - tens * 10
+    if ones == 0 {
+        return whole.str() + "." + tens.str()
+    }
+    return whole.str() + "." + rem.str()
+}
+
 /// 在 JSON 对象文本中查找 `"<key>"` 后的原始值片段（去首尾空白，到顶层 `,` 或 `}`）。
 /// 找不到返回 ""。
 fn lp_extract_raw_field(src str, key str) str {
@@ -328,22 +471,27 @@ fn lp_meta_prefix(ok bool, source str, corrupt bool, clamped bool, diag str, pre
     return out
 }
 
-fn lp_fields_suffix(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool) str {
+fn lp_fields_suffix(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool, readable_width bool, font_size int, line_height_x100 int, font_family str) str {
     var out str = ",\"left_open\":" + lp_bool_str(left_open)
     out = out + ",\"left_tab\":\"" + lp_json_escape(left_tab) + "\""
     out = out + ",\"left_width\":" + left_width.str()
     out = out + ",\"right_open\":" + lp_bool_str(right_open)
     out = out + ",\"right_tab\":\"" + lp_json_escape(right_tab) + "\""
     out = out + ",\"right_width\":" + right_width.str()
-    out = out + ",\"focus_mode\":" + lp_bool_str(focus_mode) + "}"
+    out = out + ",\"focus_mode\":" + lp_bool_str(focus_mode)
+    out = out + ",\"readable_width\":" + lp_bool_str(readable_width)
+    out = out + ",\"font_size\":" + font_size.str()
+    out = out + ",\"line_height\":" + lp_format_line_height(line_height_x100)
+    out = out + ",\"line_height_x100\":" + line_height_x100.str()
+    out = out + ",\"font_family\":\"" + lp_json_escape(font_family) + "\"}"
     return out
 }
 
 fn lp_default_suffix() str {
-    return lp_fields_suffix(true, "files", 240, false, "outline", 260, false)
+    return lp_fields_suffix(true, "files", 240, false, "outline", 260, false, true, 16, 175, "sans")
 }
 
-fn lp_format_disk_json(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool) str {
+fn lp_format_disk_json(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool, readable_width bool, font_size int, line_height_x100 int, font_family str) str {
     var out str = "{\n"
     out = out + "  \"version\": 1,\n"
     out = out + "  \"left_open\": " + lp_bool_str(left_open) + ",\n"
@@ -352,7 +500,11 @@ fn lp_format_disk_json(left_open bool, left_tab str, left_width int, right_open 
     out = out + "  \"right_open\": " + lp_bool_str(right_open) + ",\n"
     out = out + "  \"right_tab\": \"" + lp_json_escape(right_tab) + "\",\n"
     out = out + "  \"right_width\": " + right_width.str() + ",\n"
-    out = out + "  \"focus_mode\": " + lp_bool_str(focus_mode) + "\n"
+    out = out + "  \"focus_mode\": " + lp_bool_str(focus_mode) + ",\n"
+    out = out + "  \"readable_width\": " + lp_bool_str(readable_width) + ",\n"
+    out = out + "  \"font_size\": " + font_size.str() + ",\n"
+    out = out + "  \"line_height\": " + lp_format_line_height(line_height_x100) + ",\n"
+    out = out + "  \"font_family\": \"" + lp_json_escape(font_family) + "\"\n"
     out = out + "}\n"
     return out
 }
@@ -367,7 +519,7 @@ pub fn layout_prefs_get_impl() str {
     if !lp_validate_json_object(raw) {
         return lp_meta_prefix(true, "fallback-corrupt", true, false, "布局配置文件已损坏或截断，已回退默认布局（文档与草稿未受影响）", pf) + lp_default_suffix()
     }
-    // 必须至少包含 version 或任一已知布局键，否则视为非法结构
+    // 必须至少包含 version 或任一已知布局/排版键，否则视为非法结构
     var v_raw str = lp_extract_raw_field(raw, "version")
     var lo_raw str = lp_extract_raw_field(raw, "left_open")
     var lt_raw str = lp_extract_raw_field(raw, "left_tab")
@@ -376,8 +528,13 @@ pub fn layout_prefs_get_impl() str {
     var rt_raw str = lp_extract_raw_field(raw, "right_tab")
     var rw_raw str = lp_extract_raw_field(raw, "right_width")
     var fm_raw str = lp_extract_raw_field(raw, "focus_mode")
+    var rdw_raw str = lp_extract_raw_field(raw, "readable_width")
+    var fs_raw str = lp_extract_raw_field(raw, "font_size")
+    var lh_raw str = lp_extract_raw_field(raw, "line_height")
+    var lh100_raw str = lp_extract_raw_field(raw, "line_height_x100")
+    var ff_raw str = lp_extract_raw_field(raw, "font_family")
 
-    if v_raw == "" && lo_raw == "" && lw_raw == "" && ro_raw == "" && rw_raw == "" && fm_raw == "" {
+    if v_raw == "" && lo_raw == "" && lw_raw == "" && ro_raw == "" && rw_raw == "" && fm_raw == "" && rdw_raw == "" && fs_raw == "" && lh_raw == "" && ff_raw == "" {
         return lp_meta_prefix(true, "fallback-corrupt", true, false, "布局配置文件缺少有效字段，已回退默认布局（文档与草稿未受影响）", pf) + lp_default_suffix()
     }
     if v_raw != "" {
@@ -394,6 +551,10 @@ pub fn layout_prefs_get_impl() str {
     var right_tab str = "outline"
     var right_width int = 260
     var focus_mode bool = false
+    var readable_width bool = true
+    var font_size int = 16
+    var line_height_x100 int = 175
+    var font_family str = "sans"
     var clamped bool = false
     var type_corrupt bool = false
 
@@ -466,17 +627,74 @@ pub fn layout_prefs_get_impl() str {
             right_width = c[1]
         }
     }
+    if rdw_raw != "" {
+        if rdw_raw == "true" {
+            readable_width = true
+        } else if rdw_raw == "false" {
+            readable_width = false
+        } else {
+            readable_width = true
+            clamped = true
+        }
+    }
+    if fs_raw != "" {
+        var p = lp_parse_strict_int(fs_raw)
+        if p[0] == 0 {
+            font_size = 16
+            clamped = true
+        } else {
+            var c = lp_clamp_font_size(p[1])
+            if c[0] == 1 {
+                clamped = true
+            }
+            font_size = c[1]
+        }
+    }
+    if lh_raw != "" {
+        var p = lp_parse_line_height_x100(lh_raw)
+        if p[0] == 0 {
+            line_height_x100 = 175
+            clamped = true
+        } else {
+            var c = lp_clamp_line_height_x100(p[1])
+            if c[0] == 1 {
+                clamped = true
+            }
+            line_height_x100 = c[1]
+        }
+    } else if lh100_raw != "" {
+        var p = lp_parse_strict_int(lh100_raw)
+        if p[0] == 0 {
+            line_height_x100 = 175
+            clamped = true
+        } else {
+            var c = lp_clamp_line_height_x100(p[1])
+            if c[0] == 1 {
+                clamped = true
+            }
+            line_height_x100 = c[1]
+        }
+    }
+    if ff_raw != "" {
+        var u str = lp_unquote(ff_raw)
+        if lp_valid_font_family(u) {
+            font_family = u
+        } else {
+            font_family = "sans"
+            clamped = true
+        }
+    }
 
     if type_corrupt {
         return lp_meta_prefix(true, "fallback-corrupt", true, false, "布局配置字段类型损坏，已回退默认布局（文档与草稿未受影响）", pf) + lp_default_suffix()
     }
     if clamped {
-        return lp_meta_prefix(true, "fallback-clamped", false, true, "布局栏宽或标签超出安全范围，已回退到可用默认值", pf) + lp_fields_suffix(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode)
+        return lp_meta_prefix(true, "fallback-clamped", false, true, "布局栏宽、标签或排版参数超出安全范围，已回退到可用默认值", pf) + lp_fields_suffix(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode, readable_width, font_size, line_height_x100, font_family)
     }
-    return lp_meta_prefix(true, "file", false, false, "", pf) + lp_fields_suffix(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode)
+    return lp_meta_prefix(true, "file", false, false, "", pf) + lp_fields_suffix(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode, readable_width, font_size, line_height_x100, font_family)
 }
 
-/// 写入布局偏好（自动夹取合法范围，仅写入独立 `<user_data_dir>/layout-prefs.json`）。
+/// 写入布局偏好（自动夹取合法范围，仅写入独立 `<user_data_dir>/layout-prefs.json`；保留既有排版偏好）。
 pub fn layout_prefs_set_impl(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool) str {
     var pf str = lp_file_path()
     var clamped bool = false
@@ -501,24 +719,136 @@ pub fn layout_prefs_set_impl(left_open bool, left_tab str, left_width int, right
     }
     var rw int = cr[1]
 
+    // 保留已有排版偏好，避免拖拽分栏覆盖排版设置
+    var readable_width bool = true
+    var font_size int = 16
+    var line_height_x100 int = 175
+    var font_family str = "sans"
+    if pf != "" && File.exists(pf) {
+        var cur str = File.read_text(pf)
+        if lp_validate_json_object(cur) {
+            var rdw_raw str = lp_extract_raw_field(cur, "readable_width")
+            if rdw_raw == "false" { readable_width = false }
+            var fs_raw str = lp_extract_raw_field(cur, "font_size")
+            if fs_raw != "" {
+                var p = lp_parse_strict_int(fs_raw)
+                if p[0] == 1 {
+                    var c = lp_clamp_font_size(p[1])
+                    font_size = c[1]
+                }
+            }
+            var lh_raw str = lp_extract_raw_field(cur, "line_height")
+            if lh_raw != "" {
+                var p = lp_parse_line_height_x100(lh_raw)
+                if p[0] == 1 {
+                    var c = lp_clamp_line_height_x100(p[1])
+                    line_height_x100 = c[1]
+                }
+            }
+            var ff_raw str = lp_extract_raw_field(cur, "font_family")
+            if ff_raw != "" {
+                var u str = lp_unquote(ff_raw)
+                if lp_valid_font_family(u) { font_family = u }
+            }
+        }
+    }
+
     if pf == "" {
-        return lp_meta_prefix(false, "error", false, clamped, "用户数据目录不可用", "") + lp_fields_suffix(left_open, lt, lw, right_open, rt, rw, focus_mode)
+        return lp_meta_prefix(false, "error", false, clamped, "用户数据目录不可用", "") + lp_fields_suffix(left_open, lt, lw, right_open, rt, rw, focus_mode, readable_width, font_size, line_height_x100, font_family)
     }
     var pd str = lp_parent_dir(pf)
     if pd != "" {
         fs.create_dir(pd)
     }
-    var payload str = lp_format_disk_json(left_open, lt, lw, right_open, rt, rw, focus_mode)
+    var payload str = lp_format_disk_json(left_open, lt, lw, right_open, rt, rw, focus_mode, readable_width, font_size, line_height_x100, font_family)
     File.write_text(pf, payload)
     var ok bool = File.exists(pf)
     var diag str = ""
     if clamped {
         diag = "部分布局参数已夹取到安全范围"
     }
-    return lp_meta_prefix(ok, "saved", false, clamped, diag, pf) + lp_fields_suffix(left_open, lt, lw, right_open, rt, rw, focus_mode)
+    return lp_meta_prefix(ok, "saved", false, clamped, diag, pf) + lp_fields_suffix(left_open, lt, lw, right_open, rt, rw, focus_mode, readable_width, font_size, line_height_x100, font_family)
 }
 
-/// 重置布局偏好到干净默认值（仅覆盖独立 `<user_data_dir>/layout-prefs.json`，零文档/草稿写入）。
+/// 写入排版偏好（舒适行宽、字号、行高、字体族），保留既有分栏布局并仅写 `<user_data_dir>/layout-prefs.json`。
+pub fn typography_prefs_set_impl(readable_width bool, font_size int, line_height_x100 int, font_family str) str {
+    var pf str = lp_file_path()
+    var clamped bool = false
+    var cfs = lp_clamp_font_size(font_size)
+    if cfs[0] == 1 { clamped = true }
+    var fs_val int = cfs[1]
+    var clh = lp_clamp_line_height_x100(line_height_x100)
+    if clh[0] == 1 { clamped = true }
+    var lh_val int = clh[1]
+    var ff_val str = font_family
+    if !lp_valid_font_family(ff_val) {
+        ff_val = "sans"
+        clamped = true
+    }
+
+    var left_open bool = true
+    var left_tab str = "files"
+    var left_width int = 240
+    var right_open bool = false
+    var right_tab str = "outline"
+    var right_width int = 260
+    var focus_mode bool = false
+    if pf != "" && File.exists(pf) {
+        var cur str = File.read_text(pf)
+        if lp_validate_json_object(cur) {
+            var lo_raw str = lp_extract_raw_field(cur, "left_open")
+            if lo_raw == "false" { left_open = false }
+            var ro_raw str = lp_extract_raw_field(cur, "right_open")
+            if ro_raw == "true" { right_open = true }
+            var fm_raw str = lp_extract_raw_field(cur, "focus_mode")
+            if fm_raw == "true" { focus_mode = true }
+            var lt_raw str = lp_extract_raw_field(cur, "left_tab")
+            if lt_raw != "" {
+                var u str = lp_unquote(lt_raw)
+                if lp_valid_left_tab(u) { left_tab = u }
+            }
+            var rt_raw str = lp_extract_raw_field(cur, "right_tab")
+            if rt_raw != "" {
+                var u str = lp_unquote(rt_raw)
+                if lp_valid_right_tab(u) { right_tab = u }
+            }
+            var lw_raw str = lp_extract_raw_field(cur, "left_width")
+            if lw_raw != "" {
+                var p = lp_parse_strict_int(lw_raw)
+                if p[0] == 1 {
+                    var c = lp_clamp_width(p[1], 240)
+                    left_width = c[1]
+                }
+            }
+            var rw_raw str = lp_extract_raw_field(cur, "right_width")
+            if rw_raw != "" {
+                var p = lp_parse_strict_int(rw_raw)
+                if p[0] == 1 {
+                    var c = lp_clamp_width(p[1], 260)
+                    right_width = c[1]
+                }
+            }
+        }
+    }
+
+    if pf == "" {
+        return lp_meta_prefix(false, "error", false, clamped, "用户数据目录不可用", "") + lp_fields_suffix(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode, readable_width, fs_val, lh_val, ff_val)
+    }
+    var pd str = lp_parent_dir(pf)
+    if pd != "" {
+        fs.create_dir(pd)
+    }
+    var payload str = lp_format_disk_json(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode, readable_width, fs_val, lh_val, ff_val)
+    File.write_text(pf, payload)
+    var ok bool = File.exists(pf)
+    var diag str = ""
+    if clamped {
+        diag = "部分排版参数已夹取到安全范围"
+    }
+    return lp_meta_prefix(ok, "saved", false, clamped, diag, pf) + lp_fields_suffix(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode, readable_width, fs_val, lh_val, ff_val)
+}
+
+/// 重置布局与排版偏好到干净默认值（仅覆盖独立 `<user_data_dir>/layout-prefs.json`，零文档/草稿写入）。
 pub fn layout_prefs_reset_impl() str {
     var pf str = lp_file_path()
     if pf != "" {
@@ -526,7 +856,7 @@ pub fn layout_prefs_reset_impl() str {
         if pd != "" {
             fs.create_dir(pd)
         }
-        var payload str = lp_format_disk_json(true, "files", 240, false, "outline", 260, false)
+        var payload str = lp_format_disk_json(true, "files", 240, false, "outline", 260, false, true, 16, 175, "sans")
         File.write_text(pf, payload)
     }
     return lp_meta_prefix(true, "reset", false, false, "已重置为默认布局", pf) + lp_default_suffix()

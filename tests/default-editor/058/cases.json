@@ -1,0 +1,57 @@
+{
+  "plan": "058",
+  "cases": [
+    {
+      "id": "058-v01-ribbon-topbar-sash-vue",
+      "plan": "058",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: 40px minimal left Ribbon (wide/compact visible, Focus Mode & narrow hidden), de-noised single-row top bar, zero mechanical '- 240px +' controls & zero engineering jargon (EXPLORER/ready/修订 #/单一撤销历史), 1px draggable left/right split sash with clamping, single persist on pointerup & restart persistence, Light/Dark theme screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/058/v01-ribbon-topbar-sash-vue.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/058/.results/058-v01-ribbon-topbar-sash-vue.json"
+    },
+    {
+      "id": "058-v02-context-menus-vue",
+      "plan": "058",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: File tree (file & folder rows) and Tab bar right-click context menus with viewport clamping, Copy Relative Path, PLAN-047 safe lifecycle gate routing (Rename/Delete/Move/New), Tab Reveal in Tree & Close Others, Escape dismissal returning keyboard focus to active editor without losing selection",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/058/v02-context-menus-vue.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/058/.results/058-v02-context-menus-vue.json"
+    },
+    {
+      "id": "058-v03-status-bar-typography-vue",
+      "plan": "058",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: Writer status bar real-time CJK+English word/char count, reading time & CodeMirror 6 cursor Ln:Col; default 720px centered readable line length toggle; Typography Popover (font size 14-20, line height 1.5-1.9, sans/serif/mono) persisted to layout-prefs.json with out-of-range/corrupt fallback, Reset Layout & zero doc/rev/draft writes",
+      "track": "generated Rust backend + vue (headless Chromium)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/058/v03-status-bar-typography-vue.test.mjs"],
+      "expected_assertions": 32,
+      "result_file": "tests/default-editor/058/.results/058-v03-status-bar-typography-vue.json"
+    },
+    {
+      "id": "058-v04-native-unit",
+      "plan": "058",
+      "repo": "auto-ui",
+      "case": "V-03 native core: auto-ui-runtime workspace_layout plan058_ typography clamping, corrupt/out-of-range fallback, readable line width & Ribbon geometry unit tests",
+      "track": "native Rust kernel (auto-ui-runtime unit tests)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/058/v04-native-unit.test.mjs"],
+      "expected_assertions": 4,
+      "result_file": "tests/default-editor/058/.results/058-v04-native-unit.json"
+    }
+  ]
+}

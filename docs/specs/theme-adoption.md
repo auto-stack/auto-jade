@@ -51,3 +51,13 @@ base probe 对拍同域预存上游漂移（候选≥base 逐检查）。
 - **150% 缩放与 640×480 窄窗可用性**：
   - 视口断点按逻辑宽度（物理宽度除以缩放系数）判定：`1100×750` 在 `150%` 缩放下自动切入窄窗临时抽屉模式（有效逻辑宽约 `733px`），编辑正文占满主区无挤压，顶栏与模式切换条保持完整可点击；`640×480` 下临时抽屉宽度夹取为 `min(280px, calc(100vw - 48px))`，确保遮罩、关闭钮与 `Esc 返回编辑` 始终可达（归档 `v02-narrow-640x480-drawer.png`、`v02-zoom-150pct.png`）。
   - 剩余限制：原生 AV 桌面窗口在物理 DPI 150% 缩放下的实机渲染（`--desktop-only`）留待真机桌面验收。
+
+## 现代写作壳抛光表面与语义令牌约束（PLAN-058 · SD-02）
+
+- **零改 `vendor/themes`**：PLAN-058 全部新增与重塑表面严格复用既有官方主题语义令牌，`vendor/themes` 保持零改动（`git diff -- vendor/themes` 为空）。
+- **新增表面令牌消费**：
+  - **40px 极简左侧 Ribbon（`.jade-ribbon`）**：消费 `bg-card/85`、`border-border`、`text-muted-foreground`、`hover:text-foreground`、`hover:bg-muted/40`，激活工作区项以左侧 2px `border-primary` 与 `bg-muted/60 text-foreground` 标示。
+  - **1px 可拖拽分割线（`.jade-sash-left` / `.jade-sash-right`）**：静默态透明融入 1px `border-border`，悬停与拖拽态（`.jade-sash-dragging`）以 `hsl(var(--primary) / 0.65)` 高亮 2px 视觉线。
+  - **右键上下文菜单（`.jade-ctx-menu`）与排版设置弹层（`.jade-typo-popover`）**：消费 `bg-card`、`text-foreground`、`border-border`、`shadow-lg`，激活选项使用 `bg-primary text-primary-foreground`，危险删除项使用 `text-destructive` 与 `hover:bg-destructive/15`。
+  - **作家态状态栏（`.jade-status-bar`）与 720px 居中画布（`.jade-canvas-readable`）**：状态栏消费 `bg-card/70`、`border-border`、`text-muted-foreground` 与 `bg-muted/70` 格式胶囊；未保存脏标（amber）、草稿保护异常（destructive）等危险提示保持亮暗双主题高对比；居中写作画布行号槽采用透明底与 `hsl(var(--border) / 0.35)` 轻分割线，自然融入亮暗背景。
+- **亮暗双主题实证**：从暗色一键切换至浅色时清理左栏残留内联暗色主题变量，确保左栏、Ribbon、顶栏、居中画布、右栏与状态栏同步呈现清晰一致的浅色表面（无暗色孤岛），无头 Chromium 归档实证见 `/home/zpm/autostack/plan-artifacts/plan-058/v01-dark-1440x900-ribbon-sash.png`、`v01-light-1440x900.png`、`v02-context-menu-file-tree.png`、`v03-typography-popover-1440x900.png`。

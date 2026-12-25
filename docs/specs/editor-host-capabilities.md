@@ -191,6 +191,22 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在无头环境完成原生 `auto-ui-runtime` 内核单元测试（4 项 `plan056_*`）、编译 Rust 后端 HTTP 接口实测及无头 Chromium 全流程（V-01/V-02/V-03）；原生 AV 桌面窗口物理渲染、真机快捷键与窗口拖拽缩放（`--desktop-only`）留待真机桌面验收，不以无头证据外推。
 
+### 1.13 现代写作壳、1px 拖拽分割线、右键上下文菜单、实时光标 `行:列` 与排版偏好（PLAN-058 · SD-01）
+
+> 状态：**已交付（原生内核排版/几何单元测试 + 生成 Rust 后端独立偏好 API + Vue 无头 Chromium 全链验证）**。
+> 证据：`tests/default-editor/058/`（`node scripts/editor-check.mjs --plan 058`，4 案 105/105 断言）及归档截图 `/home/zpm/autostack/plan-artifacts/plan-058/`。
+
+| 能力 | Vue 轨（`app.at` / `editor_store.at` / `status_bar.at` / `vm-natives.ts` / `CodeEditor.vue`） | 原生内核（`auto-ui-runtime::ui::workspace_layout`） | 约束 |
+| --- | --- | --- | --- |
+| 40px 极简左侧 Ribbon 与单行融合顶栏 | `.jade-ribbon` 在宽/中视口显示文件树/搜索/标签/回收站（激活项左侧 2px `border-primary`，再次点击收起左栏并归还焦点）、快速打开（`Ctrl+P`）、今日笔记、排版设置与明暗主题切换；专注模式与 640×480 窄窗自动隐藏。顶栏收拢为单行（保留完整 `menubar` 与 `toolbar`），移除 `☰` Unicode 符号与重边框按钮；文件树顶部移除 `EXPLORER`/`ready` 原始调试字样，保留工作区名与新建/折叠图标按钮 | `RIBBON_WIDTH = 40`、`resolve_ribbon_visible(breakpoint, focus_mode)`（`plan058_readable_width_and_ribbon_geometry`） | 零冗余边框与调试词外露；不破坏 041–057 快捷键与菜单命令可达性 |
+| 1px 可拖拽分割线（Drag Sash） | 移除左右栏 `- 240px +` 机械按钮条，改为左右 6px 命中区 / 1px 视觉线（`.jade-sash-left` / `.jade-sash-right`），悬停与拖拽以 `bg-primary/65` 高亮；`pointermove` 走内存预览 `LayoutWidthPreview`（按 `180..420px` 与视口安全预算夹取，零磁盘写），`pointerup` 单次调用 `LayoutWidthSet` 落 `<user_data_dir>/layout-prefs.json`；保留 `ActLeftWidthStep` / `ActRightWidthStep` 内部兼容入口 | `MIN_SIDEBAR_WIDTH = 180` / `MAX_SIDEBAR_WIDTH = 420`、`resolve_workspace_geometry` 保障中间编辑区 ≥ `320px` | 拖拽过程不丢失编辑器选区、不写文档或草稿、重启准确恢复 |
+| 文件树与标签页右键上下文菜单 | `.jade-ctx-menu` 经视口边界避让定位，支持：文件行（`打开`、`重命名 (F2)`、`移动到目录…`、`复制相对路径`、`移入回收站`）、目录行（`在此新建文档`、`新建子目录`、`重命名目录…`、`移动目录…`、`删除目录…`）与标签页（`关闭`、`关闭其他标签`、`关闭右侧标签`、`复制相对路径`、`定位到文件树`）。所有变更项严格路由至 PLAN-047 生命周期确认/影响预览门控；批量关闭标签遇脏页转入未保存确认门；`Escape` 或外部点击关闭并归还焦点至 `.cm-content` 且保留选区 | 同源 `app.at` 生命周期门与 `editor_store.at` 脏页保护规则 | 绝不绕过 047 影响预览或静默丢弃脏标签；打开/关闭右键菜单零选区折叠 |
+| 实时光标 `行:列` 与作家态状态栏 | `CodeEditor.vue` 与 `editorBridge.ts` 暴露 `codeEditorCursorPos` / `onCursorChange` / `notifyCursorChange`，在 `selectionSet` 与 `docChanged` 时经 rAF 推送 1-based `(line, col)` 至 `EditorStore.CursorUpdate`。`status_bar.at` 移除 `修订 #N`、`单一撤销历史`、`AutoJade`、`docs: N`，常驻显示精确中英文字数/字符数/阅读时长、实时 `行 L, 列 C`、`UTF-8`、`.ad`/`.md` 胶囊、简洁模式标签（源码/块级富文本/阅读/预览），并完整保留未保存脏标、草稿异常/恢复、保存注记与 Console 按钮 | `code_editor` 既有 `code_editor_cursor_line/col` 坐标通道 | 光标上报零文档修改、零修订递增 |
+| 720px 舒适阅读行宽与排版偏好持久化 | 默认开启 `readable_width = true`（`.jade-canvas-readable` 居中限宽 `720px`，源码 `wrap: true` 柔换行并支持阅读/富文本同享）；`.jade-typo-popover` 提供舒适行宽开关、字号（`14|15|16|18|20`）、行高（`1.5|1.65|1.75|1.9`）与字体族（`sans|serif|mono`），通过 `--jade-editor-*` CSS 变量实时生效（零重挂载、零 `active_rev` 递增）。`src/back/layout_prefs.at` + `POST /api/typography_prefs_set` 与 `layout-prefs.json` 统一持久化且向后兼容 `layout_prefs_set`；越界/损坏值（如 `font_size: 999`、`line_height: -3`）安全回退默认（`16`/`1.75`/`sans`/`true`）；`重置布局` 同步恢复全部布局与排版默认 | `TypographyFontFamily`、`clamp_font_size`、`clamp_line_height_x100`、`resolve_readable_content_width` 与 `parse_and_sanitize_layout_prefs`（`plan058_typography_prefs_*` 3 项单元测试） | 仅写 `<user_data_dir>/layout-prefs.json`，零文档、零草稿、零历史写入 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在无头环境完成 `auto-ui-runtime` 单元测试（3 项 `plan058_*`）、编译 Rust 后端偏好接口实测及无头 Chromium 全流程（V-01/V-02/V-03）；原生 AV 桌面窗口实机指针拖拽与物理 DPI 渲染（`--desktop-only`）继续单独记账，不以无头证据外推。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

@@ -41,7 +41,12 @@ use back.api: lc_impact_b, lc_recover, tree, ws_root, link_index, search_wiki, p
 
 style warn_label = "text-[12px] text-amber-500 dark:text-amber-400 mr-1"
 
-// PLAN-056: 3-column workspace, Focus Mode & narrow temporary drawer pure helpers.
+// PLAN-056 / PLAN-058: 3-column workspace, minimal Ribbon, Focus Mode, narrow drawer & typography pure helpers.
+fn show_ribbon_of(focus bool, bp str) bool {
+    if focus { return false }
+    return bp != "narrow"
+}
+
 fn show_left_panel_of(focus bool, bp str, open bool, drawer str) bool {
     if focus { return false }
     if bp == "narrow" { return drawer == "left" }
@@ -56,30 +61,107 @@ fn show_right_panel_of(focus bool, bp str, open bool, drawer str) bool {
 
 fn left_panel_cls_of(bp str, drawer str) str {
     if bp == "narrow" && drawer == "left" {
-        return "jade-narrow-drawer jade-narrow-drawer-left fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] border-r border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden"
+        return "jade-narrow-drawer jade-narrow-drawer-left fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] border-r border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden transition-transform duration-150"
     }
     return "jade-left-sidebar shrink-0 border-r border-border bg-card text-foreground flex flex-col overflow-hidden"
 }
 
 fn right_panel_cls_of(bp str, drawer str) str {
     if bp == "narrow" && drawer == "right" {
-        return "jade-narrow-drawer jade-narrow-drawer-right fixed inset-y-0 right-0 z-50 w-[280px] max-w-[85vw] border-l border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden"
+        return "jade-narrow-drawer jade-narrow-drawer-right fixed inset-y-0 right-0 z-50 w-[280px] max-w-[85vw] border-l border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden transition-transform duration-150"
     }
     return "jade-right-sidebar shrink-0 border-l border-border bg-card text-foreground flex flex-col overflow-hidden"
 }
 
-fn editor_stage_cls_of(focus bool) str {
-    if focus {
-        return "jade-editor-stage jade-focus-stage relative flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-4xl mx-auto px-6 py-4"
+fn editor_stage_cls_of(focus bool, readable bool) str {
+    var width_cls str = "jade-canvas-full"
+    if readable {
+        width_cls = "jade-canvas-readable"
     }
-    return "jade-editor-stage relative flex-1 flex flex-col min-h-0 min-w-0 w-full"
+    if focus {
+        return "jade-editor-stage jade-focus-stage " + width_cls + " relative flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-4xl mx-auto px-6 py-4"
+    }
+    return "jade-editor-stage " + width_cls + " relative flex-1 flex flex-col min-h-0 min-w-0 w-full"
 }
 
 fn sidebar_tab_cls(active bool) str {
     if active {
-        return "flex-1 h-7 px-1.5 text-[11px] font-medium rounded bg-primary text-primary-foreground shrink-0"
+        return "flex-1 h-7 px-1.5 text-[11px] font-medium rounded-md bg-primary text-primary-foreground shrink-0 transition-colors duration-150"
     }
-    return "flex-1 h-7 px-1.5 text-[11px] text-muted-foreground hover:text-foreground rounded shrink-0"
+    return "flex-1 h-7 px-1.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md shrink-0 transition-colors duration-150"
+}
+
+fn ribbon_btn_cls(extra str, active bool) str {
+    if active {
+        return extra + " relative h-9 w-10 px-0 rounded-none border-l-2 border-primary bg-muted/60 text-foreground flex items-center justify-center transition-colors duration-150"
+    }
+    return extra + " relative h-9 w-10 px-0 rounded-none border-l-2 border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
+}
+
+fn typo_lh_label_of(x100 int) str {
+    is x100 {
+        150 -> { return "1.5" }
+        165 -> { return "1.65" }
+        190 -> { return "1.9" }
+        else -> { return "1.75" }
+    }
+}
+
+fn typo_opt_cls(extra str, active bool) str {
+    if active {
+        return extra + " flex-1 h-7 px-2 text-[11px] font-medium rounded-md bg-primary text-primary-foreground transition-colors duration-150"
+    }
+    return extra + " flex-1 h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md border border-border/60 transition-colors duration-150"
+}
+
+fn tree_row_cls(selected bool, is_dir bool) str {
+    var kind_cls str = "jade-tree-file"
+    if is_dir {
+        kind_cls = "jade-tree-dir"
+    }
+    if selected {
+        return "jade-tree-row " + kind_cls + " items-center rounded-md bg-muted/80 text-foreground transition-colors duration-150"
+    }
+    return "jade-tree-row " + kind_cls + " items-center rounded-md hover:bg-muted/50 transition-colors duration-150"
+}
+
+fn ws_display_name(name str) str {
+    if name.trim() != "" {
+        return name
+    }
+    return "工作区"
+}
+
+fn expand_ancestors_of(expanded List, target_path str) List {
+    var out List = []
+    var i int = 0
+    while i < expanded.len() {
+        out.push(expanded[i])
+        i = i + 1
+    }
+    var segs = target_path.split("/")
+    var cur str = ""
+    var k int = 0
+    var lim int = segs.len() - 1
+    while k < lim {
+        if k > 0 {
+            cur = cur + "/"
+        }
+        cur = cur + segs[k]
+        var seen bool = false
+        var j int = 0
+        while j < out.len() {
+            if out[j] == cur {
+                seen = true
+            }
+            j = j + 1
+        }
+        if !seen && cur != "" {
+            out.push(cur)
+        }
+        k = k + 1
+    }
+    return out
 }
 
 fn str_to_int(s str) int {
@@ -1920,6 +2002,13 @@ widget App {
         ActLeftToggle, ActLeftClose, ActLeftTab(str), ActLeftWidthStep(int),
         ActRightToggle, ActRightClose, ActRightTab(str), ActRightWidthStep(int),
         ActFocusToggle, ActFocusExit, ActNarrowDrawerClose, ActLayoutReset, ActToggleTheme,
+        // PLAN-058：极简 Ribbon、文件树折叠全部、右键上下文菜单与排版设置弹层。
+        ActRibbonTab(str), FtCollapseAll,
+        CtxOpen(str, str, int, int, int), CtxClose,
+        CtxFileOpen, CtxFileRename, CtxFileMove, CtxFileMoveTo(str, str), CtxCopyPath, CtxFileDelete,
+        CtxDirNewFile, CtxDirNewSubdir, CtxDirRename, CtxDirMove, CtxDirDelete,
+        CtxTabClose, CtxTabCloseOthers, CtxTabCloseRight, CtxTabRevealInTree,
+        ActTypoToggle, ActTypoClose, ActTypoReadable(bool), ActTypoFontSize(int), ActTypoLineHeight(int), ActTypoFontFamily(str),
     }
 
     model {
@@ -2155,6 +2244,15 @@ widget App {
         var anc_amb_gen int = 0
         var anc_amb_rev int = 0
         var anc_nav_seq int = 0
+        // —— PLAN-058 文件树与标签页右键上下文菜单状态 ——
+        var ctx_open bool = false
+        var ctx_kind str = ""
+        var ctx_target str = ""
+        var ctx_tab_idx int = -1
+        var ctx_x int = 0
+        var ctx_y int = 0
+        var ctx_copied_path str = ""
+        var rename_target str = ""
     }
 
     computed {
@@ -2213,14 +2311,15 @@ widget App {
         doc_replace_can_run => doc_replace_can_run_of(.store.tab_count, .store.src_show, .store.preview, .store.active_ro, .store.doc_find_q, .store.doc_find_total)
         doc_find_case_cls => doc_find_toggle_cls(.store.doc_find_case)
         doc_find_sel_cls => doc_find_toggle_cls(.store.doc_find_in_sel)
-        // PLAN-056：三栏显隐、窄窗抽屉与专注模式响应式派生类（不重挂载编辑器实例）。
+        // PLAN-056 / PLAN-058：三栏显隐、极简 Ribbon、窄窗抽屉、专注模式与排版响应式派生类。
         is_narrow => .store.layout_bp == "narrow"
+        show_ribbon => show_ribbon_of(.store.focus_mode, .store.layout_bp)
         show_left_panel => show_left_panel_of(.store.focus_mode, .store.layout_bp, .store.left_open, .store.narrow_drawer)
         show_right_panel => show_right_panel_of(.store.focus_mode, .store.layout_bp, .store.right_open, .store.narrow_drawer)
         show_drawer_backdrop => .store.layout_bp == "narrow" && .store.narrow_drawer != "" && !.store.focus_mode
         left_panel_cls => left_panel_cls_of(.store.layout_bp, .store.narrow_drawer)
         right_panel_cls => right_panel_cls_of(.store.layout_bp, .store.narrow_drawer)
-        editor_stage_cls => editor_stage_cls_of(.store.focus_mode)
+        editor_stage_cls => editor_stage_cls_of(.store.focus_mode, .store.typo_readable_width)
         left_tab_files_cls => sidebar_tab_cls(.store.left_tab == "files")
         left_tab_search_cls => sidebar_tab_cls(.store.left_tab == "search")
         left_tab_tags_cls => sidebar_tab_cls(.store.left_tab == "tags")
@@ -2228,6 +2327,24 @@ widget App {
         right_tab_outline_cls => sidebar_tab_cls(.store.right_tab == "outline")
         right_tab_backlinks_cls => sidebar_tab_cls(.store.right_tab == "backlinks")
         right_tab_history_cls => sidebar_tab_cls(.store.right_tab == "history")
+        ribbon_files_cls => ribbon_btn_cls("jade-ribbon-files", .store.left_open && .store.left_tab == "files")
+        ribbon_search_cls => ribbon_btn_cls("jade-ribbon-search", .store.left_open && .store.left_tab == "search")
+        ribbon_tags_cls => ribbon_btn_cls("jade-ribbon-tags", .store.left_open && .store.left_tab == "tags")
+        ribbon_trash_cls => ribbon_btn_cls("jade-ribbon-trash", .store.left_open && .store.left_tab == "trash")
+        ws_header_name => ws_display_name(.ws_name)
+        typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
+        typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
+        typo_fs_15_cls => typo_opt_cls("jade-typo-fs-15", .store.typo_font_size == 15)
+        typo_fs_16_cls => typo_opt_cls("jade-typo-fs-16", .store.typo_font_size == 16)
+        typo_fs_18_cls => typo_opt_cls("jade-typo-fs-18", .store.typo_font_size == 18)
+        typo_fs_20_cls => typo_opt_cls("jade-typo-fs-20", .store.typo_font_size == 20)
+        typo_lh_150_cls => typo_opt_cls("jade-typo-lh-150", .store.typo_line_height_x100 == 150)
+        typo_lh_165_cls => typo_opt_cls("jade-typo-lh-165", .store.typo_line_height_x100 == 165)
+        typo_lh_175_cls => typo_opt_cls("jade-typo-lh-175", .store.typo_line_height_x100 == 175)
+        typo_lh_190_cls => typo_opt_cls("jade-typo-lh-190", .store.typo_line_height_x100 == 190)
+        typo_ff_sans_cls => typo_opt_cls("jade-typo-ff-sans", .store.typo_font_family == "sans")
+        typo_ff_serif_cls => typo_opt_cls("jade-typo-ff-serif", .store.typo_font_family == "serif")
+        typo_ff_mono_cls => typo_opt_cls("jade-typo-ff-mono", .store.typo_font_family == "mono")
     }
 
     // —— actions 声明块（Plan 451 三源绑定：shortcut / toolbar 占位合成 /
@@ -2423,6 +2540,7 @@ widget App {
                             menubar-checkbox-item (title: "工作区导航栏", icon: "panel-left", checked: .store.left_open, shortcut: "Ctrl+B") { onclick: .ActLeftToggle }
                             menubar-checkbox-item (title: "当前文档工具栏", icon: "panel-right", checked: .store.right_open, shortcut: "Ctrl+Shift+B") { onclick: .ActRightToggle }
                             menubar-checkbox-item (title: "专注模式", icon: "maximize-2", checked: .store.focus_mode, shortcut: "Ctrl+Shift+J") { onclick: .ActFocusToggle }
+                            menubar-item (title: "排版设置", icon: "type") { onclick: .ActTypoToggle }
                             menubar-item (title: "重置布局", icon: "rotate-ccw") { onclick: .ActLayoutReset }
                             menubar-item (title: "切换浅色/深色主题", icon: "sun-moon") { onclick: .ActToggleTheme }
                             menubar-separator
@@ -2449,18 +2567,30 @@ widget App {
                         }
                     }
                 }
-                row (style: "items-center gap-1 ml-auto shrink-0") {
-                    button (text: "☰ 工作区", variant: "ghost") {
+                row (style: "items-center gap-0.5 ml-auto shrink-0") {
+                    button (variant: "ghost") {
+                        icon (name: "panel-left", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                        text "工作区" { style: "text-[11px] text-foreground/90" }
                         onclick: .ActLeftToggle
-                        style: "jade-btn-left-toggle h-6 px-2 text-[11px] rounded border border-border/70 text-foreground shrink-0"
+                        style: "jade-btn-left-toggle h-7 px-2 gap-1.5 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
                     }
-                    button (text: "文档工具", variant: "ghost") {
+                    button (variant: "ghost") {
+                        icon (name: "panel-right", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                        text "文档工具" { style: "text-[11px] text-foreground/90" }
                         onclick: .ActRightToggle
-                        style: "jade-btn-right-toggle h-6 px-2 text-[11px] rounded border border-border/70 text-foreground shrink-0"
+                        style: "jade-btn-right-toggle h-7 px-2 gap-1.5 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
                     }
-                    button (text: "专注模式", variant: "ghost") {
+                    button (variant: "ghost") {
+                        icon (name: "type", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                        text "排版" { style: "text-[11px] text-foreground/90" }
+                        onclick: .ActTypoToggle
+                        style: "jade-btn-typo-toggle h-7 px-2 gap-1.5 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
+                    }
+                    button (variant: "ghost") {
+                        icon (name: "maximize-2", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                        text "专注" { style: "text-[11px] text-foreground/90" }
                         onclick: .ActFocusToggle
-                        style: "jade-btn-focus-toggle h-6 px-2 text-[11px] rounded border border-border/70 text-foreground shrink-0"
+                        style: "jade-btn-focus-toggle h-7 px-2 gap-1.5 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
                     }
                 }
                 if !.is_narrow {
@@ -2469,23 +2599,77 @@ widget App {
             }
             }
 
-            // —— 主区：左栏工作区导航（文件树/搜索/标签/回收站）+ 中间编辑/阅读区 + 右栏当前文档工具（大纲/反链/历史）——
-            // PLAN-056：移除硬编码 hidden md:flex；按真实视口宽度自动切换三栏内联与 640×480 临时抽屉。
+            // —— 主区：40px 极简左侧 Ribbon + 左栏工作区导航 + 1px 可拖拽分割线 + 中间写作画布 + 1px 可拖拽分割线 + 右栏当前文档工具 ——
             row (style: "jade-workspace-row relative flex-1 items-stretch overflow-hidden w-full min-h-0") {
                 // 窄窗临时抽屉半透明遮罩（点击外部关闭并归还焦点）
                 if .show_drawer_backdrop {
-                    mouse-area (onclick: .ActNarrowDrawerClose, style: "jade-drawer-backdrop fixed inset-0 z-40 bg-black/50") {}
+                    mouse-area (onclick: .ActNarrowDrawerClose, style: "jade-drawer-backdrop fixed inset-0 z-40 bg-black/50 transition-opacity duration-150") {}
                 }
 
-                // —— 左栏：工作区导航（单文件默认收起；工作区聚合文件树、搜索、标签、回收站）——
+                // —— PLAN-058 极简左侧图标栏（40px Ribbon；宽/中视口可见，专注模式与 640×480 窄窗隐藏）——
+                if .show_ribbon {
+                    col (style: "jade-ribbon w-10 shrink-0 border-r border-border bg-card/85 flex flex-col items-center py-2 gap-1 select-none") {
+                        button (variant: "ghost", class: .ribbon_files_cls) {
+                            icon (name: "folder", style: "h-4 w-4") {}
+                            onclick: .ActRibbonTab("files")
+                        }
+                        button (variant: "ghost", class: .ribbon_search_cls) {
+                            icon (name: "search", style: "h-4 w-4") {}
+                            onclick: .ActRibbonTab("search")
+                        }
+                        button (variant: "ghost", class: .ribbon_tags_cls) {
+                            icon (name: "tag", style: "h-4 w-4") {}
+                            onclick: .ActRibbonTab("tags")
+                        }
+                        button (variant: "ghost", class: .ribbon_trash_cls) {
+                            icon (name: "trash-2", style: "h-4 w-4") {}
+                            onclick: .ActRibbonTab("trash")
+                        }
+                        div (style: "w-5 h-px bg-border/70 my-1.5") {}
+                        button (variant: "ghost") {
+                            icon (name: "file-search", style: "h-4 w-4") {}
+                            onclick: .ActFindFiles
+                            style: "jade-ribbon-quick-open h-9 w-10 px-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "calendar", style: "h-4 w-4") {}
+                            onclick: .ActDaily
+                            style: "jade-ribbon-daily h-9 w-10 px-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
+                        }
+                        col (style: "mt-auto items-center gap-1 w-full") {
+                            button (variant: "ghost") {
+                                icon (name: "type", style: "h-4 w-4") {}
+                                onclick: .ActTypoToggle
+                                style: "jade-ribbon-typo h-9 w-10 px-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
+                            }
+                            if .dark_mode {
+                                button (variant: "ghost") {
+                                    icon (name: "sun", style: "h-4 w-4") {}
+                                    onclick: .ActToggleTheme
+                                    style: "jade-ribbon-theme h-9 w-10 px-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
+                                }
+                            }
+                            if !.dark_mode {
+                                button (variant: "ghost") {
+                                    icon (name: "moon", style: "h-4 w-4") {}
+                                    onclick: .ActToggleTheme
+                                    style: "jade-ribbon-theme h-9 w-10 px-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // —— 左栏：工作区导航（单文件默认收起；工作区聚合文件树、搜索、标签、回收站；已移除机械 - 240px + 条）——
                 if .show_left_panel {
                 col (class: .left_panel_cls) {
-                    // 窄窗抽屉顶栏（对齐设计图 640×480 临时抽屉：明确关闭钮 + Esc 返回编辑提示）
+                    // 窄窗抽屉顶栏（关闭钮 + Esc 返回编辑提示）
                     if .is_narrow {
                         row (style: "jade-drawer-header h-9 px-2.5 items-center justify-between border-b border-border bg-muted/40 shrink-0 gap-2") {
-                            button (text: "×", variant: "ghost") {
+                            button (variant: "ghost") {
+                                icon (name: "x", style: "h-4 w-4 text-foreground") {}
                                 onclick: .ActNarrowDrawerClose
-                                style: "jade-drawer-close h-6 w-6 px-0 text-[14px] text-foreground shrink-0"
+                                style: "jade-drawer-close h-6 w-6 px-0 rounded-md hover:bg-muted transition-colors duration-150 shrink-0"
                             }
                             text "工作区导航" { style: "text-[12px] font-medium text-foreground truncate" }
                             button (text: "Esc 返回编辑", variant: "outline") {
@@ -2494,8 +2678,8 @@ widget App {
                             }
                         }
                     }
-                    // 左侧统一四页签切换条（对齐设计图：文件树 | 搜索 | 标签 | 回收站）
-                    row (style: "jade-left-tabs p-1.5 items-center gap-1 border-b border-border bg-muted/30 shrink-0") {
+                    // 左侧统一四页签切换条 + 内联收起钮（无冗余 - 240px + 机械栏）
+                    row (style: "jade-left-tabs p-1.5 items-center gap-1 border-b border-border bg-muted/25 shrink-0") {
                         button (text: "文件树", variant: "ghost", class: .left_tab_files_cls) {
                             onclick: .ActLeftTab("files")
                         }
@@ -2508,31 +2692,17 @@ widget App {
                         button (text: "回收站", variant: "ghost", class: .left_tab_trash_cls) {
                             onclick: .ActLeftTab("trash")
                         }
-                    }
-                    // 内联模式栏宽调节与收起控制条
-                    if !.is_narrow {
-                        row (style: "h-6 px-2 items-center justify-between border-b border-border/60 bg-muted/15 shrink-0 gap-1") {
-                            text "工作区导航" { style: "text-[10px] text-muted-foreground truncate" }
-                            row (style: "items-center gap-0.5 shrink-0") {
-                                button (text: "-", variant: "ghost") {
-                                    onclick: .ActLeftWidthStep(-24)
-                                    style: "jade-left-w-dec h-5 w-5 px-0 text-[11px] text-muted-foreground"
-                                }
-                                text "${.store.left_width}px" { style: "text-[10px] text-muted-foreground tabular-nums px-0.5" }
-                                button (text: "+", variant: "ghost") {
-                                    onclick: .ActLeftWidthStep(24)
-                                    style: "jade-left-w-inc h-5 w-5 px-0 text-[11px] text-muted-foreground"
-                                }
-                                button (text: "×", variant: "ghost") {
-                                    onclick: .ActLeftClose
-                                    style: "jade-left-close h-5 w-5 px-0 text-[12px] text-muted-foreground"
-                                }
+                        if !.is_narrow {
+                            button (variant: "ghost") {
+                                icon (name: "x", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                onclick: .ActLeftClose
+                                style: "jade-left-close h-6 w-6 px-0 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
                             }
                         }
                     }
                     // 左栏内容区
-                    col (style: "flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 p-2") {
-                        // 页签 1：文件树
+                    col (style: "flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 p-2") {
+                        // 页签 1：文件树（去除 EXPLORER / ready 工程调试词，仅保留清晰工作区名 + 紧凑图标动作）
                         if .store.left_tab == "files" {
                             if .store.standalone_mode {
                                 col (style: "p-2 gap-2") {
@@ -2544,30 +2714,35 @@ widget App {
                                 }
                             }
                             if !.store.standalone_mode {
-                                row (style: "items-center justify-between px-1 pt-0.5") {
-                                    text "EXPLORER" { style: "text-[11px] text-muted-foreground tracking-wider" }
-                                    button (variant: "text") {
-                                        icon (name: "plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
-                                        onclick: .ActNewFile
-                                        style: "h-5 w-5 px-0 py-0 ml-auto"
-                                    }
-                                    button (variant: "text") {
-                                        icon (name: "folder-plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
-                                        onclick: .ActDirNew
-                                        style: "h-5 w-5 px-0 py-0"
+                                row (style: "jade-tree-header items-center justify-between px-1.5 py-1 mb-0.5") {
+                                    text .ws_header_name { style: "text-[12px] font-semibold text-foreground/90 truncate" }
+                                    row (style: "items-center gap-0.5 shrink-0") {
+                                        button (variant: "ghost") {
+                                            icon (name: "plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                            onclick: .ActNewFile
+                                            style: "h-6 w-6 px-0 rounded hover:bg-muted/70 transition-colors duration-150"
+                                        }
+                                        button (variant: "ghost") {
+                                            icon (name: "folder-plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                            onclick: .ActDirNew
+                                            style: "h-6 w-6 px-0 rounded hover:bg-muted/70 transition-colors duration-150"
+                                        }
+                                        button (variant: "ghost") {
+                                            icon (name: "chevrons-down-up", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                            onclick: .FtCollapseAll
+                                            style: "jade-tree-collapse-all h-6 w-6 px-0 rounded hover:bg-muted/70 transition-colors duration-150"
+                                        }
                                     }
                                 }
-                                text .ws_name { style: "text-[11px] text-muted-foreground px-1" }
-                                text .status { style: "text-[11px] text-muted-foreground px-1 pb-1" }
                                 for r in .ft_rows {
-                                    row (style: "items-center") {
+                                    row (class: tree_row_cls(.ft_sel == r.id, node_kind_of(.ft_nodes, r.id) == "dir")) {
                                         for g in r.guides {
                                             if g == "l" {
-                                                div (style: "w-4 h-6 flex items-center justify-center") {
-                                                    div (style: "w-px h-6 bg-border") {}
+                                                div (style: "w-4 h-7 flex items-center justify-center") {
+                                                    div (style: "w-px h-7 bg-border/60") {}
                                                 }
                                             } else {
-                                                div (style: "w-4 h-6") {}
+                                                div (style: "w-4 h-7") {}
                                             }
                                         }
                                         if r.has_kids {
@@ -2584,7 +2759,7 @@ widget App {
                                         TreeIcon (name: r.icon) {}
                                         button (text: tree_label_of(.titles, r.id, r.label, node_kind_of(.ft_nodes, r.id)), variant: "ghost") {
                                             onclick: .OpenFile(r.id)
-                                            style: "flex-1 px-1 text-left text-sm truncate"
+                                            style: "flex-1 h-7 px-1.5 text-left text-[13px] truncate justify-start hover:bg-transparent"
                                         }
                                     }
                                 }
@@ -2743,38 +2918,45 @@ widget App {
                 }
                 }
 
+                // —— PLAN-058 左栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线，悬停与拖拽高光）——
+                if .show_left_panel && !.is_narrow {
+                    div (style: "jade-sash jade-sash-left w-1 shrink-0 cursor-col-resize relative z-20 flex items-center justify-center group select-none") {
+                        div (style: "jade-sash-line w-px h-full bg-transparent group-hover:bg-primary/60 transition-colors duration-150") {}
+                    }
+                }
+
                 col (style: "jade-center-column flex-1 min-w-0 overflow-hidden flex flex-col bg-background") {
-                    // —— tab 条（专注模式收起，文件名与脏标保留在底部专注栏）——
+                    // —— tab 条（专注模式收起，文件名与脏标保留在底部专注栏；每标签支持右键菜单）——
                     if !.store.focus_mode {
-                    row (style: "jade-tab-bar h-8 items-center bg-muted/30 shrink-0 w-full gap-0 overflow-x-auto") {
+                    row (style: "jade-tab-bar h-9 items-center bg-muted/25 shrink-0 w-full gap-0 overflow-x-auto") {
                         for i, t in .store.tabs {
                             if i == .store.tab {
-                                row (style: "items-center bg-background border-t-2 border-primary shrink-0") {
+                                row (style: "jade-tab-item jade-tab-active items-center bg-background border-t-2 border-primary border-r border-border/50 shrink-0 transition-colors duration-150") {
                                     button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
-                                        style: "h-8 px-3 text-[12px] text-foreground font-medium"
+                                        style: "h-9 px-3 text-[12px] text-foreground font-medium"
                                     }
                                     if .store.standalone_mode {
                                         text "独立文件" { style: "text-[10px] text-emerald-600 dark:text-emerald-400 px-1" }
                                     }
                                     if t.dirty {
-                                        text "*" { style: warn_label }
+                                        text "●" { style: "text-[9px] text-amber-500 dark:text-amber-400 mr-1" }
                                     }
                                     button (variant: "text") {
-                                        icon (name: "x", style: "h-3 w-3 text-muted-foreground") {}
+                                        icon (name: "x", style: "h-3 w-3 text-muted-foreground hover:text-foreground") {}
                                         onclick: .CloseTab(i)
-                                        style: "h-7 w-6 px-0 py-0 mr-2"
+                                        style: "h-6 w-6 px-0 py-0 mr-1.5 rounded hover:bg-muted/70 transition-colors duration-150"
                                     }
                                 }
                             }
                             if i != .store.tab {
-                                row (style: "items-center shrink-0") {
+                                row (style: "jade-tab-item items-center border-r border-border/40 hover:bg-muted/40 shrink-0 transition-colors duration-150") {
                                     button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
-                                        style: "h-8 px-3 text-[12px] text-muted-foreground"
+                                        style: "h-9 px-3 text-[12px] text-muted-foreground hover:text-foreground"
                                     }
                                     if t.dirty {
-                                        text "*" { style: warn_label }
+                                        text "●" { style: "text-[9px] text-amber-500 dark:text-amber-400 mr-1.5" }
                                     }
                                 }
                             }
@@ -2782,7 +2964,7 @@ widget App {
                         button (variant: "text") {
                             icon (name: "plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
                             onclick: .ActOpen
-                            style: "h-7 w-7 px-0 py-0 ml-1 shrink-0"
+                            style: "h-7 w-7 px-0 py-0 ml-1 rounded hover:bg-muted/70 transition-colors duration-150 shrink-0"
                         }
                     }
                     col (style: "h-px w-full bg-border shrink-0")
@@ -2982,17 +3164,20 @@ widget App {
                                         text .doc_find_counter {
                                             style: "doc-find-counter px-1.5 py-0.5 rounded bg-muted text-[11px] text-muted-foreground tabular-nums shrink-0"
                                         }
-                                        button (text: "↑", variant: "ghost") {
+                                        button (variant: "ghost") {
+                                            icon (name: "arrow-up", style: "h-3.5 w-3.5 text-muted-foreground") {}
                                             onclick: .DocFindPrev
-                                            style: "h-6 w-6 px-0 text-[12px] shrink-0"
+                                            style: "h-6 w-6 px-0 rounded hover:bg-muted/70 transition-colors duration-150 shrink-0"
                                         }
-                                        button (text: "↓", variant: "ghost") {
+                                        button (variant: "ghost") {
+                                            icon (name: "arrow-down", style: "h-3.5 w-3.5 text-muted-foreground") {}
                                             onclick: .DocFindNext
-                                            style: "h-6 w-6 px-0 text-[12px] shrink-0"
+                                            style: "h-6 w-6 px-0 rounded hover:bg-muted/70 transition-colors duration-150 shrink-0"
                                         }
-                                        button (text: "×", variant: "ghost") {
+                                        button (variant: "ghost") {
+                                            icon (name: "x", style: "h-3.5 w-3.5 text-muted-foreground") {}
                                             onclick: .DocFindClose
-                                            style: "h-6 w-6 px-0 text-[13px] shrink-0"
+                                            style: "h-6 w-6 px-0 rounded hover:bg-muted/70 transition-colors duration-150 shrink-0"
                                         }
                                     }
                                     if .store.doc_find_replace {
@@ -3023,7 +3208,7 @@ widget App {
                                     }
                                 }
                             }
-                            code_editor (key: .store.active_key, lang: "markdown", readonly: .store.active_ro != "", show: .store.src_show, style: "flex-1 min-h-0 w-full") {
+                            code_editor (key: .store.active_key, lang: "markdown", wrap: true, readonly: .store.active_ro != "", show: .store.src_show, style: "flex-1 min-h-0 w-full") {
                                 content: .editor_source
                                 oninput: .SrcEdit
                             }
@@ -3131,14 +3316,16 @@ widget App {
                                     }
                                 }
                             }
-                            // PLAN-052：受限保真富文本编辑器（严禁整文 oninput 回写；仅提交版本化 SrcPatch 或安全回退）
+                            // PLAN-052 / PLAN-058：受限保真富文本编辑器（支持 720px 舒适行宽与排版变量）
                             if .store.rich_mode {
-                                autodown_editor (key: .rich_key, content: .editor_source, lossless_mode: true, format: preview_fmt_of(.store.active_path), doc_uid: .store.active_uid, doc_key: .store.active_key, doc_rev: .store.active_rev, can_edit: .store.active_ro == "", show_actions: false, dark_mode: .dark_mode, style: "flex-1 w-full") {
-                                    on "rich-patch": .RichPatch,
-                                    on "rich-fallback": .RichFallback,
-                                    on "rich-undo": .ActUndo,
-                                    on "rich-redo": .ActRedo,
-                                    on "open-wiki-link": .OpenWikiLink
+                                col (style: "jade-rich-inner flex-1 min-h-0 w-full mx-auto flex flex-col") {
+                                    autodown_editor (key: .rich_key, content: .editor_source, lossless_mode: true, format: preview_fmt_of(.store.active_path), doc_uid: .store.active_uid, doc_key: .store.active_key, doc_rev: .store.active_rev, can_edit: .store.active_ro == "", show_actions: false, dark_mode: .dark_mode, style: "flex-1 w-full") {
+                                        on "rich-patch": .RichPatch,
+                                        on "rich-fallback": .RichFallback,
+                                        on "rich-undo": .ActUndo,
+                                        on "rich-redo": .ActRedo,
+                                        on "open-wiki-link": .OpenWikiLink
+                                    }
                                 }
                             }
                             // PLAN-053：同名锚点消歧浮层（对齐设计图 053-outline-and-reading-mode.jpg）
@@ -3163,26 +3350,24 @@ widget App {
                                     }
                                 }
                             }
-                            // PLAN-053：只读阅读模式视图（订阅当前内存脏缓冲，允许选择复制与链接跳转，禁止改写与落盘）
+                            // PLAN-053 / PLAN-058：只读阅读模式视图（支持 720px 舒适阅读行宽与排版变量）
                             if .store.read_mode {
                                 col (style: "jade-read-scroller flex-1 min-h-0 w-full overflow-y-auto px-8 py-6 select-text bg-background") {
-                                    autodown (key: .read_key, content: .editor_source, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "w-full") {
-                                        on "open-doc-link": .OpenDocLink,
-                                        on "open-wiki-link": .OpenWikiLink
+                                    col (style: "jade-read-inner w-full mx-auto") {
+                                        autodown (key: .read_key, content: .editor_source, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "w-full") {
+                                            on "open-doc-link": .OpenDocLink,
+                                            on "open-wiki-link": .OpenWikiLink
+                                        }
                                     }
                                 }
                             }
-                            // 只读预览（PLAN-043）：只消费进入预览时的原文快照，
-                            // 没有任何输入或保存通道；实例按 key#rev 绑定。
-                            // PLAN-046：按文档格式声明文法——`.ad` 的 [[双链]] 仍是
-                            // 链接（走 .OpenWikiLink）；`.md` 保留字面双链，只有
-                            // 相对标准链接把原始 href 交给 .OpenDocLink（只读导航，
-                            // 零写）。外部 URL 不进库。
                             if .store.preview && !.store.read_mode {
                                 col (style: "jade-read-scroller flex-1 min-h-0 w-full overflow-y-auto px-8 py-6 select-text") {
-                                    autodown (key: .preview_key, content: .store.preview_src, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "w-full") {
-                                        on "open-doc-link": .OpenDocLink,
-                                        on "open-wiki-link": .OpenWikiLink
+                                    col (style: "jade-read-inner w-full mx-auto") {
+                                        autodown (key: .preview_key, content: .store.preview_src, final: true, format: preview_fmt_of(.store.active_path), doc_links: true, style: "w-full") {
+                                            on "open-doc-link": .OpenDocLink,
+                                            on "open-wiki-link": .OpenWikiLink
+                                        }
                                     }
                                 }
                             }
@@ -3237,15 +3422,23 @@ widget App {
                     }
                 }
 
-                // —— 右栏：当前文档工具（大纲 / 反链 / 历史，绝不混入工作区导航）——
+                // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
+                if .show_right_panel && !.is_narrow {
+                    div (style: "jade-sash jade-sash-right w-1 shrink-0 cursor-col-resize relative z-20 flex items-center justify-center group select-none") {
+                        div (style: "jade-sash-line w-px h-full bg-transparent group-hover:bg-primary/60 transition-colors duration-150") {}
+                    }
+                }
+
+                // —— 右栏：当前文档工具（大纲 / 反链 / 历史；已移除机械 - 260px + 条）——
                 if .show_right_panel {
                     col (class: .right_panel_cls) {
                         // 窄窗抽屉顶栏（关闭钮 + Esc 返回编辑）
                         if .is_narrow {
                             row (style: "jade-drawer-header h-9 px-2.5 items-center justify-between border-b border-border bg-muted/40 shrink-0 gap-2") {
-                                button (text: "×", variant: "ghost") {
+                                button (variant: "ghost") {
+                                    icon (name: "x", style: "h-4 w-4 text-foreground") {}
                                     onclick: .ActNarrowDrawerClose
-                                    style: "jade-drawer-close h-6 w-6 px-0 text-[14px] text-foreground shrink-0"
+                                    style: "jade-drawer-close h-6 w-6 px-0 rounded-md hover:bg-muted transition-colors duration-150 shrink-0"
                                 }
                                 text "当前文档工具" { style: "text-[12px] font-medium text-foreground truncate" }
                                 button (text: "Esc 返回编辑", variant: "outline") {
@@ -3254,8 +3447,8 @@ widget App {
                                 }
                             }
                         }
-                        // 右侧统一三页签切换条（对齐设计图：大纲 | 反链 | 历史）
-                        row (style: "jade-right-tabs p-1.5 items-center gap-1 border-b border-border bg-muted/30 shrink-0") {
+                        // 右侧统一三页签切换条 + 内联收起钮（无冗余 - 260px + 机械栏）
+                        row (style: "jade-right-tabs p-1.5 items-center gap-1 border-b border-border bg-muted/25 shrink-0") {
                             button (text: "大纲", variant: "ghost", class: .right_tab_outline_cls) {
                                 onclick: .ActRightTab("outline")
                             }
@@ -3265,25 +3458,11 @@ widget App {
                             button (text: "历史", variant: "ghost", class: .right_tab_history_cls) {
                                 onclick: .ActRightTab("history")
                             }
-                        }
-                        // 内联模式栏宽调节与收起控制条
-                        if !.is_narrow {
-                            row (style: "h-6 px-2 items-center justify-between border-b border-border/60 bg-muted/15 shrink-0 gap-1") {
-                                text "当前文档工具" { style: "text-[10px] text-muted-foreground truncate" }
-                                row (style: "items-center gap-0.5 shrink-0") {
-                                    button (text: "-", variant: "ghost") {
-                                        onclick: .ActRightWidthStep(-24)
-                                        style: "jade-right-w-dec h-5 w-5 px-0 text-[11px] text-muted-foreground"
-                                    }
-                                    text "${.store.right_width}px" { style: "text-[10px] text-muted-foreground tabular-nums px-0.5" }
-                                    button (text: "+", variant: "ghost") {
-                                        onclick: .ActRightWidthStep(24)
-                                        style: "jade-right-w-inc h-5 w-5 px-0 text-[11px] text-muted-foreground"
-                                    }
-                                    button (text: "×", variant: "ghost") {
-                                        onclick: .ActRightClose
-                                        style: "jade-right-close h-5 w-5 px-0 text-[12px] text-muted-foreground"
-                                    }
+                            if !.is_narrow {
+                                button (variant: "ghost") {
+                                    icon (name: "x", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                    onclick: .ActRightClose
+                                    style: "jade-right-close h-6 w-6 px-0 rounded-md hover:bg-muted/70 transition-colors duration-150 shrink-0"
                                 }
                             }
                         }
@@ -3310,15 +3489,17 @@ widget App {
                                         row (class: r.indent_cls) {
                                             if r.has_children {
                                                 if r.is_collapsed {
-                                                    button (text: "▷", variant: "ghost") {
+                                                    button (variant: "ghost") {
+                                                        icon (name: "chevron-right", style: "h-3 w-3 text-muted-foreground") {}
                                                         onclick: .OutlineFoldToggle(r.id)
-                                                        style: "h-6 w-5 px-0 text-[10px] text-muted-foreground shrink-0"
+                                                        style: "h-6 w-5 px-0 rounded hover:bg-muted/60 shrink-0"
                                                     }
                                                 }
                                                 if !r.is_collapsed {
-                                                    button (text: "▼", variant: "ghost") {
+                                                    button (variant: "ghost") {
+                                                        icon (name: "chevron-down", style: "h-3 w-3 text-muted-foreground") {}
                                                         onclick: .OutlineFoldToggle(r.id)
-                                                        style: "h-6 w-5 px-0 text-[10px] text-muted-foreground shrink-0"
+                                                        style: "h-6 w-5 px-0 rounded hover:bg-muted/60 shrink-0"
                                                     }
                                                 }
                                             }
@@ -3450,6 +3631,216 @@ widget App {
                                 }
                             }
                         }
+                        }
+                    }
+                }
+            }
+
+            // —— PLAN-058 排版设置弹层（舒适 720px 行宽、字号 14–20px、行高 1.5–1.9、字体族；独立持久化至 layout-prefs.json）——
+            if .store.typo_popover_open {
+                col (style: "jade-typo-popover fixed top-11 right-4 z-50 w-[284px] rounded-xl border border-border bg-card text-foreground shadow-lg p-3.5 flex flex-col gap-3 select-none") {
+                    row (style: "items-center justify-between pb-2 border-b border-border/70") {
+                        row (style: "items-center gap-1.5") {
+                            icon (name: "type", style: "h-3.5 w-3.5 text-primary") {}
+                            text "排版设置" { style: "text-[13px] font-semibold text-foreground" }
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "x", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                            onclick: .ActTypoClose
+                            style: "jade-typo-close h-6 w-6 px-0 rounded-md hover:bg-muted/70 transition-colors duration-150"
+                        }
+                    }
+                    // 舒适阅读行宽（720px 居中 ↔ 铺满宽度）
+                    row (style: "items-center justify-between gap-2") {
+                        col (style: "gap-0.5") {
+                            text "舒适阅读行宽 (720px)" { style: "text-[12px] font-medium text-foreground" }
+                            text "居中排版，减少长行阅读疲劳" { style: "text-[10px] text-muted-foreground" }
+                        }
+                        if .store.typo_readable_width {
+                            button (text: "已开启", variant: "ghost") {
+                                onclick: .ActTypoReadable(false)
+                                style: "jade-typo-readable-toggle h-7 px-2.5 text-[11px] font-medium rounded-full bg-primary text-primary-foreground shrink-0 transition-colors duration-150"
+                            }
+                        }
+                        if !.store.typo_readable_width {
+                            button (text: "铺满宽度", variant: "ghost") {
+                                onclick: .ActTypoReadable(true)
+                                style: "jade-typo-readable-toggle h-7 px-2.5 text-[11px] font-medium rounded-full border border-border bg-muted/50 text-muted-foreground hover:text-foreground shrink-0 transition-colors duration-150"
+                            }
+                        }
+                    }
+                    // 字号 14 | 15 | 16 | 18 | 20
+                    col (style: "gap-1.5") {
+                        row (style: "items-center justify-between") {
+                            text "字号" { style: "text-[11px] text-muted-foreground" }
+                            text "${.store.typo_font_size}px" { style: "jade-typo-fs-val text-[11px] font-medium text-foreground tabular-nums" }
+                        }
+                        row (style: "items-center gap-1") {
+                            button (text: "14", variant: "ghost", class: .typo_fs_14_cls) {
+                                onclick: .ActTypoFontSize(14)
+                            }
+                            button (text: "15", variant: "ghost", class: .typo_fs_15_cls) {
+                                onclick: .ActTypoFontSize(15)
+                            }
+                            button (text: "16", variant: "ghost", class: .typo_fs_16_cls) {
+                                onclick: .ActTypoFontSize(16)
+                            }
+                            button (text: "18", variant: "ghost", class: .typo_fs_18_cls) {
+                                onclick: .ActTypoFontSize(18)
+                            }
+                            button (text: "20", variant: "ghost", class: .typo_fs_20_cls) {
+                                onclick: .ActTypoFontSize(20)
+                            }
+                        }
+                    }
+                    // 行高 1.5 | 1.65 | 1.75 | 1.9
+                    col (style: "gap-1.5") {
+                        row (style: "items-center justify-between") {
+                            text "行高" { style: "text-[11px] text-muted-foreground" }
+                            text .typo_lh_label { style: "jade-typo-lh-val text-[11px] font-medium text-foreground tabular-nums" }
+                        }
+                        row (style: "items-center gap-1") {
+                            button (text: "1.5", variant: "ghost", class: .typo_lh_150_cls) {
+                                onclick: .ActTypoLineHeight(150)
+                            }
+                            button (text: "1.65", variant: "ghost", class: .typo_lh_165_cls) {
+                                onclick: .ActTypoLineHeight(165)
+                            }
+                            button (text: "1.75", variant: "ghost", class: .typo_lh_175_cls) {
+                                onclick: .ActTypoLineHeight(175)
+                            }
+                            button (text: "1.9", variant: "ghost", class: .typo_lh_190_cls) {
+                                onclick: .ActTypoLineHeight(190)
+                            }
+                        }
+                    }
+                    // 字体族 sans | serif | mono
+                    col (style: "gap-1.5") {
+                        text "字体" { style: "text-[11px] text-muted-foreground" }
+                        row (style: "items-center gap-1") {
+                            button (text: "系统默认", variant: "ghost", class: .typo_ff_sans_cls) {
+                                onclick: .ActTypoFontFamily("sans")
+                            }
+                            button (text: "衬线阅读", variant: "ghost", class: .typo_ff_serif_cls) {
+                                onclick: .ActTypoFontFamily("serif")
+                            }
+                            button (text: "等宽源码", variant: "ghost", class: .typo_ff_mono_cls) {
+                                onclick: .ActTypoFontFamily("mono")
+                            }
+                        }
+                    }
+                    row (style: "items-center justify-end pt-2 border-t border-border/70") {
+                        button (variant: "ghost") {
+                            icon (name: "rotate-ccw", style: "h-3 w-3 text-muted-foreground") {}
+                            text "恢复默认排版与布局" { style: "text-[11px] text-muted-foreground hover:text-foreground" }
+                            onclick: .ActLayoutReset
+                            style: "h-6 px-2 gap-1 rounded hover:bg-muted/60 transition-colors duration-150"
+                        }
+                    }
+                }
+            }
+
+            // —— PLAN-058 文件树与标签页右键上下文菜单（视口边界避让，严格路由至 047 安全门）——
+            if .ctx_open {
+                col (style: "jade-ctx-menu fixed z-50 min-w-[196px] rounded-lg border border-border bg-card text-foreground shadow-lg py-1 flex flex-col select-none") {
+                    if .ctx_kind == "file" {
+                        button (variant: "ghost") {
+                            icon (name: "file-text", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "打开" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxFileOpen
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "pencil", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "重命名" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            text "F2" { style: "text-[10px] text-muted-foreground font-mono shrink-0" }
+                            onclick: .CtxFileRename
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "folder-input", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "移动到目录…" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxFileMove
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "copy", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "复制相对路径" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxCopyPath
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        div (style: "h-px bg-border my-1") {}
+                        button (variant: "ghost") {
+                            icon (name: "trash-2", style: "h-3.5 w-3.5 text-destructive shrink-0") {}
+                            text "移入回收站" { style: "text-[12px] text-destructive flex-1 text-left" }
+                            onclick: .CtxFileDelete
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-destructive/15 transition-colors duration-150"
+                        }
+                    }
+                    if .ctx_kind == "dir" {
+                        button (variant: "ghost") {
+                            icon (name: "file-plus", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "在此新建文档" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxDirNewFile
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "folder-plus", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "新建子目录" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxDirNewSubdir
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "pencil", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "重命名目录…" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxDirRename
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "folder-input", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "移动目录…" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxDirMove
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        div (style: "h-px bg-border my-1") {}
+                        button (variant: "ghost") {
+                            icon (name: "trash-2", style: "h-3.5 w-3.5 text-destructive shrink-0") {}
+                            text "删除目录…" { style: "text-[12px] text-destructive flex-1 text-left" }
+                            onclick: .CtxDirDelete
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-destructive/15 transition-colors duration-150"
+                        }
+                    }
+                    if .ctx_kind == "tab" {
+                        button (variant: "ghost") {
+                            icon (name: "x", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "关闭" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxTabClose
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "x-circle", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "关闭其他标签" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxTabCloseOthers
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "arrow-right-to-line", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "关闭右侧标签" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxTabCloseRight
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        div (style: "h-px bg-border my-1") {}
+                        button (variant: "ghost") {
+                            icon (name: "copy", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "复制相对路径" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxCopyPath
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
+                        }
+                        button (variant: "ghost") {
+                            icon (name: "locate-fixed", style: "h-3.5 w-3.5 text-muted-foreground shrink-0") {}
+                            text "定位到文件树" { style: "text-[12px] text-foreground flex-1 text-left" }
+                            onclick: .CtxTabRevealInTree
+                            style: "jade-ctx-item w-full h-7 px-2.5 gap-2 rounded-none justify-start hover:bg-muted/70 transition-colors duration-150"
                         }
                     }
                 }
@@ -6552,6 +6943,7 @@ widget App {
         .RenameOpen -> {
             if .store.active_path != "" {
                 if !.store.active_dirty {
+                    .rename_target = .store.active_path
                     store.RenameOpen()
                     .rename_q = path_stem(.store.active_path)
                 }
@@ -6561,6 +6953,7 @@ widget App {
             .rename_q = q
         }
         .RenameCancel -> {
+            .rename_target = ""
             store.RenameClose()
         }
         // 改名流四步（§2.3；PLAN-006 T-03）：
@@ -6584,9 +6977,12 @@ widget App {
         // 新族 + ft_sel 重映射。**零无守卫 Reload/TabsRenamed 收尾**（R-02b：
         // 收尾全由回执驱动定向协调取代）。stale/reject/阻断 = 弹层留置。
         .RenameGo -> {
-            var old_path str = .store.active_path
+            var old_path str = .rename_target
+            if old_path == "" {
+                old_path = .store.active_path
+            }
             if old_path != "" {
-                var la0 str = .store.active_path
+                var la0 str = old_path
                 var lb0 str = .rename_q
     if .store.lc_hold {
         // 单会话单操作在途（AC-09——双击/并发入口不重复提交）
@@ -6595,12 +6991,12 @@ widget App {
         var lr str = ""
         var lok bool = true
         try {
-            lr = lc_plan_b("rename" + "|" + .store.active_path + "|" + .rename_q + "|" + "").wait
+            lr = lc_plan_b("rename" + "|" + old_path + "|" + .rename_q + "|" + "").wait
         } catch (e9) {
             lok = false
             console_log("lc-plan-err")
         }
-        store.LcGate(lr + "\u0001" + "rename" + "|" + .store.active_path + "|" + .rename_q + "|" + "")
+        store.LcGate(lr + "\u0001" + "rename" + "|" + old_path + "|" + .rename_q + "|" + "")
         if .store.lc_verdict == "drift" {
             // 模型驱动循环（条件读 pending——vm 循环计数器槽位污染规避）；
             // 路径由 store 自取 pending 头，App 只传磁盘正文
@@ -8333,6 +8729,210 @@ widget App {
 
         .ActToggleTheme -> {
             .dark_mode = !.dark_mode
+        }
+
+        // ---- PLAN-058: 极简 Ribbon、折叠全部、右键上下文菜单与排版设置 ----
+
+        .ActRibbonTab(tab str) -> {
+            if .store.left_open && .store.left_tab == tab && !.store.focus_mode {
+                store.LeftSidebarClose()
+            } else {
+                .ActLeftTab(tab)
+            }
+        }
+
+        .FtCollapseAll -> {
+            .ft_expanded = []
+        }
+
+        .CtxOpen(kind str, target str, tab_idx int, x int, y int) -> {
+            .ctx_kind = kind
+            .ctx_target = target
+            .ctx_tab_idx = tab_idx
+            .ctx_x = x
+            .ctx_y = y
+            .ctx_open = true
+        }
+
+        .CtxClose -> {
+            if .ctx_open {
+                .ctx_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .CtxFileOpen -> {
+            var t str = .ctx_target
+            .ctx_open = false
+            if t != "" {
+                .OpenFile(t)
+            }
+        }
+
+        .CtxFileRename -> {
+            var t str = .ctx_target
+            .ctx_open = false
+            if t != "" {
+                .ft_sel = t
+                if t == .store.active_path {
+                    .RenameOpen()
+                } else {
+                    .rename_target = t
+                    .rename_q = path_stem(t)
+                    store.RenameOpen()
+                }
+            }
+        }
+
+        .CtxFileMove -> {
+            var t str = .ctx_target
+            .ctx_open = false
+            if t != "" {
+                .ft_sel = t
+                if doc_ext_of(t) != "" {
+                    .move_q = dir_of_path(t)
+                    store.MoveOpen()
+                } else {
+                    .ActMove()
+                }
+            }
+        }
+
+        .CtxFileMoveTo(src str, dst_dir str) -> {
+            .ctx_open = false
+            if src != "" && doc_ext_of(src) != "" {
+                .ft_sel = src
+                .move_q = dst_dir
+                store.MoveOpen()
+            }
+        }
+
+        .CtxCopyPath -> {
+            var t str = .ctx_target
+            .ctx_open = false
+            if t != "" {
+                .ctx_copied_path = t
+                console_log("ctx-copy-path: " + t)
+            }
+            store.FocusReturn()
+        }
+
+        .CtxFileDelete -> {
+            var t str = .ctx_target
+            .ctx_open = false
+            if t != "" {
+                .ft_sel = t
+                .ActDelete()
+            }
+        }
+
+        .CtxDirNewFile -> {
+            var d str = .ctx_target
+            .ctx_open = false
+            if d != "" {
+                .new_q = d + "/"
+            } else {
+                .new_q = ""
+            }
+            store.NewOpen()
+        }
+
+        .CtxDirNewSubdir -> {
+            var d str = .ctx_target
+            .ctx_open = false
+            if d != "" {
+                .dir_q = d + "/"
+            } else {
+                .dir_q = ""
+            }
+            store.DirOpen()
+        }
+
+        .CtxDirRename -> {
+            var d str = .ctx_target
+            .ctx_open = false
+            .rendir_target = d
+            .rendir_q = ""
+            store.RenDirOpen()
+        }
+
+        .CtxDirMove -> {
+            var d str = .ctx_target
+            .ctx_open = false
+            .movedir_src = d
+            .movedir_dst = ""
+            .dirmerge_on = false
+            .dirmerge_strategy = "both"
+            store.MoveDirOpen()
+        }
+
+        .CtxDirDelete -> {
+            var d str = .ctx_target
+            .ctx_open = false
+            .deldir_q = d
+            store.DelDirOpen()
+        }
+
+        .CtxTabClose -> {
+            var idx int = .ctx_tab_idx
+            .ctx_open = false
+            if idx >= 0 && idx < .store.tab_count {
+                store.CloseTab(idx)
+            }
+            store.FocusReturn()
+        }
+
+        .CtxTabCloseOthers -> {
+            var idx int = .ctx_tab_idx
+            .ctx_open = false
+            if idx >= 0 && idx < .store.tab_count {
+                store.CloseOtherTabs(idx)
+            }
+            store.FocusReturn()
+        }
+
+        .CtxTabCloseRight -> {
+            var idx int = .ctx_tab_idx
+            .ctx_open = false
+            if idx >= 0 && idx < .store.tab_count {
+                store.CloseRightTabs(idx)
+            }
+            store.FocusReturn()
+        }
+
+        .CtxTabRevealInTree -> {
+            var t str = .ctx_target
+            .ctx_open = false
+            if t != "" {
+                .ActLeftTab("files")
+                .ft_expanded = expand_ancestors_of(.ft_expanded, t)
+                .ft_sel = t
+            }
+        }
+
+        .ActTypoToggle -> {
+            .ctx_open = false
+            store.TypoToggle()
+        }
+
+        .ActTypoClose -> {
+            store.TypoClose()
+        }
+
+        .ActTypoReadable(on bool) -> {
+            store.TypoSetReadableWidth(on)
+        }
+
+        .ActTypoFontSize(sz int) -> {
+            store.TypoSetFontSize(sz)
+        }
+
+        .ActTypoLineHeight(lh int) -> {
+            store.TypoSetLineHeight(lh)
+        }
+
+        .ActTypoFontFamily(ff str) -> {
+            store.TypoSetFontFamily(ff)
         }
     }
 }
