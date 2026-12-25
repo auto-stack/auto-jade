@@ -1,10 +1,10 @@
 ---
 plan_id: PLAN-051
-status: execution_done
+status: needs_fix
 feature_name: 控制启动、输入、草稿和索引延迟
 author: [codex]
 created_at: 2026-12-22T08:11:26Z
-updated_at: 2026-12-25T07:20:00Z
+updated_at: 2026-12-25T07:25:00Z
 plan_revision: 2
 current_step: 3
 total_steps: 5
@@ -94,11 +94,19 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `tests/default-editor/051/` 建可复现基准，分段归因并消除单文件启动对整库的依赖。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down 根据帧和解析数据优化输入，更改前后同机比较并验证长文。
-- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在 `drafts.at` 和索引刷新路径优化合并与增量，实测恢复和对照结果。（复审 F-01/F-02 退回修复）
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
+
+- 2026-12-25 · `stage: review` · PLAN-051 r2（final · T-04）· `outcome: needs_fix` · `next: work (T-03)` · 详评见 [PLAN-051-review.md](../reviews/PLAN-051-review.md)：
+  - **受审基线**：`auto-jade` `e4c955f`（base `9c8417d`）、`auto-down` `5e754d0`（base `9f69c39`），分支 `plan-051-dev`，工作树 `/home/zpm/autostack/.wt/jade-051/`。
+  - **复跑核验**：`auto-down` `parse-cache.test.ts` 5/5 PASS（+ 32+ 对抗边界探针 0 偏差，无需返工）；`editor-check.mjs --plan 051` 3/3 PASS（101/101 断言，单案 `4163/8919/1667 ms` 均 ≤10 s）；原始样本 `ceil(0.95*N)` 重算与 `bench-baseline.json` 精确一致，AC-01/AC-02（Vue 代理帧时钟轨）通过。
+  - **阻断缺陷（AC-03 / V-03，重开 T-03）**：
+    - **F-01**：`src/back/wsys.at:3039` `tags_json` pass-2 误写 `i2 = i + 1`（应为 `i2 = i2 + 1`），实测 200 页语料 48 个标签中 40 个 `paths: []`、`"性能基准"` 仅返 1/200 页、`"daily100k"` 返 `[]`；同时令 `incTagsMs` (`12.688 ms`) 失真。需修复、重建后端、补 `v03` 真值断言并刷新 `tags_index` 基准。
+    - **F-02**：`src/front/editor_store.at:2064-2079` `SaveSeq` 预排空失败缺少 `else { .tabs[j].draft_state = "error" }`，实测瞬时检查点失败 + 保存冲突后 `draft_state` 永久卡死 `"sending"`，后续 30 次编辑与 250 ms 等待 0 次落盘（`erev=33, conf=1`）。需补 `else`、重建 `gen/front/vue` 并补 `v03` 故障恢复回归断言。
+  - **非阻断观察**：O-1 `lifecycle.at:1707` `dtrash[it]` 建议改用 `lc_pair_old(dtrash[it])`；O-2 原生 AV 轨空闲去抖定时器边界；O-3 冷开延迟索引期 `.titles` 水合说明。
 
 - 2026-12-25 · `stage: work` · PLAN-051 r2 (T-01..T-03) · `outcome: pass` · `next: review`（分支 `plan-051-dev`，工作树 `/home/zpm/autostack/.wt/jade-051/`）：
   - **候选提交与基点**：
