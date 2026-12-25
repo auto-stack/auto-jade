@@ -1083,7 +1083,7 @@ fn tree_label_of(rows List, path str, fallback str, kind str) str {
     }
     var dt str = dtitle_of(rows, path, fallback)
     var label str = file_label_of(path)
-    if dt == strip_doc_ext(path) {
+    if dt == "" || dt == label || dt == strip_doc_ext(path) {
         return label
     }
     return dt + " · " + label
