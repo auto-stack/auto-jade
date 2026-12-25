@@ -1,0 +1,57 @@
+{
+  "plan": "056",
+  "cases": [
+    {
+      "id": "056-v01-workspace-focus-vue",
+      "plan": "056",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: Standalone single-file startup collapses workspace nav; 3-column separation (left: files/search/tags/trash, right: outline/backlinks/history); Focus Mode hides sidebars/chrome while preserving filename, dirty badge, draft error, draft recovery & conflict dialog; closing panels or exiting Focus Mode returns keyboard focus cleanly to active editor without misrouted keystrokes",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/056/v01-workspace-focus-vue.test.mjs"],
+      "expected_assertions": 32,
+      "result_file": "tests/default-editor/056/.results/056-v01-workspace-focus-vue.json"
+    },
+    {
+      "id": "056-v02-narrow-theme-zoom-vue",
+      "plan": "056",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Responsive layout across 1440x900, 1100x750 & 640x480; narrow window opens dismissible temporary slide-over drawer (backdrop, close button & Escape focus return); Light & Dark theme token contrast; 150% zoom readability & operability; zero document rewrite, zero rev bump & preserved directional selection",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/056/v02-narrow-theme-zoom-vue.test.mjs"],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/056/.results/056-v02-narrow-theme-zoom-vue.json"
+    },
+    {
+      "id": "056-v03-prefs-fallback-reset",
+      "plan": "056",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03: Independent layout preference persistence across restart (<user_data_dir>/layout-prefs.json); oversized/negative widths & corrupted/truncated JSON safely fall back to usable defaults with diagnostics; Reset Layout restores defaults with zero writes to user documents, drafts, or recents",
+      "track": "generated Rust backend + vue (headless Chromium)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/056/v03-prefs-fallback-reset.test.mjs"],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/056/.results/056-v03-prefs-fallback-reset.json"
+    },
+    {
+      "id": "056-v04-native-layout-unit",
+      "plan": "056",
+      "repo": "auto-ui",
+      "case": "V-01/V-02/V-03 native core: auto-ui-runtime workspace_layout breakpoint/zoom clamping, corrupt prefs fallback, Escape priority & CodeEditorCore resize/focus-return selection & zero-rev-bump unit tests",
+      "track": "native Rust kernel (auto-ui-runtime unit tests)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/056/v04-native-layout-unit.test.mjs"],
+      "expected_assertions": 5,
+      "result_file": "tests/default-editor/056/.results/056-v04-native-layout-unit.json"
+    }
+  ]
+}

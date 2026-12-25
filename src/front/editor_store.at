@@ -16,7 +16,7 @@
 //     成立；store computed 双轨皆坏，派生标量由 handler 就地重算）。
 
 use doc_format: strip_doc_ext
-use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin, asset_inspect_target, asset_insert, asset_save_as_preview, asset_save_as_apply
+use back.api: read_source, read_source_versioned, write_source_versioned, source_state, exists, env_str, recent_paths_get, recent_paths_set, draft_begin, draft_alloc, draft_alloc_ext, draft_checkpoint, draft_settle, draft_list, draft_read, draft_read_orig, history_read, history_pin, asset_inspect_target, asset_insert, asset_save_as_preview, asset_save_as_apply, layout_prefs_get, layout_prefs_set, layout_prefs_reset
 
 // PLAN-054: lightweight scalar JSON field extractors (store-safe on both VM & Vue).
 fn jget_str(raw str, key str) str {
@@ -36,6 +36,55 @@ fn jget_str(raw str, key str) str {
 fn jget_bool(raw str, key str) bool {
     var pat str = "\"" + key + "\":true"
     return raw.contains(pat)
+}
+
+fn jget_int(raw str, key str, def_val int) int {
+    var pat str = "\"" + key + "\":"
+    var p = raw.split(pat)
+    if p.len() < 2 {
+        return def_val
+    }
+    var rest str = p[1].trim()
+    var out str = ""
+    var i int = 0
+    while i < rest.len() {
+        var ch str = rest.substr(i, 1)
+        if ch == "-" && i == 0 {
+            out = out + ch
+        } else if ch == "0" || ch == "1" || ch == "2" || ch == "3" || ch == "4" || ch == "5" || ch == "6" || ch == "7" || ch == "8" || ch == "9" {
+            out = out + ch
+        } else {
+            break
+        }
+        i = i + 1
+    }
+    if out == "" || out == "-" {
+        return def_val
+    }
+    return str_to_int(out)
+}
+
+fn clamp_sidebar_w(w int, def_w int) int {
+    if w < 120 || w > 600 {
+        return def_w
+    }
+    if w < 180 {
+        return 180
+    }
+    if w > 420 {
+        return 420
+    }
+    return w
+}
+
+fn layout_bp_of(w int) str {
+    if w >= 1200 {
+        return "wide"
+    }
+    if w >= 900 {
+        return "compact"
+    }
+    return "narrow"
 }
 
 // PLAN-044 envelope parser.  Backend envelopes are:
@@ -807,6 +856,24 @@ store EditorStore {
         var nav_anchor_target str = ""
         var nav_anchor_line int = 0
         var nav_anchor_seq int = 0
+        // —— PLAN-056: 写作工作区三栏布局、专注模式、窄窗临时抽屉与独立偏好 ——
+        var left_open bool = true
+        var left_tab str = "files"
+        var left_width int = 240
+        var right_open bool = false
+        var right_tab str = "outline"
+        var right_width int = 260
+        var focus_mode bool = false
+        var viewport_w int = 1440
+        var viewport_h int = 900
+        var layout_bp str = "wide"
+        var narrow_drawer str = ""
+        var layout_pref_source str = "default"
+        var layout_pref_corrupt bool = false
+        var layout_pref_clamped bool = false
+        var layout_pref_diag str = ""
+        var draft_error_msg str = ""
+        var focus_return_count int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -861,6 +928,13 @@ store EditorStore {
         OutlineToggle, OutlineClose, OutlineActiveSet(str, str),
         ReadModeEnter, ReadModeExit, ReadModeToggle,
         AnchorStatusSet(str, str, int), AnchorRevealDone(int, int, int, str, int, str, str),
+        LeftSidebarToggle, LeftTabSelect(str), LeftSidebarClose,
+        RightSidebarToggle, RightTabSelect(str), RightSidebarClose,
+        FocusModeToggle, FocusModeSet(bool),
+        ViewportUpdate(int, int), NarrowDrawerOpen(str), NarrowDrawerClose,
+        LayoutWidthSet(str, int), LayoutWidthStep(str, int),
+        LayoutPrefsLoad, LayoutPrefsSave, LayoutReset,
+        FocusReturn, DraftErrorSet(str), DraftErrorClear,
     }
 
     on {
@@ -1167,6 +1241,7 @@ store EditorStore {
                                 .draft_coalesced_count = .draft_coalesced_count + 1
                             } else {
                                 .save_note = "草稿身份分配失败——正文未保护"
+                                .draft_error_msg = "草稿身份分配失败——正文未保护"
                                 console_log("draft-error: alloc failed")
                             }
                         }
@@ -1320,10 +1395,50 @@ store EditorStore {
         }
 
         .OutlineToggle -> {
-            .outline_open = !.outline_open
+            if .layout_bp == "narrow" {
+                if .narrow_drawer == "right" && .right_tab == "outline" {
+                    .narrow_drawer = ""
+                    .outline_open = false
+                    .right_open = false
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .narrow_drawer = "right"
+                    .right_tab = "outline"
+                    .right_open = true
+                    .outline_open = true
+                    .backlinks_open = false
+                    .history_open = false
+                }
+            } else {
+                if .right_open && .right_tab == "outline" && !.focus_mode {
+                    .right_open = false
+                    .outline_open = false
+                    store.LayoutPrefsSave()
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .right_open = true
+                    .right_tab = "outline"
+                    .outline_open = true
+                    .backlinks_open = false
+                    .history_open = false
+                    store.LayoutPrefsSave()
+                }
+            }
         }
         .OutlineClose -> {
             .outline_open = false
+            if .right_tab == "outline" {
+                .right_open = false
+            }
+            if .narrow_drawer == "right" {
+                .narrow_drawer = ""
+            }
+            if .layout_bp != "narrow" {
+                store.LayoutPrefsSave()
+            }
+            store.FocusReturn()
         }
         .OutlineActiveSet(oid, title) -> {
             .outline_active_id = oid
@@ -1885,6 +2000,7 @@ store EditorStore {
                                     console_log("draft-saved: " + doc_id + ":" + erev.str())
                                     if .tabs[g].key == .active_key {
                                         .save_note = "草稿已保护"
+                                        .draft_error_msg = ""
                                     }
                                     if first_ack {
                                         if .tabs[g].recover_src_doc != "" {
@@ -1903,6 +2019,7 @@ store EditorStore {
                                     .tabs[g].draft_state = "error"
                                     if .tabs[g].key == .active_key {
                                         .save_note = "草稿保护失败：" + r
+                                        .draft_error_msg = "草稿保护失败：" + r
                                     }
                                     console_log("draft-error: " + doc_id + " " + r)
                                     stop = true
@@ -1986,6 +2103,7 @@ store EditorStore {
                                     console_log("draft-saved: " + doc + ":" + erev.str())
                                 } else {
                                     .tabs[g].draft_state = "error"
+                                    .draft_error_msg = "草稿保护失败：" + r
                                     console_log("draft-error: " + doc + " " + r)
                                 }
                             }
@@ -2031,6 +2149,7 @@ store EditorStore {
                 }
             } else {
                 .save_note = "草稿结算失败（已保留恢复记录）"
+                .draft_error_msg = "草稿结算失败（已保留恢复记录）"
                 console_log("draft-settle-failed: " + doc_id + ":" + seq.str() + " " + r)
             }
             .console = console_lines()
@@ -2566,9 +2685,16 @@ store EditorStore {
             store.SaveSeq(0)
         }
 
-        // ---- PLAN-050 独立单文件模式标记 ----
+        // ---- PLAN-050 / PLAN-056 独立单文件模式标记 ----
+        // 单文件启动默认收起左侧工作区导航（不覆盖持久化的工作区偏好）。
         .SetStandalone(flag) -> {
             .standalone_mode = flag
+            if flag {
+                .left_open = false
+                .narrow_drawer = ""
+                .tags_open = false
+                .find_open = false
+            }
         }
 
         // ---- PLAN-050 另存为弹层开关（Vue/无原生对话框路径）----
@@ -4105,33 +4231,135 @@ store EditorStore {
             .console = console_lines()
         }
 
-        // 反链面板开关（PLAN-003；数据刷新/行派生在 App 侧 ActBacklinks）。
+        // 反链面板开关（PLAN-003 / PLAN-056：归属右侧当前文档工具栏）。
         .BacklinksToggle -> {
-            .backlinks_open = !.backlinks_open
+            if .layout_bp == "narrow" {
+                if .narrow_drawer == "right" && .right_tab == "backlinks" {
+                    .narrow_drawer = ""
+                    .backlinks_open = false
+                    .right_open = false
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .narrow_drawer = "right"
+                    .right_tab = "backlinks"
+                    .right_open = true
+                    .backlinks_open = true
+                    .outline_open = false
+                    .history_open = false
+                }
+            } else {
+                if .right_open && .right_tab == "backlinks" && !.focus_mode {
+                    .right_open = false
+                    .backlinks_open = false
+                    store.LayoutPrefsSave()
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .right_open = true
+                    .right_tab = "backlinks"
+                    .backlinks_open = true
+                    .outline_open = false
+                    .history_open = false
+                    store.LayoutPrefsSave()
+                }
+            }
             .console = console_lines()
         }
 
-        // 标签面板开关（PLAN-008；数据刷新/行派生在 App 侧 ActTags——
-        // BacklinksToggle 同构第三实例）。
+        // 标签面板开关（PLAN-008 / PLAN-056：归属左侧工作区导航栏）。
         .TagsToggle -> {
-            .tags_open = !.tags_open
+            if .layout_bp == "narrow" {
+                if .narrow_drawer == "left" && .left_tab == "tags" {
+                    .narrow_drawer = ""
+                    .tags_open = false
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .narrow_drawer = "left"
+                    .left_tab = "tags"
+                    .tags_open = true
+                    .find_open = false
+                }
+            } else {
+                if .left_open && .left_tab == "tags" && !.focus_mode {
+                    .left_open = false
+                    .tags_open = false
+                    store.LayoutPrefsSave()
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .left_open = true
+                    .left_tab = "tags"
+                    .tags_open = true
+                    .find_open = false
+                    store.LayoutPrefsSave()
+                }
+            }
             .console = console_lines()
         }
 
-        // ---- 查找面板（PLAN-004）：开态+模式双字段一口维护。FindOpen =
-        // 幂等重开（已开则切模式——v1 聚焦语义从简）；FindClose = 快开
-        // 拾取即关的 store 关口（开态权威单点——T-03 落定）。 ----
+        // ---- 查找面板（PLAN-004 / PLAN-056：归属左侧工作区导航栏搜索/回收站页签）----
         .FindOpen(mode) -> {
+            .focus_mode = false
             .find_open = true
             .find_mode = mode
+            .tags_open = false
+            if mode == "trash" {
+                .left_tab = "trash"
+            } else {
+                .left_tab = "search"
+            }
+            if .layout_bp == "narrow" {
+                .narrow_drawer = "left"
+            } else {
+                .left_open = true
+                store.LayoutPrefsSave()
+            }
             .console = console_lines()
         }
         .FindToggle -> {
-            .find_open = !.find_open
+            if .layout_bp == "narrow" {
+                if .narrow_drawer == "left" && (.left_tab == "search" || .left_tab == "trash") {
+                    .narrow_drawer = ""
+                    .find_open = false
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .narrow_drawer = "left"
+                    .find_open = true
+                    if .find_mode == "trash" {
+                        .left_tab = "trash"
+                    } else {
+                        .left_tab = "search"
+                    }
+                }
+            } else {
+                if .left_open && (.left_tab == "search" || .left_tab == "trash") && !.focus_mode {
+                    .left_open = false
+                    .find_open = false
+                    store.LayoutPrefsSave()
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .left_open = true
+                    .find_open = true
+                    if .find_mode == "trash" {
+                        .left_tab = "trash"
+                    } else {
+                        .left_tab = "search"
+                    }
+                    store.LayoutPrefsSave()
+                }
+            }
             .console = console_lines()
         }
         .FindClose -> {
             .find_open = false
+            if .narrow_drawer == "left" {
+                .narrow_drawer = ""
+            }
+            store.FocusReturn()
             .console = console_lines()
         }
 
@@ -4941,11 +5169,19 @@ store EditorStore {
         // ---- PLAN-055 本地版本历史面板、只读对比、恢复副本与写回原文件 ----
 
         .HistoryToggle -> {
-            if .history_open {
+            var closing bool = false
+            if .layout_bp == "narrow" {
+                closing = .narrow_drawer == "right" && .right_tab == "history"
+            } else {
+                closing = .right_open && .right_tab == "history" && !.focus_mode
+            }
+            if closing {
                 .history_open = false
+                .right_open = false
+                .narrow_drawer = ""
                 .history_diff_open = false
                 .history_wb_confirm_open = false
-                .src_show = !.preview
+                .src_show = !.preview && !.read_mode && !.rich_mode
                 if .history_selected_id != "" {
                     var prev_id str = .history_selected_id
                     .history_selected_id = ""
@@ -4953,8 +5189,23 @@ store EditorStore {
                         history_pin(prev_id, false).wait
                     } catch (e) {}
                 }
+                if .layout_bp != "narrow" {
+                    store.LayoutPrefsSave()
+                }
+                store.FocusReturn()
             } else {
+                .focus_mode = false
+                .right_tab = "history"
                 .history_open = true
+                .outline_open = false
+                .backlinks_open = false
+                if .layout_bp == "narrow" {
+                    .narrow_drawer = "right"
+                    .right_open = true
+                } else {
+                    .right_open = true
+                    store.LayoutPrefsSave()
+                }
             }
         }
 
@@ -5529,6 +5780,319 @@ store EditorStore {
                     console_log("save-as-rewrite-failed: " + res_raw)
                 }
             }
+            .console = console_lines()
+        }
+
+        // ---- PLAN-056: 三栏写作工作区、专注模式、窄窗抽屉、焦点归还与独立偏好 ----
+
+        .FocusReturn -> {
+            if .tab_count > 0 && .src_show && .active_key != "" {
+                code_editor_focus(.active_key)
+                .focus_return_count = .focus_return_count + 1
+            }
+        }
+
+        .DraftErrorSet(msg) -> {
+            .draft_error_msg = msg
+        }
+
+        .DraftErrorClear -> {
+            .draft_error_msg = ""
+        }
+
+        .LeftSidebarToggle -> {
+            if .layout_bp == "narrow" {
+                if .narrow_drawer == "left" {
+                    .narrow_drawer = ""
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .narrow_drawer = "left"
+                }
+            } else {
+                if .left_open && !.focus_mode {
+                    .left_open = false
+                    store.LayoutPrefsSave()
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .left_open = true
+                    store.LayoutPrefsSave()
+                }
+            }
+        }
+
+        .LeftSidebarClose -> {
+            if .layout_bp == "narrow" {
+                .narrow_drawer = ""
+            } else {
+                .left_open = false
+                store.LayoutPrefsSave()
+            }
+            store.FocusReturn()
+        }
+
+        .LeftTabSelect(tname) -> {
+            var next str = tname
+            if next != "files" && next != "search" && next != "tags" && next != "trash" {
+                next = "files"
+            }
+            .focus_mode = false
+            .left_tab = next
+            .tags_open = (next == "tags")
+            if next == "search" {
+                .find_open = true
+                if .find_mode == "trash" || .find_mode == "" {
+                    .find_mode = "text"
+                }
+            } else if next == "trash" {
+                .find_open = true
+                .find_mode = "trash"
+            } else {
+                .find_open = false
+            }
+            if .layout_bp == "narrow" {
+                .narrow_drawer = "left"
+            } else {
+                .left_open = true
+                store.LayoutPrefsSave()
+            }
+        }
+
+        .RightSidebarToggle -> {
+            if .layout_bp == "narrow" {
+                if .narrow_drawer == "right" {
+                    .narrow_drawer = ""
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .narrow_drawer = "right"
+                    .right_open = true
+                    .outline_open = (.right_tab == "outline")
+                    .backlinks_open = (.right_tab == "backlinks")
+                    .history_open = (.right_tab == "history")
+                }
+            } else {
+                if .right_open && !.focus_mode {
+                    .right_open = false
+                    .outline_open = false
+                    .backlinks_open = false
+                    .history_open = false
+                    store.LayoutPrefsSave()
+                    store.FocusReturn()
+                } else {
+                    .focus_mode = false
+                    .right_open = true
+                    .outline_open = (.right_tab == "outline")
+                    .backlinks_open = (.right_tab == "backlinks")
+                    .history_open = (.right_tab == "history")
+                    store.LayoutPrefsSave()
+                }
+            }
+        }
+
+        .RightSidebarClose -> {
+            if .layout_bp == "narrow" {
+                .narrow_drawer = ""
+            } else {
+                .right_open = false
+                .outline_open = false
+                .backlinks_open = false
+                .history_open = false
+                store.LayoutPrefsSave()
+            }
+            store.FocusReturn()
+        }
+
+        .RightTabSelect(tname) -> {
+            var next str = tname
+            if next != "outline" && next != "backlinks" && next != "history" {
+                next = "outline"
+            }
+            .focus_mode = false
+            .right_tab = next
+            .right_open = true
+            .outline_open = (next == "outline")
+            .backlinks_open = (next == "backlinks")
+            .history_open = (next == "history")
+            if .layout_bp == "narrow" {
+                .narrow_drawer = "right"
+            } else {
+                store.LayoutPrefsSave()
+            }
+        }
+
+        .FocusModeToggle -> {
+            store.FocusModeSet(!.focus_mode)
+        }
+
+        .FocusModeSet(on) -> {
+            .focus_mode = on
+            .narrow_drawer = ""
+            if on {
+                .console_open = false
+            }
+            if .layout_bp != "narrow" {
+                store.LayoutPrefsSave()
+            }
+            store.FocusReturn()
+        }
+
+        .ViewportUpdate(w, h) -> {
+            var nw int = w
+            var nh int = h
+            if nw < 320 { nw = 320 }
+            if nh < 240 { nh = 240 }
+            var next_bp str = layout_bp_of(nw)
+            .viewport_w = nw
+            .viewport_h = nh
+            if next_bp != "narrow" && .narrow_drawer != "" {
+                .narrow_drawer = ""
+            }
+            .layout_bp = next_bp
+        }
+
+        .NarrowDrawerOpen(side) -> {
+            if side == "left" || side == "right" {
+                .focus_mode = false
+                .narrow_drawer = side
+                if side == "right" {
+                    .right_open = true
+                    .outline_open = (.right_tab == "outline")
+                    .backlinks_open = (.right_tab == "backlinks")
+                    .history_open = (.right_tab == "history")
+                }
+            }
+        }
+
+        .NarrowDrawerClose -> {
+            if .narrow_drawer != "" {
+                .narrow_drawer = ""
+                store.FocusReturn()
+            }
+        }
+
+        .LayoutWidthSet(side, px) -> {
+            if side == "left" {
+                .left_width = clamp_sidebar_w(px, 240)
+            } else if side == "right" {
+                .right_width = clamp_sidebar_w(px, 260)
+            }
+            store.LayoutPrefsSave()
+        }
+
+        .LayoutWidthStep(side, delta) -> {
+            if side == "left" {
+                .left_width = clamp_sidebar_w(.left_width + delta, 240)
+            } else if side == "right" {
+                .right_width = clamp_sidebar_w(.right_width + delta, 260)
+            }
+            store.LayoutPrefsSave()
+        }
+
+        .LayoutPrefsLoad -> {
+            var raw str = ""
+            var ok bool = true
+            try {
+                raw = layout_prefs_get().wait
+            } catch (e) {
+                ok = false
+            }
+            if !ok || raw == "" {
+                .layout_pref_source = "default"
+                .layout_pref_corrupt = false
+                .layout_pref_clamped = false
+                .layout_pref_diag = ""
+            } else {
+                var src str = jget_str(raw, "source")
+                var cor bool = jget_bool(raw, "corrupt")
+                var clm bool = jget_bool(raw, "clamped")
+                var diag str = jget_str(raw, "diagnostic")
+                var lo bool = jget_bool(raw, "left_open")
+                var lt str = jget_str(raw, "left_tab")
+                var lw int = clamp_sidebar_w(jget_int(raw, "left_width", 240), 240)
+                var ro bool = jget_bool(raw, "right_open")
+                var rt str = jget_str(raw, "right_tab")
+                var rw int = clamp_sidebar_w(jget_int(raw, "right_width", 260), 260)
+                var fm bool = jget_bool(raw, "focus_mode")
+                if lt != "files" && lt != "search" && lt != "tags" && lt != "trash" {
+                    lt = "files"
+                }
+                if rt != "outline" && rt != "backlinks" && rt != "history" {
+                    rt = "outline"
+                }
+                .layout_pref_source = src
+                .layout_pref_corrupt = cor
+                .layout_pref_clamped = clm
+                .layout_pref_diag = diag
+                .left_tab = lt
+                .left_width = lw
+                .right_tab = rt
+                .right_width = rw
+                .focus_mode = fm
+                if .standalone_mode {
+                    // 单文件启动始终默认收起左侧工作区导航
+                    .left_open = false
+                } else {
+                    .left_open = lo
+                }
+                .right_open = ro
+                .outline_open = ro && rt == "outline"
+                .backlinks_open = ro && rt == "backlinks"
+                .history_open = ro && rt == "history"
+                .tags_open = .left_open && lt == "tags"
+                if .left_open && lt == "search" {
+                    .find_open = true
+                    .find_mode = "text"
+                } else if .left_open && lt == "trash" {
+                    .find_open = true
+                    .find_mode = "trash"
+                } else {
+                    .find_open = false
+                }
+                console_log("layout-prefs-loaded: " + src + " lw=" + lw.str() + " rw=" + rw.str())
+            }
+            .console = console_lines()
+        }
+
+        .LayoutPrefsSave -> {
+            // 独立单文件模式下不覆盖工作区左侧显隐偏好（仅持久化非临时态）
+            var save_lo bool = .left_open
+            if .standalone_mode {
+                save_lo = true
+            }
+            try {
+                layout_prefs_set(save_lo, .left_tab, .left_width, .right_open, .right_tab, .right_width, .focus_mode).wait
+            } catch (e) {
+                console_log("layout-prefs-save-failed")
+            }
+        }
+
+        .LayoutReset -> {
+            try {
+                layout_prefs_reset().wait
+            } catch (e) {
+                console_log("layout-prefs-reset-failed")
+            }
+            .left_open = !.standalone_mode
+            .left_tab = "files"
+            .left_width = 240
+            .right_open = false
+            .right_tab = "outline"
+            .right_width = 260
+            .focus_mode = false
+            .narrow_drawer = ""
+            .outline_open = false
+            .backlinks_open = false
+            .history_open = false
+            .tags_open = false
+            .find_open = false
+            .layout_pref_source = "reset"
+            .layout_pref_corrupt = false
+            .layout_pref_clamped = false
+            .layout_pref_diag = "已重置为默认布局"
+            console_log("layout-prefs-reset: ok")
+            store.FocusReturn()
             .console = console_lines()
         }
     }

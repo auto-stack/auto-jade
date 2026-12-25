@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-056
-status: drafting
+status: execution_done
 feature_name: 整理写作工作区、窄窗和专注模式
 author: [codex]
 created_at: 2026-12-22T08:14:58Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T08:16:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-050, PLAN-053, PLAN-055]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -94,14 +94,30 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `plan-056-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-056/<repo>`（Wave 4，待 050/053/055 均合入后实施）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 组织 `app.at` 左右面板和专注模式，auto-ui 补焦点归还和状态可见性。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down、auto-lang 核对缩放和窄窗条件布局，加入可操作性断言。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 加入独立布局偏好与恢复默认，验证重启和损坏输入。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 组织 `app.at` 左右面板和专注模式，auto-ui 补焦点归还和状态可见性。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down、auto-lang 核对缩放和窄窗条件布局，加入可操作性断言。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 加入独立布局偏好与恢复默认，验证重启和损坏输入。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-056 r2 · `outcome: pass` · `next: review`（T-01..T-03 / AC-01..AC-03 完成，置 `execution_done`、`current_step: 3`）。
+  - **工作树与分支**：`/home/zpm/autostack/.wt/jade-056/`；`auto-jade` 分支 `plan-056-dev`（基点 `b29344c`，含本回执提交）；`auto-ui` 分支 `plan-056-dev`（基点 `b607706d` → 候选提交 `9f801b1e`）；`auto-down` 分支 `plan-056-dev`（基点 `99b994b`，零源码改动，已构建并核验 `@autodown/engine` dist 新鲜度 `assert-dist-fresh` ok）；`auto-lang` 只读核对无缺陷零改动。
+  - **核心交付**：
+    - T-01（V-01/AC-01）：`app.at`/`editor_store.at`/`status_bar.at` 按设计图分离左栏「工作区导航」（`文件树 / 搜索 / 标签 / 回收站`）与右栏「当前文档工具」（`大纲 / 反链 / 历史`）；独立单文件启动默认收起左侧导航且零 `.auto-jade/` 污染；新增专注模式（`Ctrl+Shift+J` / `F11` / 顶栏与视图菜单，居中编辑、隐藏非必要工具条，恒保留当前文件名、未保存脏标、草稿保护异常横幅、待恢复草稿入口与 PLAN-044 外部冲突对话框）；关闭侧栏/抽屉与退出专注经 `code_editor_focus`（含 rAF 兜底）归还键盘焦点至活动编辑器；保留 038 快开（`Ctrl+P`）、049 文内查找（`Ctrl+F`/`Ctrl+H`）及既有命令。
+    - T-02（V-02/AC-02）：移除 `hidden md:flex`，在 `auto-ui-runtime::ui::workspace_layout` 与 Vue `vm-natives.ts` 实现 `1440×900`（wide）/ `1100×750`（compact）/ `640×480`（narrow）及 150% 缩放逻辑宽度断点与栏宽夹取；窄窗以带遮罩、`×` 关闭钮和 `Esc 返回编辑` 的临时滑出抽屉呈现，阻止 `mousedown` 折叠 CodeMirror 选区；新增视图菜单浅/暗主题切换且零改动 `vendor/themes`；实测缩放/切栏/抽屉/主题切换零文档重写、零修订递增、零磁盘写入且完整保留反向选区方向。
+    - T-03（V-03/AC-03）：新增独立后端偏好模块 `src/back/layout_prefs.at` 与 `/api/layout_prefs_{get,set,reset}`，仅持久化至 `<user_data_dir>/layout-prefs.json`（缺失纯读零建文件，临时窄窗抽屉不落盘）；越界/负数栏宽（`99999`/`-500`）与损坏/截断 JSON 安全回退默认并输出诊断；视图菜单「重置布局」立即恢复默认且零文档/草稿/最近清单写入。
+    - 规范增量：已更新 `docs/specs/editor-host-capabilities.md`（§1.12，SD-01）与 `docs/specs/theme-adoption.md`（SD-02）。
+  - **验证命令与实测结果**（`PATH="/usr/lib/chatgpt/resources:$PATH" AUTO_JADE_056_PORT=9567 AUTO_JADE_056_FRONT_PORT=5681 node scripts/editor-check.mjs --plan 056`）：**4/4 用例全部通过，129/129 断言，全部单案耗时 < 5s**：
+    - `056-v01-workspace-focus-vue`：37/37 PASS（4135 ms）
+    - `056-v02-narrow-theme-zoom-vue`：33/33 PASS（1292 ms）
+    - `056-v03-prefs-fallback-reset`：54/54 PASS（2467 ms）
+    - `056-v04-native-layout-unit`（`auto-ui-runtime` 4 项 `plan056_*` 原生单测）：5/5 PASS（990 ms）
+  - **原始证据与截图归档**（`/home/zpm/autostack/plan-artifacts/plan-056/`）：
+    - 原始 JSON 结果：`056-v01-workspace-focus-vue.json`、`056-v02-narrow-theme-zoom-vue.json`、`056-v03-prefs-fallback-reset.json`、`056-v04-native-layout-unit.json`
+    - 视觉截图：`v01-three-column-1440x900.png`、`v01-focus-mode-danger-visible.png`、`v02-narrow-640x480-drawer.png`、`v02-light-theme-1440x900.png`、`v02-zoom-150pct.png`
+  - **未覆盖项与待办门禁（如实声明）**：本轮在无头环境完成原生内核布局/焦点单测、编译后端 HTTP 与无头 Chromium 全流程验证；`node scripts/editor-check.mjs --plan 056 --desktop-only` 涉及的原生 AV（Iced）真实物理桌面窗口渲染、真机快捷键、物理 DPI 150% 缩放与窗口拖拽遮挡未在无头环境执行，不以无头证据外推，留待真机桌面验收与 T-04 review / T-05 merge 门禁。
 - 2026-12-25 · `stage: new` · PLAN-056 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，明确 `depends_on: [PLAN-050, PLAN-053, PLAN-055]`（Wave 4），补充界面设计图 `attachments/designs/056-workspace-focus-and-narrow-layout.jpg`。
 - 2026-12-22 · `stage: new` · PLAN-056 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [055](055-local-version-history.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 

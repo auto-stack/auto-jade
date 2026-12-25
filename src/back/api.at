@@ -29,6 +29,7 @@ use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl, l
 use versioned_save: read_source_versioned_impl, write_source_versioned_impl
 use history: h_diff, h_list, h_pin, h_prune, h_read, h_status
 use assets: asset_read_impl, asset_inspect_target_impl, asset_insert_impl, asset_save_as_preview_impl, asset_save_as_apply_impl
+use layout_prefs: layout_prefs_get_impl, layout_prefs_set_impl, layout_prefs_reset_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -732,4 +733,27 @@ pub fn asset_save_as_apply(old_path str, new_path str, body str) str {
 #[api(method = "GET", path = "/api/index_status")]
 pub fn index_status() str {
     return index_status_json()
+}
+
+// ---- 独立布局偏好存储与重置契约（PLAN-056 T-03；实现 src/back/layout_prefs.at） ----
+
+/// 读取独立布局偏好（`<user_data_dir>/layout-prefs.json`，纯读；损坏或越界自动回退默认并附诊断）。
+/// GET /api/layout_prefs_get
+#[api(method = "GET", path = "/api/layout_prefs_get")]
+pub fn layout_prefs_get() str {
+    return layout_prefs_get_impl()
+}
+
+/// 保存独立布局偏好（自动夹取安全栏宽与合法页签，严格与用户文档、草稿、历史和最近清单隔离）。
+/// POST /api/layout_prefs_set
+#[api(method = "POST", path = "/api/layout_prefs_set")]
+pub fn layout_prefs_set(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool) str {
+    return layout_prefs_set_impl(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode)
+}
+
+/// 重置布局偏好到干净默认值（仅写独立偏好文件，零文档/草稿写入）。
+/// POST /api/layout_prefs_reset
+#[api(method = "POST", path = "/api/layout_prefs_reset")]
+pub fn layout_prefs_reset() str {
+    return layout_prefs_reset_impl()
 }

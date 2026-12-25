@@ -1,0 +1,533 @@
+// back/layout_prefs.at — 独立写作工作区布局偏好持久化与损坏/越界回退（PLAN-056 T-03）。
+//
+// 隔离纪律：
+//   · 仅落 `<user_data_dir>/layout-prefs.json`（与用户文档目录、工作区 `.auto-jade/`、
+//     最近打开清单、未保存草稿库及本地版本历史严格隔离）。
+//   · 读取缺失时不创建目录或写文件（纯读）。
+//   · JSON 损坏、截断、结构非法或版本不匹配时安全回退默认布局，返回诊断字段，
+//     绝不崩溃，绝不触碰任何文档、草稿或恢复记录。
+//   · 栏宽越界（例如 99999 或 -500）自动夹取或回退到安全默认值（左 240 / 右 260，范围 180..420）。
+//   · 临时窄窗抽屉态永不落盘，避免污染桌面正常布局偏好。
+
+use wsys
+use util
+
+fn lp_file_path() str {
+    var ov str = Env.get("AUTO_JADE_LAYOUT_PREFS_PATH").trim()
+    if ov != "" {
+        return ov
+    }
+    var base str = wsys.user_data_dir()
+    if base == "" {
+        return ""
+    }
+    return base + "/layout-prefs.json"
+}
+
+fn lp_parent_dir(p str) str {
+    var norm str = p.replace("\\", "/")
+    var segs = norm.split("/")
+    if segs.len() < 2 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        if i > 0 {
+            out = out + "/"
+        }
+        out = out + segs[i]
+        i = i + 1
+    }
+    return out
+}
+
+fn lp_json_escape(s str) str {
+    var out str = s.replace("\\", "\\\\")
+    out = out.replace("\"", "\\\"")
+    out = out.replace("\n", "\\n")
+    out = out.replace("\r", "\\r")
+    return out
+}
+
+fn lp_bool_str(b bool) str {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+fn lp_is_digit(ch str) bool {
+    if ch == "0" { return true }
+    if ch == "1" { return true }
+    if ch == "2" { return true }
+    if ch == "3" { return true }
+    if ch == "4" { return true }
+    if ch == "5" { return true }
+    if ch == "6" { return true }
+    if ch == "7" { return true }
+    if ch == "8" { return true }
+    if ch == "9" { return true }
+    return false
+}
+
+fn lp_is_ws(ch str) bool {
+    if ch == " " { return true }
+    if ch == "\t" { return true }
+    if ch == "\n" { return true }
+    if ch == "\r" { return true }
+    return false
+}
+
+fn lp_valid_left_tab(t str) bool {
+    if t == "files" { return true }
+    if t == "search" { return true }
+    if t == "tags" { return true }
+    if t == "trash" { return true }
+    return false
+}
+
+fn lp_valid_right_tab(t str) bool {
+    if t == "outline" { return true }
+    if t == "backlinks" { return true }
+    if t == "history" { return true }
+    return false
+}
+
+/// 在 JSON 对象文本中查找 `"<key>"` 后的原始值片段（去首尾空白，到顶层 `,` 或 `}`）。
+/// 找不到返回 ""。
+fn lp_extract_raw_field(src str, key str) str {
+    var needle str = "\"" + key + "\""
+    var nlen int = needle.len()
+    var slen int = src.len()
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var depth int = 0
+    while i < slen {
+        var ch str = src.slice(i, i + 1)
+        if in_str {
+            if esc {
+                esc = false
+            } else if ch == "\\" {
+                esc = true
+            } else if ch == "\"" {
+                in_str = false
+            }
+            i = i + 1
+        } else {
+            if ch == "{" {
+                depth = depth + 1
+                i = i + 1
+            } else if ch == "}" {
+                depth = depth - 1
+                i = i + 1
+            } else if ch == "\"" {
+                // 仅在顶层对象（depth == 1）匹配键名
+                if depth == 1 && i + nlen <= slen && src.slice(i, i + nlen) == needle {
+                    var j int = i + nlen
+                    while j < slen && lp_is_ws(src.slice(j, j + 1)) {
+                        j = j + 1
+                    }
+                    if j < slen && src.slice(j, j + 1) == ":" {
+                        j = j + 1
+                        while j < slen && lp_is_ws(src.slice(j, j + 1)) {
+                            j = j + 1
+                        }
+                        var vstart int = j
+                        var vin_str bool = false
+                        var vesc bool = false
+                        var vdepth int = 0
+                        while j < slen {
+                            var vc str = src.slice(j, j + 1)
+                            if vin_str {
+                                if vesc {
+                                    vesc = false
+                                } else if vc == "\\" {
+                                    vesc = true
+                                } else if vc == "\"" {
+                                    vin_str = false
+                                }
+                                j = j + 1
+                            } else {
+                                if vc == "\"" {
+                                    vin_str = true
+                                    j = j + 1
+                                } else if vc == "{" || vc == "[" {
+                                    vdepth = vdepth + 1
+                                    j = j + 1
+                                } else if vc == "}" || vc == "]" {
+                                    if vdepth == 0 {
+                                        break
+                                    }
+                                    vdepth = vdepth - 1
+                                    j = j + 1
+                                } else if vc == "," && vdepth == 0 {
+                                    break
+                                } else {
+                                    j = j + 1
+                                }
+                            }
+                        }
+                        return src.slice(vstart, j).trim()
+                    }
+                }
+                in_str = true
+                i = i + 1
+            } else {
+                i = i + 1
+            }
+        }
+    }
+    return ""
+}
+
+/// 基础 JSON 对象完整性校验：必须 `{` 起 `}` 止、引号闭合、花括号/方括号平衡且无尾部垃圾。
+fn lp_validate_json_object(src str) bool {
+    var t str = src.trim()
+    if t.len() < 2 {
+        return false
+    }
+    if !t.starts_with("{") {
+        return false
+    }
+    if !t.ends_with("}") {
+        return false
+    }
+    var slen int = t.len()
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var brace int = 0
+    var bracket int = 0
+    var closed_root bool = false
+    while i < slen {
+        var ch str = t.slice(i, i + 1)
+        if closed_root {
+            return false
+        }
+        if in_str {
+            if esc {
+                esc = false
+            } else if ch == "\\" {
+                esc = true
+            } else if ch == "\"" {
+                in_str = false
+            }
+        } else {
+            if ch == "\"" {
+                in_str = true
+            } else if ch == "{" {
+                brace = brace + 1
+            } else if ch == "}" {
+                brace = brace - 1
+                if brace < 0 {
+                    return false
+                }
+                if brace == 0 && bracket == 0 {
+                    closed_root = true
+                }
+            } else if ch == "[" {
+                bracket = bracket + 1
+            } else if ch == "]" {
+                bracket = bracket - 1
+                if bracket < 0 {
+                    return false
+                }
+            }
+        }
+        i = i + 1
+    }
+    if in_str || brace != 0 || bracket != 0 {
+        return false
+    }
+    return true
+}
+
+fn lp_parse_strict_int(raw str) List<int> {
+    // 返回 [ok_flag(1/0), value]
+    var out List<int> = []
+    var t str = raw.trim()
+    if t == "" {
+        out.push(0)
+        out.push(0)
+        return out
+    }
+    var start int = 0
+    if t.starts_with("-") {
+        if t.len() == 1 {
+            out.push(0)
+            out.push(0)
+            return out
+        }
+        start = 1
+    }
+    var i int = start
+    while i < t.len() {
+        if !lp_is_digit(t.slice(i, i + 1)) {
+            out.push(0)
+            out.push(0)
+            return out
+        }
+        i = i + 1
+    }
+    // 防止极大超长数字溢出：超过 9 位直接判超大越界哨兵
+    if t.len() - start > 9 {
+        out.push(1)
+        if start == 1 {
+            out.push(-999999)
+        } else {
+            out.push(999999)
+        }
+        return out
+    }
+    out.push(1)
+    out.push(util.parse_int(t))
+    return out
+}
+
+fn lp_unquote(raw str) str {
+    var t str = raw.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+        return t.slice(1, t.len() - 1)
+    }
+    return ""
+}
+
+fn lp_clamp_width(raw int, def_w int) List<int> {
+    // 返回 [clamped_flag(1/0), final_width]
+    var out List<int> = []
+    if raw < 120 || raw > 600 {
+        out.push(1)
+        out.push(def_w)
+        return out
+    }
+    if raw < 180 {
+        out.push(1)
+        out.push(180)
+        return out
+    }
+    if raw > 420 {
+        out.push(1)
+        out.push(420)
+        return out
+    }
+    out.push(0)
+    out.push(raw)
+    return out
+}
+
+fn lp_meta_prefix(ok bool, source str, corrupt bool, clamped bool, diag str, pref_path str) str {
+    var out str = "{\"ok\":" + lp_bool_str(ok) + ",\"version\":1"
+    out = out + ",\"source\":\"" + lp_json_escape(source) + "\""
+    out = out + ",\"corrupt\":" + lp_bool_str(corrupt)
+    out = out + ",\"clamped\":" + lp_bool_str(clamped)
+    out = out + ",\"diagnostic\":\"" + lp_json_escape(diag) + "\""
+    out = out + ",\"path\":\"" + lp_json_escape(pref_path) + "\""
+    return out
+}
+
+fn lp_fields_suffix(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool) str {
+    var out str = ",\"left_open\":" + lp_bool_str(left_open)
+    out = out + ",\"left_tab\":\"" + lp_json_escape(left_tab) + "\""
+    out = out + ",\"left_width\":" + left_width.str()
+    out = out + ",\"right_open\":" + lp_bool_str(right_open)
+    out = out + ",\"right_tab\":\"" + lp_json_escape(right_tab) + "\""
+    out = out + ",\"right_width\":" + right_width.str()
+    out = out + ",\"focus_mode\":" + lp_bool_str(focus_mode) + "}"
+    return out
+}
+
+fn lp_default_suffix() str {
+    return lp_fields_suffix(true, "files", 240, false, "outline", 260, false)
+}
+
+fn lp_format_disk_json(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool) str {
+    var out str = "{\n"
+    out = out + "  \"version\": 1,\n"
+    out = out + "  \"left_open\": " + lp_bool_str(left_open) + ",\n"
+    out = out + "  \"left_tab\": \"" + lp_json_escape(left_tab) + "\",\n"
+    out = out + "  \"left_width\": " + left_width.str() + ",\n"
+    out = out + "  \"right_open\": " + lp_bool_str(right_open) + ",\n"
+    out = out + "  \"right_tab\": \"" + lp_json_escape(right_tab) + "\",\n"
+    out = out + "  \"right_width\": " + right_width.str() + ",\n"
+    out = out + "  \"focus_mode\": " + lp_bool_str(focus_mode) + "\n"
+    out = out + "}\n"
+    return out
+}
+
+/// 读取布局偏好（纯读；缺失返回默认；损坏/截断/越界安全回退并附诊断说明）。
+pub fn layout_prefs_get_impl() str {
+    var pf str = lp_file_path()
+    if pf == "" || !File.exists(pf) {
+        return lp_meta_prefix(true, "default", false, false, "", pf) + lp_default_suffix()
+    }
+    var raw str = File.read_text(pf)
+    if !lp_validate_json_object(raw) {
+        return lp_meta_prefix(true, "fallback-corrupt", true, false, "布局配置文件已损坏或截断，已回退默认布局（文档与草稿未受影响）", pf) + lp_default_suffix()
+    }
+    // 必须至少包含 version 或任一已知布局键，否则视为非法结构
+    var v_raw str = lp_extract_raw_field(raw, "version")
+    var lo_raw str = lp_extract_raw_field(raw, "left_open")
+    var lt_raw str = lp_extract_raw_field(raw, "left_tab")
+    var lw_raw str = lp_extract_raw_field(raw, "left_width")
+    var ro_raw str = lp_extract_raw_field(raw, "right_open")
+    var rt_raw str = lp_extract_raw_field(raw, "right_tab")
+    var rw_raw str = lp_extract_raw_field(raw, "right_width")
+    var fm_raw str = lp_extract_raw_field(raw, "focus_mode")
+
+    if v_raw == "" && lo_raw == "" && lw_raw == "" && ro_raw == "" && rw_raw == "" && fm_raw == "" {
+        return lp_meta_prefix(true, "fallback-corrupt", true, false, "布局配置文件缺少有效字段，已回退默认布局（文档与草稿未受影响）", pf) + lp_default_suffix()
+    }
+    if v_raw != "" {
+        var vp = lp_parse_strict_int(v_raw)
+        if vp[0] == 0 || vp[1] != 1 {
+            return lp_meta_prefix(true, "fallback-corrupt", true, false, "布局配置版本不受支持，已回退默认布局（文档与草稿未受影响）", pf) + lp_default_suffix()
+        }
+    }
+
+    var left_open bool = true
+    var left_tab str = "files"
+    var left_width int = 240
+    var right_open bool = false
+    var right_tab str = "outline"
+    var right_width int = 260
+    var focus_mode bool = false
+    var clamped bool = false
+    var type_corrupt bool = false
+
+    if lo_raw != "" {
+        if lo_raw == "true" {
+            left_open = true
+        } else if lo_raw == "false" {
+            left_open = false
+        } else {
+            type_corrupt = true
+        }
+    }
+    if ro_raw != "" {
+        if ro_raw == "true" {
+            right_open = true
+        } else if ro_raw == "false" {
+            right_open = false
+        } else {
+            type_corrupt = true
+        }
+    }
+    if fm_raw != "" {
+        if fm_raw == "true" {
+            focus_mode = true
+        } else if fm_raw == "false" {
+            focus_mode = false
+        } else {
+            type_corrupt = true
+        }
+    }
+    if lt_raw != "" {
+        var u str = lp_unquote(lt_raw)
+        if lp_valid_left_tab(u) {
+            left_tab = u
+        } else {
+            left_tab = "files"
+            clamped = true
+        }
+    }
+    if rt_raw != "" {
+        var u str = lp_unquote(rt_raw)
+        if lp_valid_right_tab(u) {
+            right_tab = u
+        } else {
+            right_tab = "outline"
+            clamped = true
+        }
+    }
+    if lw_raw != "" {
+        var p = lp_parse_strict_int(lw_raw)
+        if p[0] == 0 {
+            type_corrupt = true
+        } else {
+            var c = lp_clamp_width(p[1], 240)
+            if c[0] == 1 {
+                clamped = true
+            }
+            left_width = c[1]
+        }
+    }
+    if rw_raw != "" {
+        var p = lp_parse_strict_int(rw_raw)
+        if p[0] == 0 {
+            type_corrupt = true
+        } else {
+            var c = lp_clamp_width(p[1], 260)
+            if c[0] == 1 {
+                clamped = true
+            }
+            right_width = c[1]
+        }
+    }
+
+    if type_corrupt {
+        return lp_meta_prefix(true, "fallback-corrupt", true, false, "布局配置字段类型损坏，已回退默认布局（文档与草稿未受影响）", pf) + lp_default_suffix()
+    }
+    if clamped {
+        return lp_meta_prefix(true, "fallback-clamped", false, true, "布局栏宽或标签超出安全范围，已回退到可用默认值", pf) + lp_fields_suffix(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode)
+    }
+    return lp_meta_prefix(true, "file", false, false, "", pf) + lp_fields_suffix(left_open, left_tab, left_width, right_open, right_tab, right_width, focus_mode)
+}
+
+/// 写入布局偏好（自动夹取合法范围，仅写入独立 `<user_data_dir>/layout-prefs.json`）。
+pub fn layout_prefs_set_impl(left_open bool, left_tab str, left_width int, right_open bool, right_tab str, right_width int, focus_mode bool) str {
+    var pf str = lp_file_path()
+    var clamped bool = false
+    var lt str = left_tab
+    if !lp_valid_left_tab(lt) {
+        lt = "files"
+        clamped = true
+    }
+    var rt str = right_tab
+    if !lp_valid_right_tab(rt) {
+        rt = "outline"
+        clamped = true
+    }
+    var cl = lp_clamp_width(left_width, 240)
+    if cl[0] == 1 {
+        clamped = true
+    }
+    var lw int = cl[1]
+    var cr = lp_clamp_width(right_width, 260)
+    if cr[0] == 1 {
+        clamped = true
+    }
+    var rw int = cr[1]
+
+    if pf == "" {
+        return lp_meta_prefix(false, "error", false, clamped, "用户数据目录不可用", "") + lp_fields_suffix(left_open, lt, lw, right_open, rt, rw, focus_mode)
+    }
+    var pd str = lp_parent_dir(pf)
+    if pd != "" {
+        fs.create_dir(pd)
+    }
+    var payload str = lp_format_disk_json(left_open, lt, lw, right_open, rt, rw, focus_mode)
+    File.write_text(pf, payload)
+    var ok bool = File.exists(pf)
+    var diag str = ""
+    if clamped {
+        diag = "部分布局参数已夹取到安全范围"
+    }
+    return lp_meta_prefix(ok, "saved", false, clamped, diag, pf) + lp_fields_suffix(left_open, lt, lw, right_open, rt, rw, focus_mode)
+}
+
+/// 重置布局偏好到干净默认值（仅覆盖独立 `<user_data_dir>/layout-prefs.json`，零文档/草稿写入）。
+pub fn layout_prefs_reset_impl() str {
+    var pf str = lp_file_path()
+    if pf != "" {
+        var pd str = lp_parent_dir(pf)
+        if pd != "" {
+            fs.create_dir(pd)
+        }
+        var payload str = lp_format_disk_json(true, "files", 240, false, "outline", 260, false)
+        File.write_text(pf, payload)
+    }
+    return lp_meta_prefix(true, "reset", false, false, "已重置为默认布局", pf) + lp_default_suffix()
+}

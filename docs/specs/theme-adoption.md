@@ -40,3 +40,14 @@ bg-card 精确）/ D 真实开档（树行 press）+ 整文 type_text + 活体�
 原门 vm_matrix：arm MCP 口 9381 落 WinNAT 排除段——pick_port.mjs 复活；
 基线 v35 重锁（delta 全录头注）；merged 臂 15 PASS，trash 增强子步败=
 base probe 对拍同域预存上游漂移（候选≥base 逐检查）。
+
+## 写作工作区新面板与缩放可用性边界（PLAN-056 · SD-02）
+
+- **零改 `vendor/themes`**：PLAN-056 全部新增/重组表面均复用现有官方主题语义令牌（`bg-background`、`bg-card`、`bg-muted`、`text-foreground`、`text-muted-foreground`、`border-border`、`bg-primary`、`text-primary-foreground`、`text-destructive`），`vendor/themes` 保持零修改。
+- **新面板与主题对比**：
+  - 左栏工作区导航（`文件树 / 搜索 / 标签 / 回收站`）、右栏当前文档工具（`大纲 / 反链 / 历史`）、窄窗滑出抽屉（`.jade-narrow-drawer`）与专注模式极简底栏（`.jade-focus-bar`）均消费语义令牌；原活动标签页硬编码深色底 `bg-[#1C1D24]` 已替换为 `bg-background border-t-2 border-primary`，消除浅色主题下暗色孤岛。
+  - 亮/暗双主题可通过视图菜单「切换浅色/深色主题」与 `dark_mode` 位实时切换，无头 Chromium 实证 `bg-card` 与前景对比度在 Light/Dark 下均保持清晰可读（归档 `v01-three-column-1440x900.png`、`v02-light-theme-1440x900.png`）。
+- **语义警告色边界**：未保存脏标（amber）、待恢复草稿胶囊（amber）、草稿保护异常横幅（destructive）与外部修改冲突提示在亮暗主题下提供深/浅适配高对比文本（如 `text-amber-700 dark:text-amber-300`），且在专注模式下永不隐藏。
+- **150% 缩放与 640×480 窄窗可用性**：
+  - 视口断点按逻辑宽度（物理宽度除以缩放系数）判定：`1100×750` 在 `150%` 缩放下自动切入窄窗临时抽屉模式（有效逻辑宽约 `733px`），编辑正文占满主区无挤压，顶栏与模式切换条保持完整可点击；`640×480` 下临时抽屉宽度夹取为 `min(280px, calc(100vw - 48px))`，确保遮罩、关闭钮与 `Esc 返回编辑` 始终可达（归档 `v02-narrow-640x480-drawer.png`、`v02-zoom-150pct.png`）。
+  - 剩余限制：原生 AV 桌面窗口在物理 DPI 150% 缩放下的实机渲染（`--desktop-only`）留待真机桌面验收。

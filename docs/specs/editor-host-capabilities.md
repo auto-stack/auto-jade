@@ -175,6 +175,22 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在无头环境完成原生 `autodown_editor` 单元测试（`plan053_*` 3 项）、`@autodown/engine` `outline.test.ts` 与 dist 验证及无头 Chromium 全链（V-01/V-02/V-03）；原生 AV 桌面窗口实机视口滚动与真机键盘交互（`--desktop-only`）留待桌面真机验收，不以无头证据外推。
 
+### 1.12 写作工作区三栏布局、专注模式、窄窗抽屉与独立偏好（PLAN-056 · SD-01）
+
+> 状态：**已交付（原生内核布局/焦点单元测试 + 生成 Rust 后端独立偏好 API + Vue 无头 Chromium 全链验证）**。
+> 证据：`tests/default-editor/056/`（`node scripts/editor-check.mjs --plan 056`，4 案 129/129 断言）及归档截图 `/home/zpm/autostack/plan-artifacts/plan-056/`。
+
+| 能力 | Vue 轨（`app.at` / `editor_store.at` / `vm-natives.ts`） | 原生内核（`auto-ui-runtime::ui::workspace_layout` & `code_editor`） | 约束 |
+| --- | --- | --- | --- |
+| 三栏职责分离与单文件起始态 | 左栏 `工作区导航` 集中 `文件树 / 搜索 / 标签 / 回收站`（`.jade-left-sidebar`）；中间为编辑/阅读区（保持单一 `CodeEditor` 挂载实例不重挂载）；右栏 `当前文档工具` 仅容纳 `大纲 / 反链 / 历史`（`.jade-right-sidebar`）。独立单文件模式（`standalone_mode = true`）启动默认收起左栏且零 `.auto-jade/` 写入 | `WorkspaceLayoutPrefs` / `resolve_workspace_geometry` 同源三栏枚举与单文件抑左逻辑（`plan056_breakpoints_wide_compact_narrow_and_zoom`） | 左右职责互不混叠；单文件启动无工作区导航干扰 |
+| 专注模式与危险提示可见性 | `Ctrl+Shift+J` / `F11` / 顶栏与视图菜单「专注模式」隐藏左右栏与非必要工具条，居中呈现编辑区；底部极简专注栏（`.jade-focus-bar`）及编辑区顶部横幅恒保留：**当前文件名、未保存脏标（`• 未保存`）、草稿保护异常横幅（`.jade-draft-error-banner`）、待恢复草稿入口（`.jade-focus-recover`）与 PLAN-044 外部冲突对话框**；`Escape` 或「退出专注」退出并归还焦点 | `resolve_workspace_geometry` 专注态恒置 `danger_banners_visible = true`、`handle_layout_escape` 严格按 模态框 → 文内查找 → 窄窗抽屉 → 专注模式 顺序裁决 | 专注模式绝不隐藏危险提示、不吞键、不错投按键 |
+| 响应式断点与 640×480 窄窗临时抽屉 | 移除 `hidden md:flex`；`readLogicalViewport` 结合 CSS zoom 系数按 `wide >= 1200` / `compact 900..1199` / `narrow < 900` 实时切态。窄窗与 150% 缩放有效窄宽度下，左右栏以固定滑出式临时抽屉（`.jade-narrow-drawer` + `.jade-drawer-backdrop` + `×` + `Esc 返回编辑`）呈现，绝不永久遮挡正文；点击遮罩/关闭钮或 `Escape` 立即收起并归还焦点（`mousedown` 阻止折叠 CodeMirror 选区） | `resolve_workspace_geometry` 与 `LayoutBreakpoint::{Wide,Compact,Narrow}` 保证中间编辑区至少 `320px`，窄窗单抽屉互斥 | 容器缩放、切栏、抽屉开合与明暗切换零文档重写、零修订递增、零落盘、不丢反向选区 |
+| 焦点归还 | 关闭左右栏、收起窄窗抽屉、进出专注模式及重置布局均经 `code_editor_focus(.active_key)`（含 rAF 兜底）归还键盘焦点至活动编辑器 | `CodeEditorCore` 真实尺寸重绘与失焦/复焦验证保留原文字节、修订号与反向选区（`plan056_focus_return_and_resize_preserve_selection_and_zero_rev_bump`） | 关闭工具面板后后续键入直达活动正文 |
+| 独立布局偏好、损坏回退与重置 | `src/back/layout_prefs.at` 提供 `GET /api/layout_prefs_get`、`POST /api/layout_prefs_set`、`POST /api/layout_prefs_reset`，仅落 `<user_data_dir>/layout-prefs.json`（与用户文档目录、`.auto-jade/`、最近文档、草稿库、历史库严格隔离）；缺失纯读零建文件；损坏/截断 JSON 与越界栏宽（如 `99999`/`-500`）安全回退默认并回报诊断字段；视图菜单「重置布局」立即恢复默认且零文档/草稿写入 | `parse_and_sanitize_layout_prefs` 同源校验与夹取规则（`plan056_corrupt_and_oversized_prefs_fallback`） | 临时窄窗抽屉态不落盘；偏好损坏或重置绝不触碰任何用户文档、草稿或恢复记录 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在无头环境完成原生 `auto-ui-runtime` 内核单元测试（4 项 `plan056_*`）、编译 Rust 后端 HTTP 接口实测及无头 Chromium 全流程（V-01/V-02/V-03）；原生 AV 桌面窗口物理渲染、真机快捷键与窗口拖拽缩放（`--desktop-only`）留待真机桌面验收，不以无头证据外推。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

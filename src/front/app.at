@@ -39,7 +39,48 @@ use bps.navigation.filetree.tree_icon: TreeIcon
 use themes.themes: Auto
 use back.api: lc_impact_b, lc_recover, tree, ws_root, link_index, search_wiki, page_names, create_page, tags_index, page_meta, set_page_meta, create_dir, daily_note, trash_list, recent_paths_get, recent_paths_set, draft_pending, draft_read, exists, read_source, read_source_versioned, lc_plan_b, lc_commit_b, resolve_wiki_link, create_document, env_str, is_standalone, startup_open, open_queue_drain, history_list, history_diff, history_pin, history_prune, history_status
 
-style warn_label = "text-[12px] text-amber-400 mr-1"
+style warn_label = "text-[12px] text-amber-500 dark:text-amber-400 mr-1"
+
+// PLAN-056: 3-column workspace, Focus Mode & narrow temporary drawer pure helpers.
+fn show_left_panel_of(focus bool, bp str, open bool, drawer str) bool {
+    if focus { return false }
+    if bp == "narrow" { return drawer == "left" }
+    return open
+}
+
+fn show_right_panel_of(focus bool, bp str, open bool, drawer str) bool {
+    if focus { return false }
+    if bp == "narrow" { return drawer == "right" }
+    return open
+}
+
+fn left_panel_cls_of(bp str, drawer str) str {
+    if bp == "narrow" && drawer == "left" {
+        return "jade-narrow-drawer jade-narrow-drawer-left fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] border-r border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden"
+    }
+    return "jade-left-sidebar shrink-0 border-r border-border bg-card text-foreground flex flex-col overflow-hidden"
+}
+
+fn right_panel_cls_of(bp str, drawer str) str {
+    if bp == "narrow" && drawer == "right" {
+        return "jade-narrow-drawer jade-narrow-drawer-right fixed inset-y-0 right-0 z-50 w-[280px] max-w-[85vw] border-l border-border bg-card text-foreground shadow-2xl flex flex-col overflow-hidden"
+    }
+    return "jade-right-sidebar shrink-0 border-l border-border bg-card text-foreground flex flex-col overflow-hidden"
+}
+
+fn editor_stage_cls_of(focus bool) str {
+    if focus {
+        return "jade-editor-stage jade-focus-stage relative flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-4xl mx-auto px-6 py-4"
+    }
+    return "jade-editor-stage relative flex-1 flex flex-col min-h-0 min-w-0 w-full"
+}
+
+fn sidebar_tab_cls(active bool) str {
+    if active {
+        return "flex-1 h-7 px-1.5 text-[11px] font-medium rounded bg-primary text-primary-foreground shrink-0"
+    }
+    return "flex-1 h-7 px-1.5 text-[11px] text-muted-foreground hover:text-foreground rounded shrink-0"
+}
 
 fn str_to_int(s str) int {
     var acc int = 0
@@ -1875,6 +1916,10 @@ widget App {
         ActOutline, OutlineRefresh, OutlineApply(str, int, str), OutlineFoldToggle(str), OutlineJump(str),
         ActModeRead, ActExitReadMode, ActReadModeToggle,
         AnchorJumpActive(str, bool), AnchorAmbPick(str), AnchorAmbCancel,
+        // PLAN-056：写作工作区三栏布局、专注模式、窄窗抽屉、主题切换与布局重置。
+        ActLeftToggle, ActLeftClose, ActLeftTab(str), ActLeftWidthStep(int),
+        ActRightToggle, ActRightClose, ActRightTab(str), ActRightWidthStep(int),
+        ActFocusToggle, ActFocusExit, ActNarrowDrawerClose, ActLayoutReset, ActToggleTheme,
     }
 
     model {
@@ -2168,6 +2213,21 @@ widget App {
         doc_replace_can_run => doc_replace_can_run_of(.store.tab_count, .store.src_show, .store.preview, .store.active_ro, .store.doc_find_q, .store.doc_find_total)
         doc_find_case_cls => doc_find_toggle_cls(.store.doc_find_case)
         doc_find_sel_cls => doc_find_toggle_cls(.store.doc_find_in_sel)
+        // PLAN-056：三栏显隐、窄窗抽屉与专注模式响应式派生类（不重挂载编辑器实例）。
+        is_narrow => .store.layout_bp == "narrow"
+        show_left_panel => show_left_panel_of(.store.focus_mode, .store.layout_bp, .store.left_open, .store.narrow_drawer)
+        show_right_panel => show_right_panel_of(.store.focus_mode, .store.layout_bp, .store.right_open, .store.narrow_drawer)
+        show_drawer_backdrop => .store.layout_bp == "narrow" && .store.narrow_drawer != "" && !.store.focus_mode
+        left_panel_cls => left_panel_cls_of(.store.layout_bp, .store.narrow_drawer)
+        right_panel_cls => right_panel_cls_of(.store.layout_bp, .store.narrow_drawer)
+        editor_stage_cls => editor_stage_cls_of(.store.focus_mode)
+        left_tab_files_cls => sidebar_tab_cls(.store.left_tab == "files")
+        left_tab_search_cls => sidebar_tab_cls(.store.left_tab == "search")
+        left_tab_tags_cls => sidebar_tab_cls(.store.left_tab == "tags")
+        left_tab_trash_cls => sidebar_tab_cls(.store.left_tab == "trash")
+        right_tab_outline_cls => sidebar_tab_cls(.store.right_tab == "outline")
+        right_tab_backlinks_cls => sidebar_tab_cls(.store.right_tab == "backlinks")
+        right_tab_history_cls => sidebar_tab_cls(.store.right_tab == "history")
     }
 
     // —— actions 声明块（Plan 451 三源绑定：shortcut / toolbar 占位合成 /
@@ -2260,6 +2320,15 @@ widget App {
         action (id: "view.recover",   handler: .RecoverOpen, title: "待恢复草稿", icon: "history")
         action (id: "view.history",   handler: .ActHistory,  title: "版本历史",   icon: "clock", shortcut: "Ctrl+Shift+H",
                 checked_if: ".store.history_open")
+        // PLAN-056：左右栏、专注模式、重置布局与主题切换。
+        action (id: "view.left-sidebar",  handler: .ActLeftToggle,  title: "工作区导航栏",   icon: "panel-left",  shortcut: "Ctrl+B",
+                checked_if: ".store.left_open")
+        action (id: "view.right-sidebar", handler: .ActRightToggle, title: "当前文档工具栏", icon: "panel-right", shortcut: "Ctrl+Shift+B",
+                checked_if: ".store.right_open")
+        action (id: "view.focus-mode",    handler: .ActFocusToggle, title: "专注模式",       icon: "maximize-2",  shortcut: "Ctrl+Shift+J",
+                checked_if: ".store.focus_mode")
+        action (id: "view.reset-layout",  handler: .ActLayoutReset, title: "重置布局",       icon: "rotate-ccw")
+        action (id: "view.toggle-theme",  handler: .ActToggleTheme, title: "切换浅色/深色主题", icon: "sun-moon")
         action (id: "help.about",  handler: .ActAbout,  title: "关于 auto-jade")
 
         toolbar {
@@ -2283,6 +2352,7 @@ widget App {
     // shortcut——双层并存会焦点外双派发。menubar-item 的 F5 仅为显示标签。
     bind {
         "F5" -> .Reload
+        "F11" -> .ActFocusToggle
     }
 
     // auto-os/PLAN-061 T-03：主题设计默认（独立默认腿）。theme="Auto" 经 pac
@@ -2299,11 +2369,12 @@ widget App {
     view {
         col (style: "h-full w-full") {
 
-            // —— 顶栏：menubar + toolbar（基座 chrome）——
-            row (style: "h-8 items-center bg-muted/30 shrink-0 w-full gap-0 px-2") {
+            // —— 顶栏：menubar + toolbar（基座 chrome；专注模式收起非必要工具条，保留所有安全提示与冲突弹层）——
+            if !.store.focus_mode {
+            row (style: "jade-topbar h-9 items-center bg-muted/30 shrink-0 w-full gap-1 px-2 border-b border-border overflow-x-auto") {
                 // PLAN-045 T-06: memo opt-in（展开/勾选正确性实靶面；
                 // 去掉本 prop 即回非 memo 原始形态）。
-                menubar (class: "items-center", memo: true) {
+                menubar (class: "items-center shrink-0", memo: true) {
                     menubar-menu (value: "file") {
                         menubar-trigger "文件"
                         menubar-content {
@@ -2316,22 +2387,13 @@ widget App {
                             menubar-item (title: "另存为…", icon: "save", shortcut: "Ctrl+Shift+S", enabled: .store.tab_count > 0) { onclick: .ActSaveAs }
                             menubar-item (title: "导入本地文件…", icon: "upload") { onclick: .ActWebImport }
                             menubar-item (title: "导出副本", icon: "download", enabled: .store.tab_count > 0) { onclick: .ActExportCopy }
-                            // 重命名/删除项不挂 enabled——vm 轨 menubar-item
-                            // 状态相关 enabled boot 冻结（T-02 实勘：boot
-                            // 渲染定 handler 有无，状态变化不重评；复合式
-                            // `!`/`&&` 更致节点整丢）——禁用语义由 handler
-                            // 守卫兜底（action enabled_if 仍为权威面），
-                            // 差异入 ledger v9。
                             menubar-item (title: "重命名…", shortcut: "F2") { onclick: .RenameOpen }
                             menubar-item (title: "移动到目录…", shortcut: "Ctrl+Shift+M") { onclick: .ActMove }
                             menubar-item (title: "页面属性…", icon: "sliders-horizontal", shortcut: "Ctrl+I") { onclick: .ActMeta }
                             menubar-item (title: "删除…", shortcut: "Delete") { onclick: .ActDelete }
-                            // 回收站（PLAN-016——「删除…」后，§2.4 键位/菜单面）
                             menubar-item (title: "回收站", icon: "trash-2", shortcut: "Ctrl+Shift+T") { onclick: .ActTrash }
                             menubar-item (title: "删除目录…", shortcut: "Shift+Delete") { onclick: .ActDelDir }
                             menubar-item (title: "重命名目录…", shortcut: "Ctrl+Shift+R") { onclick: .ActRenDir }
-                            // 移动目录（PLAN-018——「重命名目录…」后；无
-                            // 快捷键 §2.4——M 族避让）
                             menubar-item (title: "移动目录…") { onclick: .ActMoveDir }
                             menubar-separator
                             menubar-item (title: "退出", icon: "log-out", shortcut: "Alt+F4") { onclick: .ActQuit }
@@ -2358,13 +2420,18 @@ widget App {
                     menubar-menu (value: "view") {
                         menubar-trigger "视图"
                         menubar-content {
+                            menubar-checkbox-item (title: "工作区导航栏", icon: "panel-left", checked: .store.left_open, shortcut: "Ctrl+B") { onclick: .ActLeftToggle }
+                            menubar-checkbox-item (title: "当前文档工具栏", icon: "panel-right", checked: .store.right_open, shortcut: "Ctrl+Shift+B") { onclick: .ActRightToggle }
+                            menubar-checkbox-item (title: "专注模式", icon: "maximize-2", checked: .store.focus_mode, shortcut: "Ctrl+Shift+J") { onclick: .ActFocusToggle }
+                            menubar-item (title: "重置布局", icon: "rotate-ccw") { onclick: .ActLayoutReset }
+                            menubar-item (title: "切换浅色/深色主题", icon: "sun-moon") { onclick: .ActToggleTheme }
+                            menubar-separator
                             menubar-checkbox-item (title: "切换 Console", icon: "terminal", checked: .store.console_open, shortcut: "Ctrl+J") { onclick: .ActConsole }
                             menubar-checkbox-item (title: "切换反链", icon: "link-2", checked: .store.backlinks_open, shortcut: "Ctrl+L") { onclick: .ActBacklinks }
                             menubar-checkbox-item (title: "切换标签", icon: "tag", checked: .store.tags_open, shortcut: "Ctrl+T") { onclick: .ActTags }
                             menubar-item (title: "快速打开", icon: "file-search", shortcut: "Ctrl+P") { onclick: .ActFindFiles }
                             menubar-checkbox-item (title: "全文检索", icon: "search", checked: .store.find_open && .store.find_mode == "text", shortcut: "Ctrl+Shift+F") { onclick: .ActFindText }
                             menubar-checkbox-item (title: "悬空清单", checked: .store.find_open && .store.find_mode == "wanted", shortcut: "Ctrl+Shift+D") { onclick: .ActFindWanted }
-                            // 孤页清单（PLAN-020——「悬空清单」后，§2.4 键位/菜单面）
                             menubar-checkbox-item (title: "孤页清单", checked: .store.find_open && .store.find_mode == "orphans", shortcut: "Ctrl+Shift+O") { onclick: .ActFindOrphans }
                             menubar-item (title: "只读预览", icon: "eye", shortcut: "Ctrl+E", enabled: .store.tab_count > 0) { onclick: .ActSrcMode }
                             menubar-item (title: "阅读模式", icon: "book-open", shortcut: "Ctrl+Shift+E", enabled: .store.tab_count > 0) { onclick: .ActReadModeToggle }
@@ -2382,92 +2449,313 @@ widget App {
                         }
                     }
                 }
-                toolbar (style: "ml-auto") {}
+                row (style: "items-center gap-1 ml-auto shrink-0") {
+                    button (text: "☰ 工作区", variant: "ghost") {
+                        onclick: .ActLeftToggle
+                        style: "jade-btn-left-toggle h-6 px-2 text-[11px] rounded border border-border/70 text-foreground shrink-0"
+                    }
+                    button (text: "文档工具", variant: "ghost") {
+                        onclick: .ActRightToggle
+                        style: "jade-btn-right-toggle h-6 px-2 text-[11px] rounded border border-border/70 text-foreground shrink-0"
+                    }
+                    button (text: "专注模式", variant: "ghost") {
+                        onclick: .ActFocusToggle
+                        style: "jade-btn-focus-toggle h-6 px-2 text-[11px] rounded border border-border/70 text-foreground shrink-0"
+                    }
+                }
+                if !.is_narrow {
+                    toolbar (style: "shrink-0") {}
+                }
+            }
             }
 
-            // —— 主区：explorer 树（行留根）+ 编辑区（tab 条 + 编辑器）——
-            row (style: "flex-1 items-stretch overflow-hidden w-full") {
-                if !.store.standalone_mode {
-                col (style: "w-56 shrink-0 border-r border-border bg-card hidden md:flex flex-col gap-2 p-2 overflow-y-auto") {
-                    // EXPLORER 头部行：标题 + 「＋」新建钮（PLAN-007——tab
-                    // 条 plus 钮同构：button + icon "plus"；入口 =
-                    // .ActNewFile 开新建弹层，落盘新档语义——与 Ctrl+N
-                    // untitled 草稿两口径并存，语境区隔 SD-701）+「⊕」
-                    // 新建目录钮（PLAN-012 头部第二钮——「＋」同构相邻位：
-                    // button + icon "folder-plus"；入口 = .ActDirNew 开
-                    // 新建目录弹层，目录面 v1 根落位）。⚠ 序纪律：「＋」
-                    // 居「⊕」前——vm_matrix pressExplorerPlus 取 EXPLORER
-                    // 行首 button 子（结构锚在册），序翻则锚误中目录钮。
-                    row (style: "items-center justify-between px-1 pt-1") {
-                        text "EXPLORER" { style: "text-[11px] text-muted-foreground tracking-wider" }
-                        button (variant: "text") {
-                            icon (name: "plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
-                            onclick: .ActNewFile
-                            style: "h-5 w-5 px-0 py-0 ml-auto"
-                        }
-                        button (variant: "text") {
-                            icon (name: "folder-plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
-                            onclick: .ActDirNew
-                            style: "h-5 w-5 px-0 py-0"
+            // —— 主区：左栏工作区导航（文件树/搜索/标签/回收站）+ 中间编辑/阅读区 + 右栏当前文档工具（大纲/反链/历史）——
+            // PLAN-056：移除硬编码 hidden md:flex；按真实视口宽度自动切换三栏内联与 640×480 临时抽屉。
+            row (style: "jade-workspace-row relative flex-1 items-stretch overflow-hidden w-full min-h-0") {
+                // 窄窗临时抽屉半透明遮罩（点击外部关闭并归还焦点）
+                if .show_drawer_backdrop {
+                    mouse-area (onclick: .ActNarrowDrawerClose, style: "jade-drawer-backdrop fixed inset-0 z-40 bg-black/50") {}
+                }
+
+                // —— 左栏：工作区导航（单文件默认收起；工作区聚合文件树、搜索、标签、回收站）——
+                if .show_left_panel {
+                col (class: .left_panel_cls) {
+                    // 窄窗抽屉顶栏（对齐设计图 640×480 临时抽屉：明确关闭钮 + Esc 返回编辑提示）
+                    if .is_narrow {
+                        row (style: "jade-drawer-header h-9 px-2.5 items-center justify-between border-b border-border bg-muted/40 shrink-0 gap-2") {
+                            button (text: "×", variant: "ghost") {
+                                onclick: .ActNarrowDrawerClose
+                                style: "jade-drawer-close h-6 w-6 px-0 text-[14px] text-foreground shrink-0"
+                            }
+                            text "工作区导航" { style: "text-[12px] font-medium text-foreground truncate" }
+                            button (text: "Esc 返回编辑", variant: "outline") {
+                                onclick: .ActNarrowDrawerClose
+                                style: "h-6 px-2 text-[11px] text-muted-foreground rounded shrink-0"
+                            }
                         }
                     }
-                    // 双段 ${} 插值 vue 发射错序（基座在册生成器 bug）——拆单段。
-                    text .ws_name { style: "text-[11px] text-muted-foreground px-1" }
-                    text .status { style: "text-[11px] text-muted-foreground px-1 pb-1" }
-                    for r in .ft_rows {
-                        row (style: "items-center") {
-                            for g in r.guides {
-                                if g == "l" {
-                                    div (style: "w-4 h-6 flex items-center justify-center") {
-                                        div (style: "w-px h-6 bg-border") {}
-                                    }
-                                } else {
-                                    div (style: "w-4 h-6") {}
+                    // 左侧统一四页签切换条（对齐设计图：文件树 | 搜索 | 标签 | 回收站）
+                    row (style: "jade-left-tabs p-1.5 items-center gap-1 border-b border-border bg-muted/30 shrink-0") {
+                        button (text: "文件树", variant: "ghost", class: .left_tab_files_cls) {
+                            onclick: .ActLeftTab("files")
+                        }
+                        button (text: "搜索", variant: "ghost", class: .left_tab_search_cls) {
+                            onclick: .ActLeftTab("search")
+                        }
+                        button (text: "标签", variant: "ghost", class: .left_tab_tags_cls) {
+                            onclick: .ActLeftTab("tags")
+                        }
+                        button (text: "回收站", variant: "ghost", class: .left_tab_trash_cls) {
+                            onclick: .ActLeftTab("trash")
+                        }
+                    }
+                    // 内联模式栏宽调节与收起控制条
+                    if !.is_narrow {
+                        row (style: "h-6 px-2 items-center justify-between border-b border-border/60 bg-muted/15 shrink-0 gap-1") {
+                            text "工作区导航" { style: "text-[10px] text-muted-foreground truncate" }
+                            row (style: "items-center gap-0.5 shrink-0") {
+                                button (text: "-", variant: "ghost") {
+                                    onclick: .ActLeftWidthStep(-24)
+                                    style: "jade-left-w-dec h-5 w-5 px-0 text-[11px] text-muted-foreground"
+                                }
+                                text "${.store.left_width}px" { style: "text-[10px] text-muted-foreground tabular-nums px-0.5" }
+                                button (text: "+", variant: "ghost") {
+                                    onclick: .ActLeftWidthStep(24)
+                                    style: "jade-left-w-inc h-5 w-5 px-0 text-[11px] text-muted-foreground"
+                                }
+                                button (text: "×", variant: "ghost") {
+                                    onclick: .ActLeftClose
+                                    style: "jade-left-close h-5 w-5 px-0 text-[12px] text-muted-foreground"
                                 }
                             }
-                            if r.has_kids {
-                                mouse-area (onclick: .FtToggle(r.id), style: "w-5 h-5 shrink-0 items-center justify-center cursor-pointer") {
-                                    if r.open {
-                                        icon (name: "chevron-down", style: "w-3.5 h-3.5 text-muted-foreground") {}
-                                    } else {
-                                        icon (name: "chevron-right", style: "w-3.5 h-3.5 text-muted-foreground") {}
+                        }
+                    }
+                    // 左栏内容区
+                    col (style: "flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 p-2") {
+                        // 页签 1：文件树
+                        if .store.left_tab == "files" {
+                            if .store.standalone_mode {
+                                col (style: "p-2 gap-2") {
+                                    text "独立单文件模式（未挂载知识库目录）" { style: "text-[12px] text-muted-foreground" }
+                                    button (text: "打开本地文件…", variant: "outline") {
+                                        onclick: .ActOpen
+                                        style: "h-7 px-2.5 text-[12px] self-start"
                                     }
                                 }
-                            } else {
-                                div (style: "w-5 h-5 shrink-0") {}
                             }
-                            TreeIcon (name: r.icon) {}
-                            // 单按钮全行（vue 生成器对 v-for 内互补兄弟 template
-                            // 对丢作用域——T-03 实勘；目录/文件分流在 OpenFile
-                            // handler 按 .ad 后缀判别）。行文本 = 显示名覆盖
-                            //（PLAN-013——dtitle_of 显示期纯函数；fallback
-                            // = r.label 恒文件名，无 title 档现状零变化）。
-                            button (text: tree_label_of(.titles, r.id, r.label, node_kind_of(.ft_nodes, r.id)), variant: "ghost") {
-                                onclick: .OpenFile(r.id)
-                                style: "flex-1 px-1 text-left text-sm"
+                            if !.store.standalone_mode {
+                                row (style: "items-center justify-between px-1 pt-0.5") {
+                                    text "EXPLORER" { style: "text-[11px] text-muted-foreground tracking-wider" }
+                                    button (variant: "text") {
+                                        icon (name: "plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                        onclick: .ActNewFile
+                                        style: "h-5 w-5 px-0 py-0 ml-auto"
+                                    }
+                                    button (variant: "text") {
+                                        icon (name: "folder-plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                                        onclick: .ActDirNew
+                                        style: "h-5 w-5 px-0 py-0"
+                                    }
+                                }
+                                text .ws_name { style: "text-[11px] text-muted-foreground px-1" }
+                                text .status { style: "text-[11px] text-muted-foreground px-1 pb-1" }
+                                for r in .ft_rows {
+                                    row (style: "items-center") {
+                                        for g in r.guides {
+                                            if g == "l" {
+                                                div (style: "w-4 h-6 flex items-center justify-center") {
+                                                    div (style: "w-px h-6 bg-border") {}
+                                                }
+                                            } else {
+                                                div (style: "w-4 h-6") {}
+                                            }
+                                        }
+                                        if r.has_kids {
+                                            mouse-area (onclick: .FtToggle(r.id), style: "w-5 h-5 shrink-0 items-center justify-center cursor-pointer") {
+                                                if r.open {
+                                                    icon (name: "chevron-down", style: "w-3.5 h-3.5 text-muted-foreground") {}
+                                                } else {
+                                                    icon (name: "chevron-right", style: "w-3.5 h-3.5 text-muted-foreground") {}
+                                                }
+                                            }
+                                        } else {
+                                            div (style: "w-5 h-5 shrink-0") {}
+                                        }
+                                        TreeIcon (name: r.icon) {}
+                                        button (text: tree_label_of(.titles, r.id, r.label, node_kind_of(.ft_nodes, r.id)), variant: "ghost") {
+                                            onclick: .OpenFile(r.id)
+                                            style: "flex-1 px-1 text-left text-sm truncate"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 页签 2：工作区搜索（全文检索 / 悬空清单 / 孤页清单）
+                        if .store.left_tab == "search" {
+                            FindPanel()
+                            row (style: "items-center gap-1 px-1 shrink-0") {
+                                button (text: "全文", variant: "ghost") {
+                                    onclick: .ActFindText
+                                    style: "h-6 px-2 text-[11px] rounded border border-border/60"
+                                }
+                                button (text: "悬空", variant: "ghost") {
+                                    onclick: .ActFindWanted
+                                    style: "h-6 px-2 text-[11px] rounded border border-border/60"
+                                }
+                                button (text: "孤页", variant: "ghost") {
+                                    onclick: .ActFindOrphans
+                                    style: "h-6 px-2 text-[11px] rounded border border-border/60"
+                                }
+                            }
+                            if .store.find_mode == "text" {
+                                row (style: "items-center gap-1 px-1 py-1 shrink-0") {
+                                    input {
+                                        value: .find_q
+                                        oninput: .FindEdit
+                                        onenter: .FindRun
+                                        placeholder: "输入查询词…"
+                                        style: "flex-1 min-w-0 h-7 px-2 text-[12px] border border-border rounded bg-background text-foreground"
+                                    }
+                                    button (text: "检索", variant: "ghost") {
+                                        onclick: .FindRun
+                                        style: "h-7 px-2 text-[12px] shrink-0"
+                                    }
+                                }
+                                if .find_err != "" {
+                                    row (style: "w-full items-center justify-between px-1") {
+                                        text .find_err { style: "text-[11px] text-destructive" }
+                                        button (text: "重试", variant: "text") {
+                                            onclick: .FindRun
+                                            style: "text-[11px] h-5 px-2 text-muted-foreground shrink-0"
+                                        }
+                                    }
+                                }
+                                if .find_err == "" {
+                                    if .find_stale {
+                                        row (style: "w-full items-center justify-between px-1") {
+                                            text "结果已过期——请重新检索" { style: "text-[11px] text-muted-foreground" }
+                                            button (text: "重新检索", variant: "text") {
+                                                onclick: .FindRun
+                                                style: "text-[11px] h-5 px-2 text-muted-foreground shrink-0"
+                                            }
+                                        }
+                                    }
+                                    if !.find_ran {
+                                        text "（输入查询词后检索）" { style: "text-[11px] text-muted-foreground px-1" }
+                                    }
+                                    if .find_ran {
+                                        if .find_rows.len() == 0 {
+                                            text "（无结果）" { style: "text-[11px] text-muted-foreground px-1" }
+                                        }
+                                        for r in .find_rows {
+                                            button (text: name_dtitle_of(.names, r.path, r.title), variant: "ghost") {
+                                                onclick: .FindPick(r.path)
+                                                style: "w-full justify-start px-2 h-6 text-left text-[12px] truncate"
+                                            }
+                                            text r.path { style: "text-[10px] text-muted-foreground px-2 truncate" }
+                                        }
+                                    }
+                                }
+                            }
+                            if .store.find_mode == "wanted" {
+                                if .wanted_rows.len() == 0 {
+                                    text "（无悬空链接）" { style: "text-[11px] text-muted-foreground px-1" }
+                                }
+                                for r in .wanted_rows {
+                                    button (text: r.label, variant: "ghost") {
+                                        onclick: .CreateClick(r.target)
+                                        style: "w-full justify-start px-2 h-6 text-left text-[12px] text-muted-foreground truncate"
+                                    }
+                                }
+                            }
+                            if .store.find_mode == "orphans" {
+                                if .orphan_rows.len() == 0 {
+                                    text "（无孤页）" { style: "text-[11px] text-muted-foreground px-1" }
+                                }
+                                for r in .orphan_rows {
+                                    button (text: dtitle_of(.titles, r.path, r.path), variant: "ghost") {
+                                        onclick: .OpenLink(r.path)
+                                        style: "w-full justify-start px-2 h-6 text-left text-[12px] truncate"
+                                    }
+                                }
+                            }
+                        }
+
+                        // 页签 3：标签
+                        if .store.left_tab == "tags" {
+                            TagsPanel()
+                            if .tags_rows.len() == 0 {
+                                text "（无标签）" { style: "text-[11px] text-muted-foreground px-1" }
+                            }
+                            for r in .tags_rows {
+                                button (text: r.label, variant: "ghost") {
+                                    onclick: .TagToggle(r.tag)
+                                    style: "w-full justify-start px-2 h-6 text-left text-[12px]"
+                                }
+                                if .tag_expanded == r.tag {
+                                    for p in r.paths {
+                                        button (text: p, variant: "ghost") {
+                                            onclick: .OpenLink(p)
+                                            style: "w-full justify-start px-4 h-6 text-left text-[12px] truncate"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 页签 4：回收站
+                        if .store.left_tab == "trash" {
+                            row (style: "h-7 items-center justify-between px-1 border-b border-border/60 shrink-0") {
+                                text "回收站" { style: "text-[11px] font-bold text-muted-foreground" }
+                                button (text: "刷新", variant: "text") {
+                                    onclick: .ActTrash
+                                    style: "text-[11px] h-5 px-1.5 text-muted-foreground"
+                                }
+                            }
+                            if .trash_rows.len() == 0 {
+                                text "（回收站为空）" { style: "text-[11px] text-muted-foreground px-1" }
+                            }
+                            for r in .trash_rows {
+                                row (style: "w-full items-center justify-between") {
+                                    button (text: r.path, variant: "ghost") {
+                                        onclick: .OpenLink(r.path)
+                                        style: "flex-1 justify-start px-2 h-6 text-left text-[12px] text-muted-foreground truncate"
+                                    }
+                                    button (text: "恢复", variant: "text") {
+                                        onclick: .TrashRestore(r.path)
+                                        style: "text-[11px] h-5 px-2 text-muted-foreground shrink-0"
+                                    }
+                                }
+                            }
+                            row (style: "w-full items-center justify-between shrink-0 pt-2 border-t border-border/60") {
+                                button (text: "恢复全部", variant: "text") {
+                                    onclick: .TrashRestoreAll
+                                    style: "text-[11px] h-6 px-2 text-muted-foreground"
+                                }
+                                button (text: "清空回收站", variant: "text") {
+                                    onclick: .TrashPurge
+                                    style: "text-[11px] h-6 px-2 text-muted-foreground"
+                                }
                             }
                         }
                     }
                 }
                 }
 
-                col (style: "flex-1 overflow-hidden") {
-                    // —— tab 条（激活/非激活双分支留根：形状定位锚）——
-                    // tab 标题钮 = OpenLink(t.path)（Open 已开即激活 + 链接
-                    // 行派生共用口；TabActivate 索引口留 store 内部用）。
-                    row (style: "h-8 items-center bg-muted/30 shrink-0 w-full gap-0") {
+                col (style: "jade-center-column flex-1 min-w-0 overflow-hidden flex flex-col bg-background") {
+                    // —— tab 条（专注模式收起，文件名与脏标保留在底部专注栏）——
+                    if !.store.focus_mode {
+                    row (style: "jade-tab-bar h-8 items-center bg-muted/30 shrink-0 w-full gap-0 overflow-x-auto") {
                         for i, t in .store.tabs {
                             if i == .store.tab {
-                                row (style: "items-center bg-[#1C1D24]") {
-                                    // tab 标题 = 显示名覆盖（PLAN-013——t.title
-                                    // 恒 stem 面 store 零改动；dtitle_of fallback
-                                    // = t.title，无 title 档现状零变化）。
+                                row (style: "items-center bg-background border-t-2 border-primary shrink-0") {
                                     button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
                                         style: "h-8 px-3 text-[12px] text-foreground font-medium"
                                     }
                                     if .store.standalone_mode {
-                                        text "独立文件" { style: "text-[10px] text-emerald-400 px-1" }
+                                        text "独立文件" { style: "text-[10px] text-emerald-600 dark:text-emerald-400 px-1" }
                                     }
                                     if t.dirty {
                                         text "*" { style: warn_label }
@@ -2480,7 +2768,7 @@ widget App {
                                 }
                             }
                             if i != .store.tab {
-                                row (style: "items-center") {
+                                row (style: "items-center shrink-0") {
                                     button (text: tab_text_of(.store.tabs, t.path, dtitle_of(.titles, t.path, t.title)), variant: "text") {
                                         onclick: .OpenLink(t.path)
                                         style: "h-8 px-3 text-[12px] text-muted-foreground"
@@ -2494,25 +2782,26 @@ widget App {
                         button (variant: "text") {
                             icon (name: "plus", style: "h-3.5 w-3.5 text-muted-foreground") {}
                             onclick: .ActOpen
-                            style: "h-7 w-7 px-0 py-0 ml-1"
+                            style: "h-7 w-7 px-0 py-0 ml-1 shrink-0"
                         }
                     }
                     col (style: "h-px w-full bg-border shrink-0")
+                    }
 
-                    // —— 编辑区（PLAN-043：源码模式）——
-                    // .md/.ad 缺省以源码控件编辑**完整原文**：BOM、frontmatter、
-                    // 每行自己的行尾与末尾空行逐字节保留；输入新增行继承相邻行
-                    // 风格；撤销由控件历史完成，撤销后的文本同样经 .SrcEdit 回
-                    // store 按字节重算脏标。控件值经 computed 单向绑定，变化只走
-                    // .SrcEdit（原生与 Vue 两端同形）。
-                    // 无法解码的文档显式只读：readonly 取 store 的只读原因，原因
-                    // 文字显示在上方。
-                    // 旧富文本编辑器（autodown_editor + oninput 整文回写）自本
-                    // 计划起不再挂载——它改写行内语法与首尾空白（评估实录 §一），
-                    // 富文本回写归 052。
+                    // —— 编辑区（PLAN-043 / PLAN-056：始终保留安全提示、冲突与草稿恢复入口）——
                     if .dnd_hover_path != "" {
                         row (style: "h-7 px-3 items-center bg-accent/40 shrink-0") {
                             text "松开以打开文件：${.dnd_hover_path}" { style: "text-[12px] text-foreground" }
+                        }
+                    }
+                    // PLAN-056：草稿保护错误横幅（在正常、窄窗与专注模式下均保持可见，绝不隐藏危险提示）
+                    if .store.draft_error_msg != "" {
+                        row (style: "jade-draft-error-banner px-3 py-1.5 items-center justify-between gap-2 bg-destructive/15 border-b border-destructive/50 shrink-0") {
+                            text "⚠ 草稿保护异常：${.store.draft_error_msg}" { style: "text-[12px] font-medium text-destructive truncate" }
+                            button (text: "查看草稿恢复", variant: "outline") {
+                                onclick: .RecoverOpen
+                                style: "h-6 px-2 text-[11px] shrink-0"
+                            }
                         }
                     }
                     if .store.tab_count > 0 {
@@ -2530,10 +2819,10 @@ widget App {
                                 }
                             }
                         }
-                        // PLAN-052 / PLAN-053：模式分段切换条（源码 [默认] | 富文本 (受限保真) | 阅读模式 | 只读预览 (Ctrl+E)）+ 大纲开关
-                        if !.store.read_mode {
-                        row (style: "h-9 px-3 items-center justify-center gap-1 shrink-0 border-b border-border/60 bg-muted/20") {
-                            row (style: "items-center gap-1 p-0.5 rounded-md border border-border bg-background/70") {
+                        // PLAN-052 / PLAN-053 / PLAN-056：模式分段切换条（专注模式下隐藏，正常与窄窗可横向滚动操作）
+                        if !.store.read_mode && !.store.focus_mode {
+                        row (style: "jade-mode-bar min-h-9 px-3 py-1 items-center justify-center gap-1 shrink-0 border-b border-border/60 bg-muted/20 overflow-x-auto") {
+                            row (style: "items-center gap-1 p-0.5 rounded-md border border-border bg-background/70 shrink-0") {
                                 if .store.editor_mode == "source" {
                                     button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500 text-white") {
                                         text "源码" {}
@@ -2576,26 +2865,30 @@ widget App {
                                 }
                             }
                             if .store.outline_open {
-                                button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 ml-2") {
+                                button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 border border-indigo-500/40 ml-1 shrink-0") {
                                     text "大纲" {}
                                     onclick: .ActOutline
                                 }
                             }
                             if !.store.outline_open {
-                                button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded border border-border/60 ml-2") {
+                                button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded border border-border/60 ml-1 shrink-0") {
                                     text "大纲" {}
                                     onclick: .ActOutline
                                 }
+                            }
+                            button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground rounded border border-border/60 shrink-0") {
+                                text "版本历史" {}
+                                onclick: .ActHistory
                             }
                         }
                         }
                         // PLAN-053：只读阅读模式顶栏（对齐设计图 053-outline-and-reading-mode.jpg）
                         if .store.read_mode {
                             col (style: "w-full shrink-0 border-b border-border bg-muted/20 px-4 py-2 gap-1.5") {
-                                row (style: "w-full items-center justify-between gap-2") {
-                                    row (style: "items-center gap-2 px-3 py-1 rounded-full border border-emerald-500/50 bg-emerald-950/40") {
+                                row (style: "w-full items-center justify-between gap-2 flex-wrap") {
+                                    row (style: "items-center gap-2 px-3 py-1 rounded-full border border-emerald-500/50 bg-emerald-500/15 dark:bg-emerald-950/40") {
                                         text "● 只读阅读模式（可选择复制，禁止改写）" {
-                                            style: "text-[12px] font-medium text-emerald-300"
+                                            style: "text-[12px] font-medium text-emerald-700 dark:text-emerald-300"
                                         }
                                     }
                                     row (style: "items-center gap-2 shrink-0") {
@@ -2604,7 +2897,7 @@ widget App {
                                             onclick: .ActExitReadMode
                                         }
                                         if .store.outline_open {
-                                            button (variant: "text", style: "h-7 px-2.5 text-[12px] font-medium rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40") {
+                                            button (variant: "text", style: "h-7 px-2.5 text-[12px] font-medium rounded bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 border border-indigo-500/40") {
                                                 text "大纲" {}
                                                 onclick: .ActOutline
                                             }
@@ -2628,14 +2921,14 @@ widget App {
                         }
                         // PLAN-052：受保护语法安全回退横幅（富文本态触发；原文 100% 不变，零写请求）
                         if .store.rich_fallback_open && .store.rich_fallback_stage == "banner" {
-                            row (style: "mx-4 my-2 px-3.5 py-2.5 items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-950/40 shrink-0") {
+                            row (style: "mx-4 my-2 px-3.5 py-2.5 items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-500/15 dark:bg-amber-950/40 shrink-0") {
                                 col (style: "flex-1 gap-1 min-w-0") {
                                     text "${.store.rich_fallback_msg} — 原文位置 第 ${.store.rich_fallback_line} 行 [字节 ${.store.rich_fallback_start}..${.store.rich_fallback_end}]" {
-                                        style: "text-[12px] font-medium text-amber-200"
+                                        style: "text-[12px] font-medium text-amber-900 dark:text-amber-200"
                                     }
                                     if .store.rich_fallback_pending != "" {
                                         text "待输入内容：「${.store.rich_fallback_pending}」" {
-                                            style: "text-[11px] text-amber-300/90"
+                                            style: "text-[11px] text-amber-800 dark:text-amber-300/90"
                                         }
                                     }
                                 }
@@ -2653,9 +2946,9 @@ widget App {
                         }
                         // PLAN-052：已切回源码定位后的单次确认应用条（未确认不静默应用、不静默丢弃）
                         if .store.rich_fallback_open && .store.rich_fallback_stage == "confirm_source" {
-                            row (style: "mx-4 my-1.5 px-3 py-2 items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-950/30 shrink-0") {
+                            row (style: "mx-4 my-1.5 px-3 py-2 items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-500/15 dark:bg-amber-950/30 shrink-0") {
                                 text "已定位至源码 第 ${.store.rich_fallback_line} 行 [字节 ${.store.rich_fallback_start}..${.store.rich_fallback_end}] · 待输入内容：「${.store.rich_fallback_pending}」" {
-                                    style: "text-[12px] text-amber-200 flex-1"
+                                    style: "text-[12px] text-amber-900 dark:text-amber-200 flex-1"
                                 }
                                 row (style: "items-center gap-2 shrink-0") {
                                     button (variant: "text", style: "h-7 px-3 text-[12px] font-medium rounded bg-amber-500 text-zinc-950") {
@@ -2668,16 +2961,8 @@ widget App {
                                     }
                                 }
                             }
-                            button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground") {
-                                text "插入附件" {}
-                                onclick: .ActAssetPick
-                            }
-                            button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground ml-auto") {
-                                text "版本历史" {}
-                                onclick: .ActHistory
-                            }
                         }
-                        col (style: "relative flex-1 flex flex-col min-h-0 w-full") {
+                        col (class: .editor_stage_cls) {
                             if .store.doc_find_open {
                                 col (style: "doc-find-bar absolute top-2 right-4 z-30 w-[410px] rounded-lg border border-border bg-card shadow-lg p-2 flex flex-col gap-1.5") {
                                     row (style: "items-center gap-1.5 w-full") {
@@ -2914,25 +3199,102 @@ widget App {
                         }
                     }
 
-                    if .store.console_open {
+                    if .store.console_open && !.store.focus_mode {
                         ConsolePanel()
+                    }
+
+                    // —— PLAN-056 专注模式极简底栏（对齐设计图：保留当前文件名、未保存标记、草稿恢复/异常与冲突入口、退出专注）——
+                    if .store.focus_mode {
+                        row (style: "jade-focus-bar h-9 px-4 items-center justify-between gap-3 border-t border-border bg-card/90 text-foreground shrink-0") {
+                            row (style: "items-center gap-2 min-w-0") {
+                                if .store.tab_count > 0 {
+                                    text .store.active_path { style: "jade-focus-filename text-[12px] font-medium text-foreground truncate" }
+                                }
+                                if .store.tab_count == 0 {
+                                    text "专注写作" { style: "jade-focus-filename text-[12px] font-medium text-muted-foreground" }
+                                }
+                                if .store.active_dirty {
+                                    text "• 未保存" { style: "jade-focus-dirty text-[11px] font-medium text-amber-600 dark:text-amber-400 shrink-0" }
+                                }
+                                if .store.recover_hint > 0 {
+                                    button (text: "草稿待恢复 (${.store.recover_hint})", variant: "outline") {
+                                        onclick: .RecoverOpen
+                                        style: "jade-focus-recover h-6 px-2 text-[11px] rounded-full border-amber-500/60 text-amber-700 dark:text-amber-300 shrink-0"
+                                    }
+                                }
+                                if .store.draft_error_msg != "" {
+                                    text "⚠ 草稿保护异常" { style: "jade-focus-draft-err text-[11px] font-medium text-destructive shrink-0" }
+                                }
+                                if .store.conflict_open {
+                                    text "⚠ 外部修改冲突" { style: "jade-focus-conflict text-[11px] font-medium text-destructive shrink-0" }
+                                }
+                            }
+                            button (text: "退出专注", variant: "outline") {
+                                onclick: .ActFocusExit
+                                style: "jade-focus-exit h-7 px-3 text-[12px] rounded border border-border text-foreground shrink-0"
+                            }
+                        }
                     }
                 }
 
-                // —— 右栏：查找面板（PLAN-004，上方）+ 反链/出链面板
-                //（PLAN-003）+ 标签面板（PLAN-008）——三面板独立开关可
-                // 叠放（§2.3 布局）。壳组件 = FindPanel/BacklinksPanel/
-                // TagsPanel；input/行集/空态留根（MCP 快照锚不进组件子
-                // 树，console_panel 同判）。行数据 = App 模型（vm 轨
-                // store 上下文解析损坏，见模型注）。
-                if .store.outline_open || .store.find_open || .store.backlinks_open || .store.tags_open || .store.history_open {
-                    col (style: "w-72 shrink-0 border-l border-border bg-card flex flex-col overflow-y-auto") {
-                        // —— 文档大纲面板区（PLAN-053 T-01；对齐设计图右侧 OUTLINE 面板）——
-                        if .store.outline_open {
+                // —— 右栏：当前文档工具（大纲 / 反链 / 历史，绝不混入工作区导航）——
+                if .show_right_panel {
+                    col (class: .right_panel_cls) {
+                        // 窄窗抽屉顶栏（关闭钮 + Esc 返回编辑）
+                        if .is_narrow {
+                            row (style: "jade-drawer-header h-9 px-2.5 items-center justify-between border-b border-border bg-muted/40 shrink-0 gap-2") {
+                                button (text: "×", variant: "ghost") {
+                                    onclick: .ActNarrowDrawerClose
+                                    style: "jade-drawer-close h-6 w-6 px-0 text-[14px] text-foreground shrink-0"
+                                }
+                                text "当前文档工具" { style: "text-[12px] font-medium text-foreground truncate" }
+                                button (text: "Esc 返回编辑", variant: "outline") {
+                                    onclick: .ActNarrowDrawerClose
+                                    style: "h-6 px-2 text-[11px] text-muted-foreground rounded shrink-0"
+                                }
+                            }
+                        }
+                        // 右侧统一三页签切换条（对齐设计图：大纲 | 反链 | 历史）
+                        row (style: "jade-right-tabs p-1.5 items-center gap-1 border-b border-border bg-muted/30 shrink-0") {
+                            button (text: "大纲", variant: "ghost", class: .right_tab_outline_cls) {
+                                onclick: .ActRightTab("outline")
+                            }
+                            button (text: "反链", variant: "ghost", class: .right_tab_backlinks_cls) {
+                                onclick: .ActRightTab("backlinks")
+                            }
+                            button (text: "历史", variant: "ghost", class: .right_tab_history_cls) {
+                                onclick: .ActRightTab("history")
+                            }
+                        }
+                        // 内联模式栏宽调节与收起控制条
+                        if !.is_narrow {
+                            row (style: "h-6 px-2 items-center justify-between border-b border-border/60 bg-muted/15 shrink-0 gap-1") {
+                                text "当前文档工具" { style: "text-[10px] text-muted-foreground truncate" }
+                                row (style: "items-center gap-0.5 shrink-0") {
+                                    button (text: "-", variant: "ghost") {
+                                        onclick: .ActRightWidthStep(-24)
+                                        style: "jade-right-w-dec h-5 w-5 px-0 text-[11px] text-muted-foreground"
+                                    }
+                                    text "${.store.right_width}px" { style: "text-[10px] text-muted-foreground tabular-nums px-0.5" }
+                                    button (text: "+", variant: "ghost") {
+                                        onclick: .ActRightWidthStep(24)
+                                        style: "jade-right-w-inc h-5 w-5 px-0 text-[11px] text-muted-foreground"
+                                    }
+                                    button (text: "×", variant: "ghost") {
+                                        onclick: .ActRightClose
+                                        style: "jade-right-close h-5 w-5 px-0 text-[12px] text-muted-foreground"
+                                    }
+                                }
+                            }
+                        }
+                        // 右栏内容区
+                        col (style: "flex-1 min-h-0 overflow-y-auto flex flex-col") {
+                        // —— 文档大纲面板区（PLAN-053 T-01）——
+                        if .store.right_tab == "outline" {
                             OutlinePanel()
                             if .outline_error != "" {
-                                col (style: "px-3 py-2 gap-1.5 border-b border-border bg-amber-950/30") {
-                                    text "大纲解析失败：${.outline_error}" { style: "text-[11px] text-amber-300" }
+                                col (style: "px-3 py-2 gap-1.5 border-b border-border bg-amber-500/15 dark:bg-amber-950/30") {
+                                    text "大纲解析失败：${.outline_error}" { style: "text-[11px] text-amber-800 dark:text-amber-300" }
                                     button (text: "关闭大纲面板", variant: "ghost") {
                                         onclick: .ActOutline
                                         style: "h-6 px-2 text-[11px] text-muted-foreground self-start"
@@ -2966,7 +3328,7 @@ widget App {
                                             if .store.outline_active_id == r.id {
                                                 button (text: r.display_label, variant: "ghost") {
                                                     onclick: .OutlineJump(r.id)
-                                                    style: "jade-outline-item jade-outline-active flex-1 justify-start h-7 px-2 text-left text-[12px] font-medium rounded border-l-2 border-indigo-400 bg-indigo-500/20 text-indigo-300 truncate"
+                                                    style: "jade-outline-item jade-outline-active flex-1 justify-start h-7 px-2 text-left text-[12px] font-medium rounded border-l-2 border-indigo-500 bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 truncate"
                                                 }
                                             }
                                             if .store.outline_active_id != r.id {
@@ -2980,152 +3342,8 @@ widget App {
                                 }
                             }
                         }
-                        if .store.find_open {
-                            FindPanel()
-                            // 输入行：input + 检索钮（**PLAN-038 T-03 files
-                            // 模式退役**——快开用户面迁独立根弹层；本栏仅余
-                            // text 模式输入行——wanted/trash 纯清单无 input
-                            // 行/无触发钮，PLAN-008 三分支 + PLAN-016 trash
-                            // 第四模式）。
-                            if .store.find_mode == "text" {
-                            row (style: "items-center gap-1 px-2 py-1 shrink-0") {
-                                input {
-                                    value: .find_q
-                                    oninput: .FindEdit
-                                    onenter: .FindRun
-                                    placeholder: "输入查询词…"
-                                    style: "flex-1 h-7 px-2 text-[12px] border rounded bg-background"
-                                }
-                                button (text: "检索", variant: "ghost") {
-                                    onclick: .FindRun
-                                    style: "h-7 px-2 text-[12px] shrink-0"
-                                }
-                            }
-                            }
-                            // **PLAN-038 T-03**：files 模式用户面整体退役
-                            //（快开迁独立根弹层——目录状态门/最近段/行集
-                            // 随迁；files_rows 模型字段与 FindEdit files
-                            // 分支同步退役，text 行显示名仍查表名称目录）。
-                            // text 模式（PLAN-033 门化渲染）：错误横幅
-                            //（find_err + 重试钮——失败不渲染成"无结果"，
-                            // 既有行集保留）+ 过期横幅（find_stale——磁盘
-                            // 变化后旧结果提示重新检索）+ 空态两形
-                            //（find_ran 区分——未运行提示/运行后无结果）+
-                            // 行集（检索浏览语义——行点击开档面板保持开）。
-                            // 行显示名 = 名称目录 dtitle 缺省 r.title（恒
-                            // stem——目录行缺失时身份可读）；path 次行同
-                            // files 面（同名消歧）。
-                            if .store.find_mode == "text" {
-                                if .find_err != "" {
-                                    row (style: "w-full items-center justify-between px-3") {
-                                        text .find_err { style: "text-[11px] text-destructive" }
-                                        button (text: "重试", variant: "text") {
-                                            onclick: .FindRun
-                                            style: "text-[11px] h-5 px-2 text-muted-foreground shrink-0"
-                                        }
-                                    }
-                                }
-                                if .find_err == "" {
-                                    if .find_stale {
-                                        row (style: "w-full items-center justify-between px-3") {
-                                            text "结果已过期——请重新检索" { style: "text-[11px] text-muted-foreground" }
-                                            button (text: "重新检索", variant: "text") {
-                                                onclick: .FindRun
-                                                style: "text-[11px] h-5 px-2 text-muted-foreground shrink-0"
-                                            }
-                                        }
-                                    }
-                                    if !.find_ran {
-                                        text "（输入查询词后检索）" { style: "text-[11px] text-muted-foreground px-3" }
-                                    }
-                                    if .find_ran {
-                                        if .find_rows.len() == 0 {
-                                            text "（无结果）" { style: "text-[11px] text-muted-foreground px-3" }
-                                        }
-                                        for r in .find_rows {
-                                            button (text: name_dtitle_of(.names, r.path, r.title), variant: "ghost") {
-                                                onclick: .FindPick(r.path)
-                                                style: "w-full justify-start px-3 h-6 text-left text-[12px]"
-                                            }
-                                            text r.path { style: "text-[10px] text-muted-foreground px-3" }
-                                        }
-                                    }
-                                }
-                            }
-                            // wanted 模式（PLAN-008）：纯清单零 input——
-                            // 悬空目标聚合行（label = `{target}（{n}）`）→
-                            // 行点击 `.CreateClick` 直连 PLAN-005 建页弹层
-                            //（预填 target——「发现→建页→消缺」闭环）；
-                            // 空态留根（消缺后达成）。
-                            if .store.find_mode == "wanted" {
-                                if .wanted_rows.len() == 0 {
-                                    text "（无悬空链接）" { style: "text-[11px] text-muted-foreground px-3" }
-                                }
-                                for r in .wanted_rows {
-                                    button (text: r.label, variant: "ghost") {
-                                        onclick: .CreateClick(r.target)
-                                        style: "w-full justify-start px-3 h-6 text-left text-[12px] text-muted-foreground"
-                                    }
-                                }
-                            }
-                            // trash 模式（PLAN-016；第四模式——wanted 无
-                            // input 形态同构）：标题行下方行集 + 空态 +
-                            // 底部「恢复全部」/「清空回收站」双钮。
-                            // **PLAN-019 扩**（SD-1901 front 半——016 §10.2
-                            // 「路径文本非点击面」裁决翻转）：行点击 =
-                            // 预览开档（`.OpenLink(entry)`——.trash 路径
-                            // read_wiki 直读[不入索引/dot 忽略不进树]，tab
-                            // 标题 = stem；可编辑口径——保存落回 .trash 原
-                            // 位，回收站档编辑无破坏面 SD-1901 注记）；
-                            // 恢复唯一触点仍 = 「恢复」钮。「恢复全部」=
-                            // front 逐条循环 restore（v0 条目量接受——back
-                            // 批量契约 §10.3 量级触发），完成 refetch 清单
-                            // + 末次三刷。
-                            if .store.find_mode == "trash" {
-                                if .trash_rows.len() == 0 {
-                                    text "（回收站为空）" { style: "text-[11px] text-muted-foreground px-3" }
-                                }
-                                for r in .trash_rows {
-                                    row (style: "w-full items-center justify-between") {
-                                        button (text: r.path, variant: "ghost") {
-                                            onclick: .OpenLink(r.path)
-                                            style: "flex-1 justify-start px-3 h-6 text-left text-[12px] text-muted-foreground truncate"
-                                        }
-                                        button (text: "恢复", variant: "text") {
-                                            onclick: .TrashRestore(r.path)
-                                            style: "text-[11px] h-5 px-2 text-muted-foreground shrink-0 mr-2"
-                                        }
-                                    }
-                                }
-                                row (style: "w-full items-center justify-between shrink-0 mx-3 mt-1") {
-                                    button (text: "恢复全部", variant: "text") {
-                                        onclick: .TrashRestoreAll
-                                        style: "text-[11px] h-6 px-2 text-muted-foreground"
-                                    }
-                                    button (text: "清空回收站", variant: "text") {
-                                        onclick: .TrashPurge
-                                        style: "text-[11px] h-6 px-2 text-muted-foreground"
-                                    }
-                                }
-                            }
-                            // orphans 模式（PLAN-020 T-01；第五模式——wanted/
-                            // trash 无 input 形态同构）：孤页行（path 文本
-                            // ——dtitle 显示期覆盖同族，fallback = path 身
-                            // 份可读）→ 行点击 OpenLink 开档；空态留根
-                            //（全连接语料态达成）。
-                            if .store.find_mode == "orphans" {
-                                if .orphan_rows.len() == 0 {
-                                    text "（无孤页）" { style: "text-[11px] text-muted-foreground px-3" }
-                                }
-                                for r in .orphan_rows {
-                                    button (text: dtitle_of(.titles, r.path, r.path), variant: "ghost") {
-                                        onclick: .OpenLink(r.path)
-                                        style: "w-full justify-start px-3 h-6 text-left text-[12px]"
-                                    }
-                                }
-                            }
-                        }
-                        if .store.backlinks_open {
+                        // —— 反链 / 出链 / 未链接提及面板区 ——
+                        if .store.right_tab == "backlinks" {
                             BacklinksPanel()
                             row (style: "h-6 items-center shrink-0 px-3") {
                                 text "反链" { style: "text-[11px] font-bold text-muted-foreground" }
@@ -3134,12 +3352,6 @@ widget App {
                                 text "（无反链）" { style: "text-[11px] text-muted-foreground px-3" }
                             }
                             for r in .bl_rows {
-                                // 行文本 = 显示名覆盖（PLAN-014 T-03——SD-1301
-                                // §10.1 留口兑现：dtitle_of fallback =
-                                // source_path 身份可读，无 title 档显示 stem
-                                // [back dtitle 缺省=stem 装配定值——回落仅
-                                // stale 面]；显示域覆盖，身份域 path 零扰动
-                                // ——onclick 恒 source_path）。
                                 button (text: dtitle_of(.titles, r.source_path, r.source_path), variant: "ghost") {
                                     onclick: .OpenLink(r.source_path)
                                     style: "w-full justify-start px-3 h-6 text-left text-[12px]"
@@ -3158,9 +3370,6 @@ widget App {
                                         style: "w-full justify-start px-3 h-6 text-left text-[12px]"
                                     }
                                 }
-                                // 悬空行 button 化（PLAN-005）——建页入口
-                                //（旧「非点击文本」形态随本切片退役；确认
-                                // 弹层误触防线，§2.3）。
                                 if !r.exists {
                                     button (text: "${r.target}（悬空）", variant: "ghost") {
                                         onclick: .CreateClick(r.target)
@@ -3168,13 +3377,6 @@ widget App {
                                     }
                                 }
                             }
-                            // —— 未链接提及段（PLAN-009；SD-901 mentions
-                            // 半——反链面板第三段，Obsidian 反链面板同款
-                            // 段落）：标题行 + 空态 + 行集两行留根（button
-                            // path + text snippet 次行——非单钮双段插值，
-                            // §5.2）；行点击 OpenLink 开档。数据 =
-                            // .mention_rows（MentionsRefreshOf 共享口守卫
-                            // fetch——面板关零 POST）。----
                             row (style: "h-6 items-center shrink-0 px-3") {
                                 text "未链接提及" { style: "text-[11px] font-bold text-muted-foreground" }
                             }
@@ -3183,10 +3385,6 @@ widget App {
                             }
                             for r in .mention_rows {
                                 row (style: "w-full items-center justify-between") {
-                                    // 行文本 = 显示名覆盖（PLAN-014 T-03——
-                                    // 提及行 path 首行同化反链行口径；无
-                                    // title 档显示 stem[back 缺省装配定值]；
-                                    // onclick 恒 path 身份域）。
                                     button (text: dtitle_of(.titles, r.path, r.path), variant: "ghost") {
                                         onclick: .OpenLink(r.path)
                                         style: "flex-1 justify-start px-3 h-6 text-left text-[12px]"
@@ -3199,35 +3397,12 @@ widget App {
                                 text r.snippet { style: "text-[11px] text-muted-foreground px-3" }
                             }
                         }
-                        // —— 标签面板区（PLAN-008）：tag 行（label 派生期
-                        // 拼接 `{tag} · {n}`——双段插值 avoidance）→ 单选
-                        // 手风琴展开页行 → OpenLink 导航；空态留根。----
-                        if .store.tags_open {
-                            TagsPanel()
-                            if .tags_rows.len() == 0 {
-                                text "（无标签）" { style: "text-[11px] text-muted-foreground px-3" }
-                            }
-                            for r in .tags_rows {
-                                button (text: r.label, variant: "ghost") {
-                                    onclick: .TagToggle(r.tag)
-                                    style: "w-full justify-start px-3 h-6 text-left text-[12px]"
-                                }
-                                if .tag_expanded == r.tag {
-                                    for p in r.paths {
-                                        button (text: p, variant: "ghost") {
-                                            onclick: .OpenLink(p)
-                                            style: "w-full justify-start px-3 h-6 text-left text-[12px]"
-                                        }
-                                    }
-                                }
-                            }
-                        }
                         // —— 本地版本历史面板区（PLAN-055 T-02）——
-                        if .store.history_open {
+                        if .store.right_tab == "history" {
                             HistoryPanel()
                             if !.store.history_enabled {
                                 text "本地版本历史已关闭（不影响保存与草稿恢复）" {
-                                    style: "text-[11px] text-amber-400 px-3 py-2"
+                                    style: "text-[11px] text-amber-600 dark:text-amber-400 px-3 py-2"
                                 }
                             }
                             if .history_rows.len() == 0 {
@@ -3245,13 +3420,13 @@ widget App {
                                             }
                                             if r.corrupt {
                                                 text "损坏诊断" {
-                                                    style: "text-[10px] px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300 shrink-0"
+                                                    style: "text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0"
                                                 }
                                             }
                                             if !r.corrupt {
                                                 if .store.history_selected_id == r.id {
                                                     text "对比中" {
-                                                        style: "text-[10px] px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-300 shrink-0"
+                                                        style: "text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-700 dark:text-sky-300 shrink-0"
                                                     }
                                                 }
                                             }
@@ -3260,7 +3435,7 @@ widget App {
                                             text r.path { style: "text-[10px] text-muted-foreground px-1.5 truncate" }
                                         }
                                         if r.corrupt {
-                                            text r.reason { style: "text-[10px] text-amber-400 px-1.5" }
+                                            text r.reason { style: "text-[10px] text-amber-600 dark:text-amber-400 px-1.5" }
                                         }
                                     }
                                 }
@@ -3274,6 +3449,7 @@ widget App {
                                     style: "text-[11px] h-5 px-1.5 text-muted-foreground shrink-0"
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -4145,7 +4321,9 @@ widget App {
                 }
             }
 
-            StatusBar()
+            if !.store.focus_mode {
+                StatusBar()
+            }
         }
     }
 
@@ -4167,6 +4345,8 @@ widget App {
             if sa {
                 store.SetStandalone(true)
             }
+            // PLAN-056：读取独立布局偏好（单文件启动保持左侧工作区收起；损坏/越界安全回退默认）。
+            store.LayoutPrefsLoad()
             var startup_raw str = ""
             try {
                 startup_raw = startup_open().wait
@@ -4229,6 +4409,19 @@ widget App {
                 }
                 if .store.tags_open {
                     .TagsRefresh()
+                }
+                if .store.left_open && .store.left_tab == "trash" {
+                    var trows List = []
+                    try {
+                        trows = json.to_value(trash_list().wait)
+                    } catch (et) {}
+                    .trash_rows = trows
+                }
+                if .store.history_open {
+                    .HistoryRefresh()
+                }
+                if .store.outline_open {
+                    .OutlineRefresh()
                 }
             } else {
                 .status = "standalone"
@@ -6219,6 +6412,19 @@ widget App {
                 if .store.tags_open {
                     .TagsRefresh()
                 }
+                if .store.left_open && .store.left_tab == "trash" {
+                    var trows List = []
+                    try {
+                        trows = json.to_value(trash_list().wait)
+                    } catch (et) {}
+                    .trash_rows = trows
+                }
+                if .store.history_open {
+                    .HistoryRefresh()
+                }
+                if .store.outline_open {
+                    .OutlineRefresh()
+                }
                 .NamesInvalidate()
             }
             if .store.history_open {
@@ -8021,6 +8227,104 @@ widget App {
             .anc_amb_rows = []
             code_editor_cancel_anchor_reveal()
             console_log("anchor-amb-cancelled")
+        }
+
+        // ---- PLAN-056: 三栏写作工作区、专注模式、窄窗抽屉、主题切换与布局重置 ----
+
+        .ActLeftToggle -> {
+            store.LeftSidebarToggle()
+            if .store.left_open || .store.narrow_drawer == "left" {
+                if .store.left_tab == "tags" {
+                    .TagsRefresh()
+                } else if .store.left_tab == "search" {
+                    .NamesRefresh()
+                } else if .store.left_tab == "trash" {
+                    var rows List = []
+                    try {
+                        rows = json.to_value(trash_list().wait)
+                    } catch (e) {}
+                    .trash_rows = rows
+                }
+            }
+        }
+
+        .ActLeftClose -> {
+            store.LeftSidebarClose()
+        }
+
+        .ActLeftTab(tab str) -> {
+            store.LeftTabSelect(tab)
+            if tab == "tags" {
+                .TagsRefresh()
+            } else if tab == "search" {
+                .NamesRefresh()
+            } else if tab == "trash" {
+                var rows List = []
+                try {
+                    rows = json.to_value(trash_list().wait)
+                } catch (e) {}
+                .trash_rows = rows
+            } else if tab == "files" && !.store.standalone_mode && .ft_nodes.len() == 0 {
+                .TreeRefresh()
+            }
+        }
+
+        .ActLeftWidthStep(delta int) -> {
+            store.LayoutWidthStep("left", delta)
+        }
+
+        .ActRightToggle -> {
+            store.RightSidebarToggle()
+            if .store.right_open || .store.narrow_drawer == "right" {
+                if .store.right_tab == "outline" {
+                    .OutlineRefresh()
+                } else if .store.right_tab == "backlinks" {
+                    .LinksRefreshOf(.store.active_path)
+                    .MentionsRefreshOf(.store.active_path)
+                } else if .store.right_tab == "history" {
+                    .HistoryRefresh()
+                }
+            }
+        }
+
+        .ActRightClose -> {
+            store.RightSidebarClose()
+        }
+
+        .ActRightTab(tab str) -> {
+            store.RightTabSelect(tab)
+            if tab == "outline" {
+                .OutlineRefresh()
+            } else if tab == "backlinks" {
+                .LinksRefreshOf(.store.active_path)
+                .MentionsRefreshOf(.store.active_path)
+            } else if tab == "history" {
+                .HistoryRefresh()
+            }
+        }
+
+        .ActRightWidthStep(delta int) -> {
+            store.LayoutWidthStep("right", delta)
+        }
+
+        .ActFocusToggle -> {
+            store.FocusModeToggle()
+        }
+
+        .ActFocusExit -> {
+            store.FocusModeSet(false)
+        }
+
+        .ActNarrowDrawerClose -> {
+            store.NarrowDrawerClose()
+        }
+
+        .ActLayoutReset -> {
+            store.LayoutReset()
+        }
+
+        .ActToggleTheme -> {
+            .dark_mode = !.dark_mode
         }
     }
 }

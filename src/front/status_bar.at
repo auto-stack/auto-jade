@@ -67,10 +67,16 @@ widget StatusBar {
                 if .store.ws_warn != "" {
                     text .store.ws_warn { style: "text-[11px] text-amber-400" }
                 }
+                if .store.draft_error_msg != "" {
+                    text .store.draft_error_msg { style: "text-[11px] text-destructive font-medium" }
+                }
+                if .store.layout_pref_diag != "" {
+                    text .store.layout_pref_diag { style: "text-[11px] text-amber-500 dark:text-amber-400" }
+                }
                 // 待恢复草稿入口提示（PLAN-031 T-04；非模态——视图菜单
                 // 「待恢复草稿」开面板；关闭面板后条数同刷）。
                 if .store.recover_hint > 0 {
-                    text "待恢复草稿（视图菜单查看）" { style: "text-[11px] text-amber-400" }
+                    text "待恢复草稿（视图菜单查看）" { style: "text-[11px] text-amber-500 dark:text-amber-400" }
                 }
                 // 正文内链导航提示（PLAN-036 T-03；独立分域不占 save_note
                 // ——错误/锚点说明不覆盖保存与草稿注记，§5.3；迟到拒绝零
