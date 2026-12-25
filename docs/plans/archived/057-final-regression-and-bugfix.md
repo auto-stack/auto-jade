@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-057
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 集中收尾、缺陷修复、完整回归与默认关联决策
 author: [codex]
 created_at: 2026-12-22T08:14:58Z
-updated_at: 2026-12-25T09:15:00Z
+updated_at: 2026-12-25T17:18:00Z
 plan_revision: 2
-current_step: 6
+current_step: 7
 total_steps: 7
 depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -42,13 +43,13 @@ touched_goals:
 
 ## 3. 技术栈
 
-041 选择器的最终模式、原生窗口、Vue/Playwright、文件与故障夹具、系统集成和性能基准。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+041 选择器的最终模式、原生窗口、Vue/Playwright、文件与故障夹具、系统集成和性能基准。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../../ARCHITECTURE.md#default-editor-design)核对。
 
 ## 4. 需求分析与背景调查
 
 历史 `scripts/gate.mjs` 和 `tests/vm_matrix.mjs` 依赖旧 VM，`tests/ace_acceptance.py` 含 Windows 前提且直接发 Edit，历史全绿不能说明当前真键或磁盘行为。
 
-覆盖本产品原有完整功能套件和本路线新增能力，包括参与的上游编辑器与桌面服务。外部处理器和实际平台分别签署，不把无关项目或独立发布流程并入本案。2026-12-25 实勘：`auto` CLI 位于 `/home/zpm/autostack/auto-man/target/debug/auto`，`auto-ui-tool` 位于 `/home/zpm/autostack/auto-ui/target/debug/auto-ui-tool`；T-03 要求至少 5 位真实作者连续 10 个工作日自愿试用，严禁伪造模拟试用记录（若外部人类试用尚未完成，最终报告须如实保留人工试用门禁为待外部签署）。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-057)及[release-readiness](../specs/release-readiness.md)。已获用户授权按依赖顺序实施与交付。
+覆盖本产品原有完整功能套件和本路线新增能力，包括参与的上游编辑器与桌面服务。外部处理器和实际平台分别签署，不把无关项目或独立发布流程并入本案。2026-12-25 实勘：`auto` CLI 位于 `/home/zpm/autostack/auto-man/target/debug/auto`，`auto-ui-tool` 位于 `/home/zpm/autostack/auto-ui/target/debug/auto-ui-tool`；T-03 要求至少 5 位真实作者连续 10 个工作日自愿试用，严禁伪造模拟试用记录（若外部人类试用尚未完成，最终报告须如实保留人工试用门禁为待外部签署）。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-057)及[release-readiness](../../specs/release-readiness.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
 
@@ -149,11 +150,12 @@ T-04 拟生成本地清单 `e2e/.runtime/default-editor/057/candidate.json`，�
 - [x] T-04（work · 依赖 T-03 · V-04/AC-04）auto-jade 交付 `tests/default-editor/057/freeze-candidate.mjs`，冻结四仓及 `auto-os`/`auto-explorer` 提交、10 项构建工件 SHA-256 与 `.md`/`.ad` 独立回退基线至 `e2e/.runtime/default-editor/057/candidate.json`，静态核验负例拒绝与零窗口通过。
 - [x] T-05（work · 依赖 T-04 · V-05/AC-05）在同一冻结候选上完成 `--final 057` 唯一完整无头回归（74/74 实跑通过、0 失败、35 项桌面真机诚实跳过、共 14,735 项断言/单测通过），在 `docs/analysis/default-editor-final-report.md` 与 `docs/specs/release-readiness.md` §9 中逐项诚实签署 `暂缓默认切换（保留现有关联；可开放隔离副本自选试用）` 并附分格式独立回退手册。
 - [x] T-06（review · 依赖 T-05 · AC-06）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-07（merge · 依赖 T-06 · AC-07）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-07（merge · 依赖 T-06 · AC-07）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · PLAN-057 r2 · `scope: final` · `outcome: pass` · `next: merge`（T-07）。详见 [PLAN-057-review.md](../reviews/PLAN-057-review.md)。
+- 2026-12-25 · `stage: merge` · PLAN-057 r2 · `outcome: delivered` · `status: archived` · `current_step: 7` · `total_steps: 7`。受审提交与默认分支最新基线严格快进一致，已 fast-forward 合入 `auto-ui master` `14f3b636` 与 `auto-jade main` `42b86be`（`auto-down` `99b994b` 与 `auto-lang` `b10a78911f` 零改动）；同步收口遗留后台进程 `pid=4007067`；最终回归报告 [default-editor-final-report.md](../../analysis/default-editor-final-report.md)、规范增量 SD-01（`docs/specs/release-readiness.md` §9）、`docs/ARCHITECTURE.md` 与路线表已同步更新；计划归档至 `docs/plans/archived/057-final-regression-and-bugfix.md`，`.wt/jade-057` 与临时产物已清理。评审报告见 [PLAN-057-review.md](../../reviews/PLAN-057-review.md)。**外部放行门禁如实保留**：T-03（5 位真实作者 × 连续 10 个工作日自愿试用）与 35 项 `--desktop-only` 物理桌面/Wayland/Windows 项仍为待外部签署门禁，所有平台 × 格式（`.md`/`.ad`）× 模式保持「暂缓默认切换 / 保留原默认程序（可开放隔离副本自选试用）」。
+- 2026-12-25 · `stage: review` · PLAN-057 r2 · `scope: final` · `outcome: pass` · `next: merge`（T-07）。详见 [PLAN-057-review.md](../../reviews/PLAN-057-review.md)。
   - 受审基线：`auto-jade` `36c856f`（含代码冻结 `ca06812`，基点 `9d57a8d`）、`auto-ui` `14f3b636`（基点 `9f801b1e`）、`auto-down` `99b994b`（0 提交干净）、`auto-lang` `b10a78911f`（0 提交干净）；`artifact_fingerprint = ff660993c3b94e587f9150a2debbdf439866934940677bb19d28c6eec4ddaaec`，`final-run.json` 精确绑定 `36c856f` 单候选指纹 `ffb777a59f30692346076805f38e7a79cce2a6b555a36a409f6dd411f6f6247d`（74/109 实跑全绿、0 失败、35 项桌面跳过、14,735 断言/单测、零跨版本拼凑）。
   - 独立实测：`--plan 057` 3/3 PASS（50/50 断言，`wallMs` 324/792/5 ms 均 ≤10 s）；`--final 057 --list` 零窗口/零子进程（519 ms）；12/12 独立对抗篡改探针全过；全部 6 项真实产品回归修复（`DEF-057-03/04/05/06/10/12`）经源码审读及 `--plan 044`/`050`/`051` + `043/045/047` 定向复跑实证通过，6 项测试/上游漂移未弱化原断言意图；SD-01（`release-readiness.md` §9）一致，`e2e/.runtime/` 未入库，legacy `specs.json` 零写入。
   - 诚实外部放行门禁：T-03 5 位真实作者 × 10 工作日自愿试用（零伪造）与 35 项 `--desktop-only` 物理桌面/Wayland/Windows 项仍为开放外部放行门禁，故 AC-05 全部平台 × 格式（`.md`/`.ad`）× 模式诚实维持 `暂缓默认切换 / 保留现有关联`；非阻断观察 O-1（work 遗留 `pid=4007067` 监听 `9519`）与 O-2 移交 T-07 merge 知悉。
@@ -162,9 +164,9 @@ T-04 拟生成本地清单 `e2e/.runtime/default-editor/057/candidate.json`，�
   - 单候选指纹：代码冻结 `fingerprint = a64d52a053a2595ebb8bcef4cc26da52044d3be86d9248924c17294cbdb1d60e`，不变量 `artifact_fingerprint = ff660993c3b94e587f9150a2debbdf439866934940677bb19d28c6eec4ddaaec`（最终文档提交后已重新冻结 `e2e/.runtime/default-editor/057/candidate.json` 并再次整套跑通 `/home/zpm/autostack/plan-artifacts/plan-057/final-run.json`）。
   - 同候选完整回归实测：74/109 实跑、74 通过、0 失败、35 跳过（`--desktop-only` 物理桌面项）；含 `041`–`056` 66/66 无头用例（11,924 断言）、上游 7/7 套件（2,772 单测：`auto-down` 1,026+2+21、`auto-ui` 1,230+247、`auto-lang` 104+142）、`rollback-050-md-ad` 39/39 断言，以及 `editor-check.mjs --plan 057` 3/3 门禁用例（每项 `wallMs <= 10000 ms`）。
   - 缺陷闭环：登记并关闭 `DEF-057-01`..`DEF-057-12`（含 6 项真实产品回归：`versioned_save` 清理提示覆盖、`SaveAsPreview` 另存劫持、`lifecycle` 写 `walk_count.txt`、`OutlineRefresh` 1 MiB 卡死、`DraftForceDrain`/`SaveSeq` 并发双发草稿、`SaveSeq` 漏判 `.active_ro` 非 UTF-8 写门）。
-  - 诚实边界与放行结论：未伪造 T-03 5 位真实作者 × 10 工作日试用，未冒充物理桌面/Wayland/Windows 真机 `--desktop-only` 验证；全部平台 × 格式（`.md`/`.ad`）× 模式均签署 `暂缓默认切换（保留现有关联；可开放隔离副本自选试用）`，详见 [default-editor-final-report.md](../analysis/default-editor-final-report.md) 与 [release-readiness.md §9](../specs/release-readiness.md#9-完整回归候选冻结缺陷闭环与分格式默认关联门禁plan-057--sd-01)。
+  - 诚实边界与放行结论：未伪造 T-03 5 位真实作者 × 10 工作日试用，未冒充物理桌面/Wayland/Windows 真机 `--desktop-only` 验证；全部平台 × 格式（`.md`/`.ad`）× 模式均签署 `暂缓默认切换（保留现有关联；可开放隔离副本自选试用）`，详见 [default-editor-final-report.md](../../analysis/default-editor-final-report.md) 与 [release-readiness.md §9](../../specs/release-readiness.md#9-完整回归候选冻结缺陷闭环与分格式默认关联门禁plan-057--sd-01)。
 - 2026-12-25 · `stage: new` · PLAN-057 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，明确 `depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]`（Wave 5），确认无新增界面布局无需设计图，重申真实作者试用不可模拟替代。
-- 2026-12-22 · `stage: new` · PLAN-057 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [056](archived/056-writing-workspace-layout.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 2026-12-22 · `stage: new` · PLAN-057 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [056](056-writing-workspace-layout.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 

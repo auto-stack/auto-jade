@@ -2,9 +2,9 @@
 
 2026-12-22 · [可用性评估](2026-12-22-default-editor-readiness.md) · [设计与兼容边界](../ARCHITECTURE.md#default-editor-design)
 
-**044 已归档交付（[044 归档档](../plans/archived/044-versioned-atomic-save.md)）；[046 双格式工作区](../plans/archived/046-dual-format-workspace.md) 已归档交付（2026-12-25，含原生预览链接点击），[045 标签竞态与草稿恢复](../plans/archived/045-tab-save-and-draft-recovery.md) 已归档交付（2026-12-25，auto-ui `313ec2cb` 同步并入：原生窗口关闭请求先交应用），[047 安全改名、移动、回收和改链](../plans/archived/047-safe-workspace-mutations.md) 已归档交付（2026-12-25）。** 2026-12-25 047 合入后：17 份计划中 041–047 已交付归档，048–057 共 10 份仍为 `drafting`。P0 七项全部交付。原生 AV 和 Vue 已支持源码编辑、只读预览、版本化保存与双格式工作区；并发打开去重、按已保存修订结算草稿、库外草稿与真实关窗提示已交付；改名/移动/回收随改链接、过期方案零写、中断后可恢复已交付。保留现有默认程序。保留现有默认程序。
+**全系列 041–057 共 17 份计划已全部交付归档（2026-12-25）**，完整回归报告见 [default-editor-final-report.md](default-editor-final-report.md)。单候选自动化无头回归 74/74 全绿（14,735 断言/单测，0 失败）；因 T-03 5 位真实作者 × 10 工作日自愿试用与 35 项 `--desktop-only` 物理桌面/Wayland/Windows 项仍待外部签署，所有平台 × 格式（`.md`/`.ad`）× 模式目前诚实维持「暂缓默认切换 / 保留现有关联（开放隔离副本自选试用）」。
 
-**全系列共用一条测试规则。** 开发、审核前、合并前只测本计划新增或修复的能力。完整功能测试套件统一放到 [057 的 T-05](../plans/057-final-regression-and-bugfix.md#final-suite)。审核与合并核对同一候选的证据，不另开全量测试窗口。
+**全系列共用一条测试规则。** 开发、审核前、合并前只测本计划新增或修复的能力。完整功能测试套件统一放到 [057 的 T-05](../plans/archived/057-final-regression-and-bugfix.md#final-suite)。审核与合并核对同一候选的证据，不另开全量测试窗口。
 
 ## 一、四仓各交付什么
 
@@ -89,7 +89,7 @@
 
 | 计划 | 波次 / 前置 | 牵头仓 | 交付判据 |
 | --- | --- | --- | --- |
-| <a id="plan-057"></a>[057 集中收尾、缺陷修复、完整回归与默认关联决策](../plans/057-final-regression-and-bugfix.md) | Wave 5 · 051、052、054、056 | auto-jade | 一份冻结候选、一套可追溯的完整结果，以及按平台和格式分别签署的采用或暂缓建议。 |
+| <a id="plan-057"></a>[057 集中收尾、缺陷修复、完整回归与默认关联决策](../plans/archived/057-final-regression-and-bugfix.md) | Wave 5 · 已归档交付 7/7（2026-12-25，[评审](../reviews/PLAN-057-review.md) pass；[报告](default-editor-final-report.md)；T-03 人工试用与真机门禁如实留待外部签署） | auto-jade | 一份冻结候选、一套可追溯的完整结果，以及按平台和格式分别签署的采用或暂缓建议。 |
 
 | 057 的阶段 | 本阶段允许的验证 | 结束条件 |
 | --- | --- | --- |
