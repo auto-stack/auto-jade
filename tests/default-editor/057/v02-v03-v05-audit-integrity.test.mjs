@@ -123,9 +123,9 @@ if (fs.existsSync(candPath)) {
       `got ${finalRun.candidate_fingerprint} want ${cand.fingerprint}`,
     )
     check(
-      finalRun.totals && finalRun.totals.failed === 0 && finalRun.totals.executed > 0,
+      finalRun.summary && finalRun.summary.total_failed === 0 && finalRun.summary.total_executed > 0,
       'final-run.json records >0 executed items and 0 failures',
-      JSON.stringify(finalRun.totals),
+      JSON.stringify(finalRun.summary),
     )
   }
 } else {

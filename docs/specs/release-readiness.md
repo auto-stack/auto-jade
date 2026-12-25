@@ -246,3 +246,31 @@ auto-down 引擎包），不承诺独立安装包或单独静态 dist 可运行�
      100 KiB 500 次输入 P95 `23.0 ms`、1 MiB 打开 `503.7 ms` / 输入 P95 `148.9 ms` / 后端峰值 RSS `31.29 MiB`。
    - **未覆盖项（保留限制，不混算）**：物理原生桌面（AV/Iced）显示呈现时钟（VSync/SwapBuffers 真实帧呈现）
      需在带物理显示会话的真机上经 `--desktop-only` 单独测报，不与无头浏览器代理帧时钟混算。
+
+## 9. 完整回归、候选冻结、缺陷闭环与分格式默认关联门禁（PLAN-057 · SD-01）
+
+> 状态：**已实现（T-01..T-05 自动化收尾就绪；T-03 外部真实作者 5×10 试用与真机 `--desktop-only` 待外部签署）**。
+> 权威实现：`scripts/editor-check.mjs`（受限 `--final 057 --candidate <path>` 模式）、
+> `tests/default-editor/057/{inventory.json,freeze-candidate.mjs,cases.json,*.test.mjs}`、
+> 最终决策报告 `docs/analysis/default-editor-final-report.md`。
+
+1. **受限最终模式与普通计划模式严格隔离（AC-01 / V-01）**：
+   - 普通计划定向模式 `node scripts/editor-check.mjs --plan NNN` **严禁**自动进入最终全套模式，且拒绝携带 `--final`、`--candidate` 或 `--report`。
+   - 最终全套回归仅允许通过显式受限入口触发：
+     `node scripts/editor-check.mjs --final 057 --candidate <candidate.json> [--list] [--desktop-only] [--report <out.json>]`。
+   - 启动任何子进程或窗口之前，必须静态强校验：
+     1) `inventory.json` 完整覆盖全部 6 个历史锚点（`scripts/gate.mjs`、`tests/vm_matrix.mjs`、`tests/ace_acceptance.py`、`tests/bench_release_150.mjs`、`tests/draft_recovery_matrix.mjs`、`tests/test_061_theme.py`）、全部实存 `tests/probe_*.mjs` 与 `e2e/*.spec.ts`，逐项注明 `runnable` / `migrated` / `retired-vm` 及替代计划；
+     2) 覆盖全部 16 个计划 `041`–`056` 的每个 `cases.json` 用例且无重复 ID、无遗漏、选择集非空；
+     3) 覆盖三上游（`auto-down` TS+Rust、`auto-ui` compiler+runtime 编辑域、`auto-lang` `a2r-std`+`auto-host-runtime`）及 `.md`/`.ad` 独立回退探针。
+   - `--final 057 --candidate <path> --list` 必须零子进程、零窗口完成全部静态校验并打印计划执行清单。
+2. **单候选冻结与逐后缀回退前置门（AC-04 / V-04）**：
+   - 冻结脚本 `tests/default-editor/057/freeze-candidate.mjs` 将四仓（`auto-jade`、`auto-ui`、`auto-down`、`auto-lang`）与外部参照仓（`auto-os`、`auto-explorer`）提交、工具链版本、10 项构建工件 SHA-256 及 `.md`/`.ad` 各自原处理器与回退命令写入 `e2e/.runtime/default-editor/057/candidate.json`（不入库）。
+   - `--final 057` 启动前必须校验：① 候选规范指纹自洽；② 实存四仓 git HEAD 与清单一致；③ 全部构建工件实时 SHA-256 无篡改；④ `.md` 与 `.ad` 双后缀均具备明确的 `original_handler`（含显式 `"none"`）及独立回退命令。任一缺失或篡改立即 exit 2 拒绝。
+   - 遵照 §2.4 不自引用循环摘要原则，入库收尾报告同时记录代码冻结指纹（`fingerprint`）与对纯文档提交不变的产物指纹（`artifact_fingerprint`），而运行时 `final-run.json` 必须精确绑定当前 `candidate.json` 的 `fingerprint`。
+3. **跨计划缺陷闭环契约（AC-02 / V-02）**：
+   - 最终窗口发现的任何缺陷（含真实产品回归与测试/环境漂移）均须按 `DEF-057-NN` 编号入账，登记来源 AC、最小复现输入、修前实测与预期、责任仓、修复提交、永久回归用例及同候选复验结果。
+   - 代码或构建产物发生变化后，必须重新冻结候选并整套重跑，严禁拼凑不同候选的绿色片段。
+4. **真实作者试用诚实门与分格式默认关联签署（AC-03 / AC-05）**：
+   - 至少 5 位真实作者连续 10 个工作日自愿试用（覆盖 `.md` 项目与 `.ad` 库，使用隔离副本不改真实默认关联）为硬性外部人工门禁，**严禁**用自动脚本、回放循环或模拟日志替代。
+   - 放行结论按 `平台 × 轨道（Vue / Native AV） × 格式（.md / .ad） × 模式（源码 / 富文本）` 逐行独立签署。任一必需项（单候选无头全套、对应平台 `--desktop-only` 真机项、T-03 5×10 真实作者试用、零未关闭共享/阻断缺陷、双后缀实机回退）未满足时，必须诚实签署 `暂缓默认切换（保留现有关联；可开放隔离副本自选试用）` 并列明阻断项，禁止以暂缓冒充建议默认。
+   - 无论任何结论，均不自动修改用户真实系统文件关联、不自动打标签或发布。

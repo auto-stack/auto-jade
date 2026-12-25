@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-057
-status: drafting
+status: execution_done
 feature_name: 集中收尾、缺陷修复、完整回归与默认关联决策
 author: [codex]
 created_at: 2026-12-22T08:14:58Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T09:05:00Z
 plan_revision: 2
-current_step: 0
+current_step: 5
 total_steps: 7
 depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -84,11 +84,26 @@ T-01 从当前实际入口生成清单，以下命令仅供 T-05 核对。AutoJa
 
 | 缺陷号及来源 AC | 严重度和影响范围 | 复现输入与预期/实测 | 责任仓与修复版本 | 永久用例和复验结果 | 残余问题 |
 | --- | --- | --- | --- | --- | --- |
-| 待实测登记 | — | — | — | — | — |
+| `DEF-057-01` (AC-02 / 046) | P2 / 上游编译器金样本 | `test_a2vue_markdown` 缺 PLAN-046 新增 `:doc-links="false"` | `auto-ui` (`14f3b636`) | `upstream-autoui-compiler`：1,230/1,230 PASS | 无 |
+| `DEF-057-02` (AC-02 / 048,054) | P1 / 上游编辑域单测 | `core_external_dirty_roundtrip` 空缓冲剪切 panic 污染锁（连带 35+ 失败）；`renders_inline_image` 未适配外链拦截占位 | `auto-ui` (`14f3b636`) | `upstream-autoui-runtime-editor`：247/247 PASS | 非编辑器域既有失败单独披露 |
+| `DEF-057-03` (AC-02 / 044-AC-03) | P1 / **产品回归**（保存清理提示） | 临时文件清理失败时，PLAN-055 历史注记覆盖 `pf[2]` 的 `cleanup-failed:` 提示 | `auto-jade` (`ca06812`, `versioned_save.at`) | `044-v03-backend`：63/63 PASS | 无 |
+| `DEF-057-04` (AC-02 / 050-AC-02) | P0 / **产品回归**（另存弹窗劫持） | `SaveAsPreview` 仅判 `rows.len() > 0`，无相对资源的 `"S\|ok\|0"` 产生 1 状态行导致每次另存均被空弹窗劫持 | `auto-jade` (`ca06812`, `editor_store.at`) | `050-v02-vue`：19/19 PASS；`050-v02-save-as-store`：53/53 PASS | 无 |
+| `DEF-057-05` (AC-02 / 047-AC-02) | P1 / **产品回归**（只读操作写盘） | `collect_documents()` 写 `walk_count.txt`，致使 `lc_plan`/被拒 `lc_commit` 违反零写盘（6 断言失败） | `auto-jade` (`ca06812`, `wsys.at`, `lifecycle.at`) | `047-v02-backend`：82/82 PASS | 无 |
+| `DEF-057-06` (AC-02 / 051-AC-02) | P0 / **产品性能回归**（1 MiB 卡死） | 大纲关闭时仍同步全量解析大纲，1 MiB 打开/输入卡死 >60s | `auto-jade` (`ca06812`, `app.at`, `regen-vue.mjs`) | `051-v02-typing-and-1mib`：26/26 PASS（~9s） | 无 |
+| `DEF-057-07` (AC-02 / 043–051) | P2 / 无头测试垫片漂移 | `043/044/045/050/051` 缺 PLAN-049/053 新增 `code_editor_*` 及 `read_source_versioned` 桩 | `auto-jade` (`ca06812`) | `043/044/045/050/051` 全部 store 用例 PASS | 无 |
+| `DEF-057-08` (AC-02 / 043–053) | P2 / Vue 选择器与后继契约漂移 | PLAN-052/053/056 更新侧栏类名、三模式切换、锚点提示及只读态复制/全选 | `auto-jade` (`ca06812`) | `043`–`053` 全部 Vue 用例 PASS | 无 |
+| `DEF-057-09` (AC-02 / 043,050,053,056) | P2 / 工作树与二进制路径漂移 | 硬编码后端文件名、`../auto-os` 路径及未扫预编译 `auto-ui-runtime` 测试二进制 | `auto-jade` (`ca06812`) | `043-v02-backend`/`050-v03`/`053-v01`/`056-v04` PASS | 无 |
+| `DEF-057-10` (AC-02 / 045-AC-02) | P1 / **产品并发回归**（双发草稿） | `.DraftForceDrain` 与 `SaveSeq` 未判 `draft_state != "sending"`，并发双发 `draft_checkpoint` 遗留孤儿草稿 | `auto-jade` (`ca06812`, `editor_store.at`) | `045-v02-store`：68/68 PASS | 无 |
+| `DEF-057-11` (AC-02 / 046–053) | P2 / 测试数据目录隔离 | `046`–`053` 会话未隔离 `AUTO_JADE_DATA_DIR`，布局偏好串写污染后续用例 | `auto-jade` (`ca06812`) | `046`–`053` 全组零宿主机污染 PASS | 无 |
+| `DEF-057-12` (AC-02 / 043-AC-02) | P1 / **产品安全修复**（非 UTF-8 写门） | `SaveSeq` 漏判 `.active_ro != ""`，不可解码文件未在 Store 门拒绝写入并计 `writes_refused` | `auto-jade` (`ca06812`, `editor_store.at`) | `043-v02-store`：76/76 PASS | 无 |
 
 | 平台、格式与编辑模式 | 同候选实跑/应跑 | 阻断问题 | 试用记录 | 原处理器及回退结果 | 放行建议 |
 | --- | --- | --- | --- | --- | --- |
-| 按实际支持组合逐行填写 | 待验 | 待核 | 待验 | 待验 | 保留现有关联 |
+| Linux X11 · Vue · `.md`（源码 / 富文本） | 74/109（66/66 无头 + 7/7 上游 + 1/1 回退；35 桌面跳过） | T-03 5×10 真实作者试用 PENDING；`--desktop-only` 35 项未测 | 待外部 5 位作者执行（零伪造） | 原 `none`；隔离 XDG 逐后缀回退 39/39 PASS | 暂缓默认切换（保留现有关联；可开放隔离副本自选试用） |
+| Linux X11 · Vue · `.ad`（源码 / 富文本） | 同上 | 同上 | 待外部 5 位作者执行（零伪造） | 原 `none`；隔离 XDG 逐后缀回退 39/39 PASS | 暂缓默认切换（保留现有关联；可开放隔离副本自选试用） |
+| Linux X11 · Native AV · `.md` / `.ad`（源码 / 富文本） | Native 单测全绿；23 项 AV 桌面跳过 | 物理 X11 桌面 `--desktop-only` 未测；T-03 试用 PENDING | 待外部 5 位作者执行（零伪造） | 隔离 XDG 回退 PASS；物理双击未测 | 暂缓默认切换（保留现有关联；可开放隔离副本自选试用） |
+| Linux Wayland · Vue / Native AV · `.md` / `.ad` | 0 项 Wayland 真机实跑 | 无物理 Wayland 会话；T-03 试用 PENDING | 待外部执行 | 未在 Wayland 真机验证 | 暂缓默认切换（保留现有关联；可开放隔离副本自选试用） |
+| Windows · Vue / Native AV · `.md` / `.ad` | 0 项 Windows 真机实跑 | 无 Windows 真机环境；T-03 试用 PENDING | 待外部执行 | 保留原关联，未动注册表 | 暂缓默认切换（保留现有关联；可开放隔离副本自选试用） |
 
 ### 规范增量
 
@@ -128,16 +143,22 @@ T-04 拟生成本地清单 `e2e/.runtime/default-editor/057/candidate.json`，�
 
 拟用分支 `plan-057-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-057/<repo>`（Wave 5，待 048–056 全部合入后执行）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `scripts/editor-check.mjs` 新增受限最终模式和拟建 `tests/default-editor/057/` 总清单，四仓对账旧断言并验证拒绝条件。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）四仓按 §5 建立缺陷账，修复已知问题并为每项提交最小复验和正常对照。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 汇总自愿试用记录，四仓处理新增缺陷并核对受影响的试用证据。
-- [ ] T-04（work · 依赖 T-03 · V-04/AC-04）auto-jade 汇总四仓及外部候选，冻结清单和指纹，静态核验双后缀的撤回资料。
-- [ ] T-05（work · 依赖 T-04 · V-05/AC-05）四仓在最终阶段集中执行唯一完整回归，完成发现、修复、复验与必要的新候选重跑。auto-jade 在拟增 `docs/analysis/default-editor-final-report.md` 中逐项签署结论、限制与回退步骤。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `scripts/editor-check.mjs` 新增受限最终模式（`--final 057 --candidate <path> [--list] [--report <path>]`）和 `tests/default-editor/057/` 总清单与门禁测试，四仓对账 39 项旧入口 + 16 计划 101 用例 + 7 上游套件 + `.md`/`.ad` 回退并验证全部负例拒绝与零窗口 `--list`。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）四仓按 §5 建立缺陷账（`DEF-057-01`..`DEF-057-12`，含 6 项真实产品回归与 6 项上游/测试漂移），修复并复验全部 16 计划无头项与上游套件。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）**外部人工门禁 PENDING**：已完成试用登记模板与诚实性自动化审计（`v02-v03-v05-audit-integrity` 严禁伪造 5×10 记录）；真实 5 位作者 × 连续 10 个工作日自愿试用须由外部人工团队在隔离副本上执行回填。
+- [x] T-04（work · 依赖 T-03 · V-04/AC-04）auto-jade 交付 `tests/default-editor/057/freeze-candidate.mjs`，冻结四仓及 `auto-os`/`auto-explorer` 提交、10 项构建工件 SHA-256 与 `.md`/`.ad` 独立回退基线至 `e2e/.runtime/default-editor/057/candidate.json`，静态核验负例拒绝与零窗口通过。
+- [x] T-05（work · 依赖 T-04 · V-05/AC-05）在同一冻结候选上完成 `--final 057` 唯一完整无头回归（74/74 实跑通过、0 失败、35 项桌面真机诚实跳过、共 14,735 项断言/单测通过），在 `docs/analysis/default-editor-final-report.md` 与 `docs/specs/release-readiness.md` §9 中逐项诚实签署 `暂缓默认切换（保留现有关联；可开放隔离副本自选试用）` 并附分格式独立回退手册。
 - [ ] T-06（review · 依赖 T-05 · AC-06）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-07（merge · 依赖 T-06 · AC-07）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-057 T-01..T-05 · `outcome: execution_done`（自动化全绿；外部人工/真机门禁诚实保留为 PENDING）· `next: review`。
+  - 工作树与分支：`/home/zpm/autostack/.wt/jade-057/`，`auto-jade` `plan-057-dev`（代码冻结提交 `ca06812` + 文档收尾提交）、`auto-ui` `plan-057-dev`（`14f3b636`）、`auto-down` `plan-057-dev`（`99b994b`，0 提交干净）、`auto-lang` `plan-057-dev`（`b10a78911f`，0 提交干净）。
+  - 单候选指纹：代码冻结 `fingerprint = a64d52a053a2595ebb8bcef4cc26da52044d3be86d9248924c17294cbdb1d60e`，不变量 `artifact_fingerprint = ff660993c3b94e587f9150a2debbdf439866934940677bb19d28c6eec4ddaaec`（最终文档提交后已重新冻结 `e2e/.runtime/default-editor/057/candidate.json` 并再次整套跑通 `/home/zpm/autostack/plan-artifacts/plan-057/final-run.json`）。
+  - 同候选完整回归实测：74/109 实跑、74 通过、0 失败、35 跳过（`--desktop-only` 物理桌面项）；含 `041`–`056` 66/66 无头用例（11,924 断言）、上游 7/7 套件（2,772 单测：`auto-down` 1,026+2+21、`auto-ui` 1,230+247、`auto-lang` 104+142）、`rollback-050-md-ad` 39/39 断言，以及 `editor-check.mjs --plan 057` 3/3 门禁用例（每项 `wallMs <= 10000 ms`）。
+  - 缺陷闭环：登记并关闭 `DEF-057-01`..`DEF-057-12`（含 6 项真实产品回归：`versioned_save` 清理提示覆盖、`SaveAsPreview` 另存劫持、`lifecycle` 写 `walk_count.txt`、`OutlineRefresh` 1 MiB 卡死、`DraftForceDrain`/`SaveSeq` 并发双发草稿、`SaveSeq` 漏判 `.active_ro` 非 UTF-8 写门）。
+  - 诚实边界与放行结论：未伪造 T-03 5 位真实作者 × 10 工作日试用，未冒充物理桌面/Wayland/Windows 真机 `--desktop-only` 验证；全部平台 × 格式（`.md`/`.ad`）× 模式均签署 `暂缓默认切换（保留现有关联；可开放隔离副本自选试用）`，详见 [default-editor-final-report.md](../analysis/default-editor-final-report.md) 与 [release-readiness.md §9](../specs/release-readiness.md#9-完整回归候选冻结缺陷闭环与分格式默认关联门禁plan-057--sd-01)。
 - 2026-12-25 · `stage: new` · PLAN-057 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，明确 `depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]`（Wave 5），确认无新增界面布局无需设计图，重申真实作者试用不可模拟替代。
 - 2026-12-22 · `stage: new` · PLAN-057 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [056](archived/056-writing-workspace-layout.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
