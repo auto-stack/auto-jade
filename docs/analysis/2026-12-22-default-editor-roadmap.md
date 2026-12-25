@@ -2,7 +2,7 @@
 
 2026-12-22 · [可用性评估](2026-12-22-default-editor-readiness.md) · [设计与兼容边界](../ARCHITECTURE.md#default-editor-design)
 
-**全系列 041–057 共 17 份计划已全部交付归档（2026-12-25）**，完整回归报告见 [default-editor-final-report.md](default-editor-final-report.md)。单候选自动化无头回归 74/74 全绿（14,735 断言/单测，0 失败）；因 T-03 5 位真实作者 × 10 工作日自愿试用与 35 项 `--desktop-only` 物理桌面/Wayland/Windows 项仍待外部签署，所有平台 × 格式（`.md`/`.ad`）× 模式目前诚实维持「暂缓默认切换 / 保留现有关联（开放隔离副本自选试用）」。
+**全系列 041–057 共 17 份计划已全部交付归档（2026-12-25）**，完整回归报告见 [default-editor-final-report.md](default-editor-final-report.md)。单候选自动化无头回归 74/74 全绿（14,735 断言/单测，0 失败）；因 T-03 5 位真实作者 × 10 工作日自愿试用与 35 项 `--desktop-only` 物理桌面/Wayland/Windows 项仍待外部签署，所有平台 × 格式（`.md`/`.ad`）× 模式目前诚实维持「暂缓默认切换 / 保留现有关联（开放隔离副本自选试用）」。**二期体验升级（对标 Obsidian + 飞书文档 / Notion 块级无损编辑，PLAN-058～061）详见 [2026-12-25-obsidian-feishu-notion-experience-roadmap.md](2026-12-25-obsidian-feishu-notion-experience-roadmap.md)。**
 
 **全系列共用一条测试规则。** 开发、审核前、合并前只测本计划新增或修复的能力。完整功能测试套件统一放到 [057 的 T-05](../plans/archived/057-final-regression-and-bugfix.md#final-suite)。审核与合并核对同一候选的证据，不另开全量测试窗口。
 
