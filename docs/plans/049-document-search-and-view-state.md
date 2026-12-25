@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-049
-status: execution_done
+status: reviewed
 feature_name: 增加文内查找替换和标签视图恢复
 author: [codex]
 created_at: 2026-12-22T08:10:17Z
-updated_at: 2026-12-25T06:45:00Z
+updated_at: 2026-12-25T06:50:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-048]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -97,11 +97,15 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade 在 `app.at` 和新搜索条区分文内查询与 `find_panel.at`，auto-ui 验证跳转。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down、auto-jade 在原文范围上完成单次与批量替换，核对历史和版本门。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui、auto-lang、auto-jade 接选区和视口回报，验证切页、旧实例销毁和边界。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-049 r2 · `outcome: pass` · `next: merge`（T-04 / AC-04 完成，详见 [PLAN-049-review.md](../reviews/PLAN-049-review.md)）。
+  - 冻结基线：`auto-jade` `reviewed_commit: 94c85fa`（base `d5b96a8`）、`auto-ui` `1a6ca777`（base `2e7ba2de`）、`auto-down` `12118aa`（base `3e3cfd2`）、`auto-lang` `1f185ec173`（只读未改）；分支 `plan-049-dev`，工作树 `/home/zpm/autostack/.wt/jade-049/`。
+  - 独立复跑：`auto-ui-runtime` `plan049_` 5/5（0.94s，零重编）、`@autodown/engine` `selection-map-source.test.ts` 4/4（8 ms）、`editor-check.mjs --plan 049` 5/5（136/136 断言，逐案 `wallMs` 922 / 1 / 1859 / 3409 / 1301 ms，全部 ≤10 s）及自设 102/102 边界探针全绿。
+  - 规范与剩余限制：SD-01（`docs/specs/editor-host-capabilities.md` §1.9）与 SD-02（`docs/specs/editor-safety.md` §8）与交付行为一致，零 legacy `specs.json` 写入；原生 AV 桌面实机（`--desktop-only`）与字面查找边界如实保留。移交 T-05（merge）。
 - 2026-12-25 · `stage: work` · PLAN-049 r2 · `outcome: execution_done` · `next: review`（T-01..T-03 完成）。
   - **工作树与候选提交（branch `plan-049-dev`）**：
     - `auto-down`：base `3e3cfd2` → `12118aa`（`selection-map.ts` UTF-8↔UTF-16 映射、反向夹取、字面非重叠搜索与修订绑定逆序批量替换 + Vitest + 重建 `@autodown/engine` `dist/`）。
