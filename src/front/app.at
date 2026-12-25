@@ -4645,7 +4645,9 @@ widget App {
                 .MentionsRefreshOf(path)
                 .anc_amb_open = false
                 .anc_amb_rows = []
-                .OutlineRefresh()
+                if .store.outline_open || .store.read_mode {
+                    .OutlineRefresh()
+                }
             }
         }
 
@@ -4660,14 +4662,18 @@ widget App {
             store.TabActivate(i)
             .anc_amb_open = false
             .anc_amb_rows = []
-            .OutlineRefresh()
+            if .store.outline_open || .store.read_mode {
+                .OutlineRefresh()
+            }
         }
         // 手动重载用户口（PLAN-030——F5/菜单/工具栏三入口共口薄委托；
         // 受保护流在 store，内部业务同步仍走 store.Reload 原边界）。
         // —— 源码模式与只读预览（PLAN-043）：App 只做薄委托，策略在 store。
         .SrcEdit(text) -> {
             store.SrcEdit(text)
-            .OutlineRefresh()
+            if .store.outline_open || .store.read_mode {
+                .OutlineRefresh()
+            }
         }
         // Ctrl+E / 菜单「只读预览」/ 编辑区三模式按钮：统一经 store.SrcMode，绝不触发重序列化。
         .ActSrcMode -> { store.SrcToggle() }
@@ -5248,7 +5254,9 @@ widget App {
                 .MentionsRefreshOf(path)
                 .anc_amb_open = false
                 .anc_amb_rows = []
-                .OutlineRefresh()
+                if .store.outline_open || .store.read_mode {
+                    .OutlineRefresh()
+                }
             }
         }
 

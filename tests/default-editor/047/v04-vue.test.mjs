@@ -36,7 +36,7 @@ const alertRows = async (page) => (await alert(page).locator('p, div, span').all
 try {
   const page = await browser.newPage()
   await page.goto(session.url)
-  const tree = page.locator('.ash-scroll.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('Target.ad', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
   const body = t0()
 

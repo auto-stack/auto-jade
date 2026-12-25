@@ -37,7 +37,7 @@ try {
   const page = await browser.newPage()
   await page.goto(session.url)
   // The tree lists the workspace folder collapsed; open it, then each sample.
-  const tree = page.locator('.ash-scroll.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('wiki', { exact: true }).first().click({ timeout: 15000 })
   const editor = page.locator('.cm-content')
   for (let i = 0; i < pages.length; i++) {
@@ -61,7 +61,7 @@ try {
     // keys go to this document and not to the one shown before it.
     const tabUp = (labels) =>
       page.evaluate(
-        (labels) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && labels.includes(e.textContent) && !e.closest('.w-56') && !e.closest('.cm-editor')),
+        (labels) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && labels.includes(e.textContent) && !e.closest('.jade-left-sidebar') && !e.closest('.cm-editor')),
         labels,
       )
     const labels = [stem, treeLabel(p, i)]

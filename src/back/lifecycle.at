@@ -127,7 +127,7 @@ fn lc_trash_entries() List<str> {
 /// 全文档基线（workspace ∪ .trash——restore/restore_all/purge 的条目身份
 /// 同入基线；变更域指纹逐件追加）
 fn lc_basis(extra List<str>) str {
-    var pages = wsys.collect_documents("", 8)
+    var pages = wsys.collect_documents_readonly("", 8)
     var rels List<str> = []
     var fps List<str> = []
     var i int = 0
@@ -381,7 +381,7 @@ fn lc_subtree_dirs(dir str) List<str> {
 fn lc_subtree_files(dir str) List<str> {
     var d0 str = dir
     var out List<str> = []
-    var pages = wsys.collect_documents("", 8)
+    var pages = wsys.collect_documents_readonly("", 8)
     var i int = 0
     while i < pages.len() {
         var p = pages[i]
@@ -425,7 +425,7 @@ fn lc_subtree_nondocs(dir str) List<str> {
 fn lc_case_conflict(new_rel str, except_rel str) bool {
     var n0 str = new_rel
     var e0 str = except_rel
-    var pages = wsys.collect_documents("", 8)
+    var pages = wsys.collect_documents_readonly("", 8)
     var i int = 0
     while i < pages.len() {
         var p = pages[i]
@@ -984,7 +984,7 @@ fn lc_md_new(addr str, src str, moves List<str>, rels List<str>) str {
 fn lc_link_edits(moves List<str>) str {
     var m0 List<str> = moves
     var rows str = ""
-    var pages = wsys.collect_documents("", 8)
+    var pages = wsys.collect_documents_readonly("", 8)
     var stems List<str> = []
     var aliases List<str> = []
     var rels List<str> = []
@@ -1428,7 +1428,7 @@ fn lc_plan_linkify(a str, b str) Plan {
     if stem == "" {
         return lc_reject(p, "invalid-name")
     }
-    var pages = wsys.collect_documents("", 8)
+    var pages = wsys.collect_documents_readonly("", 8)
     var stems List<str> = []
     var aliases List<str> = []
     var rels List<str> = []

@@ -21,8 +21,11 @@ export async function ensureVue(setId, files) {
   if (spawnSync(process.execPath, ['-e', "require.resolve('@playwright/test')"], { cwd: REPO, env: process.env }).status !== 0) missing('@playwright/test is not installed', 'run: pnpm install')
   const ws = makeWorkspace(path.join(RUNTIME, `vue-ws-${setId}`), files)
 
+  const dataDir = path.join(RUNTIME, `vue-data-${setId}`)
+  fs.rmSync(dataDir, { recursive: true, force: true })
+  fs.mkdirSync(dataDir, { recursive: true })
   const backLog = path.join(RUNTIME, `vue-${setId}-back.log`)
-  const back = spawn(bin, [], { env: { ...process.env, AUTO_JADE_WORKSPACE: ws, AUTO_HTTP_PORT: String(BACK_PORT) }, stdio: ['ignore', 'pipe', 'pipe'] })
+  const back = spawn(bin, [], { env: { ...process.env, AUTO_JADE_WORKSPACE: ws, AUTO_JADE_DATA_DIR: dataDir, AUTO_HTTP_PORT: String(BACK_PORT) }, stdio: ['ignore', 'pipe', 'pipe'] })
   back.stdout.on('data', (d) => fs.appendFileSync(backLog, d))
   back.stderr.on('data', (d) => fs.appendFileSync(backLog, d))
   const frontLog = path.join(RUNTIME, `vue-${setId}-front.log`)
@@ -69,7 +72,7 @@ export async function ensureVue(setId, files) {
 /** Wait until a leaf element outside the tree and the editor shows `label`. */
 export async function waitLabel(page, label, ms = 8000) {
   for (const till = Date.now() + ms; Date.now() < till; ) {
-    const up = await page.evaluate((s) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && e.textContent === s && !e.closest('.w-56') && !e.closest('.cm-editor')), label)
+    const up = await page.evaluate((s) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && e.textContent === s && !e.closest('.jade-left-sidebar') && !e.closest('.cm-editor')), label)
     if (up) return true
     await page.waitForTimeout(20)
   }
@@ -80,7 +83,7 @@ export async function waitLabel(page, label, ms = 8000) {
 export const uiTexts = (page) =>
   page.evaluate(() =>
     [...document.querySelectorAll('*')]
-      .filter((e) => e.children.length === 0 && !e.closest('.w-56') && !e.closest('.cm-editor'))
+      .filter((e) => e.children.length === 0 && !e.closest('.jade-left-sidebar') && !e.closest('.cm-editor'))
       .map((e) => e.textContent)
       .filter((t) => t && t.trim()),
   )

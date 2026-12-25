@@ -53,3 +53,7 @@ tests/default-editor/054/.runtime/
 # PLAN-053：定向用例的结果、截图与隔离工作区（可再生）
 tests/default-editor/053/.results/
 tests/default-editor/053/.runtime/
+
+# PLAN-057：定向用例的结果与隔离运行态（可再生）
+tests/default-editor/057/.results/
+tests/default-editor/057/.runtime/

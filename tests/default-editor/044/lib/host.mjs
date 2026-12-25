@@ -23,6 +23,8 @@ export function installNatives() {
   g.dialog_save = () => g.__dialog_save ?? ''
   g.Process = { exit: () => { throw new Error('[044] Process.exit must not be reached in this case') } }
   g.__vmOnly = () => {}
+  g.code_editor_cancel_anchor_reveal = () => {}
+  g.code_editor_view_snapshot = () => ''
 }
 
 export async function loadStore() {

@@ -28,7 +28,7 @@ const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage()
   await page.goto(session.url)
-  const tree = page.locator('.ash-scroll.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('A.ad', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
   const body = t0()
   const editorText = async () => ((await page.locator('.cm-content').textContent()) ?? '').replace(/\n+$/, '') + '\n'
@@ -107,7 +107,7 @@ try {
   await page.waitForTimeout(150)
 
   // — New dialog: explicit format, exclusive create
-  const explorerPlus = page.locator('.w-56 button').first()
+  const explorerPlus = page.locator('.jade-left-sidebar button.ml-auto').first()
   await explorerPlus.click()
   await page.getByText('新建页面', { exact: true }).waitFor({ state: 'visible', timeout: 3000 })
   await page.getByPlaceholder('页面名…').fill('Created')

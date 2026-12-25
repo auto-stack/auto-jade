@@ -7,7 +7,7 @@ export async function openDoc(page, tree, stem, labels = [stem]) {
   else await tree.getByText(stem, { exact: true }).first().click()
   const tabUp = () =>
     page.evaluate(
-      (labels) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && labels.includes(e.textContent) && !e.closest('.w-56') && !e.closest('.cm-editor')),
+      (labels) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && labels.includes(e.textContent) && !e.closest('.jade-left-sidebar') && !e.closest('.cm-editor')),
       labels,
     )
   for (const till = Date.now() + 8000; Date.now() < till && !(await tabUp()); ) await page.waitForTimeout(20)

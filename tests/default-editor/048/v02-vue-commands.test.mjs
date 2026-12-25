@@ -21,7 +21,7 @@ try {
   })
   const page = await context.newPage()
   await page.goto(session.url)
-  const tree = page.locator('.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('Sample.ad', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
 
   const body = t0()
@@ -130,10 +130,16 @@ try {
   r.eq(await undoBtn.isDisabled(), true, 'preview: toolbar Undo disabled')
   r.eq(await redoBtn.isDisabled(), true, 'preview: toolbar Redo disabled')
   await openEditMenu()
-  for (const label of ['撤销', '重做', '剪切', '复制', '粘贴', '全选']) {
+  for (const label of ['撤销', '重做', '剪切', '粘贴']) {
     const item = page.getByRole('menuitem', { name: new RegExp(label) })
     const disabled = await item.evaluate((el) => el.hasAttribute('data-disabled') || el.getAttribute('aria-disabled') === 'true')
-    r.eq(disabled, true, `preview: Edit menu "${label}" is disabled`)
+    r.eq(disabled, true, `preview: Edit write menu "${label}" is disabled`)
+  }
+  // PLAN-053 read-mode contract: non-mutating Copy / Select All remain enabled in preview/read mode.
+  for (const label of ['复制', '全选']) {
+    const item = page.getByRole('menuitem', { name: new RegExp(label) })
+    const disabled = await item.evaluate((el) => el.hasAttribute('data-disabled') || el.getAttribute('aria-disabled') === 'true')
+    r.eq(disabled, false, `preview: Edit read-only menu "${label}" stays enabled (PLAN-053)`)
   }
   await page.keyboard.press('Escape')
   // Return to source mode
@@ -142,7 +148,8 @@ try {
   r.eq(await readEditorText(page), DOC, 'back from preview: source text untouched')
 
   // ---- 8. Modal input focus isolation: Ctrl+A/C/V/X in modal input does NOT mutate document ----
-  await page.keyboard.press('F2')
+  await page.getByText('文件', { exact: true }).first().click()
+  await page.getByRole('menuitem', { name: /^重命名…/ }).click()
   const dlg = page.getByRole('dialog')
   const input = dlg.getByPlaceholder('新名称…')
   await input.waitFor({ state: 'visible', timeout: 5000 })

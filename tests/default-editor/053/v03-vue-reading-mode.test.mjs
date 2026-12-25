@@ -33,7 +33,7 @@ try {
   })
   const page = await context.newPage()
   await page.goto(session.url)
-  const tree = page.locator('.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('LongRead.ad', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
 
   const body = t0()

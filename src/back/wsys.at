@@ -511,8 +511,9 @@ fn json_str_array(items List<str>) str {
 /// 名称目录、检索、解析与标签的唯一页面来源。类型判定与 walk 见
 /// document_catalog（fs.tree 同源：忽略面/depth 钳制/walk 序）。ext =
 /// "ad" / "md"；stem 由 catalog 统一剥离。
-pub fn collect_documents(path str, depth int) List<AdPage> {
-    idx_record_walk()
+/// 纯只读文档目录枚举（不写 `.auto-jade/index-cache/v1/walk_count.txt`），
+/// 供 PLAN-047 生命周期只读预检 / 拒绝提交零落盘路径复用（PLAN-057 DEF-057-05）。
+pub fn collect_documents_readonly(path str, depth int) List<AdPage> {
     var docs List<DocPage> = collect_documents_in_tree(fs.tree(resolve(path), depth))
     var pages List<AdPage> = []
     var i int = 0
@@ -526,6 +527,11 @@ pub fn collect_documents(path str, depth int) List<AdPage> {
         i = i + 1
     }
     return pages
+}
+
+pub fn collect_documents(path str, depth int) List<AdPage> {
+    idx_record_walk()
+    return collect_documents_readonly(path, depth)
 }
 
 /// `.ad` 专用目录（PLAN-046 起为 collect_documents 的过滤面）：改名改

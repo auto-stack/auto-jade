@@ -621,7 +621,7 @@ console.log('[regen-vue] 补件：src/vm-natives.ts 运行期垫片（console �
   if (a.includes(plan053AppAnchor)) {
     a = a.replace(
       plan053AppAnchor,
-      `watch(() => [store.active_key, store.active_rev], () => { OutlineRefresh() }, { flush: 'post' })\nwatch(() => [store.left_width, store.right_width, store.left_open, store.right_open, store.viewport_w, store.layout_bp, store.focus_mode], () => { (globalThis as any).__autoJadeSyncLayoutVars?.() }, { flush: 'post', immediate: true })\n;(globalThis as any).__autoJadeApp = { OutlineRefresh, OutlineApply, OutlineJump, OpenWikiLink, OpenDocLink, AnchorJumpActive, outline_rev, outline_rows, outline_stale_dropped, anc_amb_open, anc_amb_rows, dark_mode, ActToggleTheme, ActLeftToggle, ActRightToggle, ActFocusToggle, ActLayoutReset }\n` + plan053AppAnchor + '\n  ;(globalThis as any).__autoJadeSyncViewport?.();',
+      `watch(() => [store.active_key, store.active_rev], () => { if (store.outline_open || store.read_mode) OutlineRefresh() }, { flush: 'post' })\nwatch(() => [store.left_width, store.right_width, store.left_open, store.right_open, store.viewport_w, store.layout_bp, store.focus_mode], () => { (globalThis as any).__autoJadeSyncLayoutVars?.() }, { flush: 'post', immediate: true })\n;(globalThis as any).__autoJadeApp = { OutlineRefresh, OutlineApply, OutlineJump, OpenWikiLink, OpenDocLink, AnchorJumpActive, outline_rev, outline_rows, outline_stale_dropped, anc_amb_open, anc_amb_rows, dark_mode, ActToggleTheme, ActLeftToggle, ActRightToggle, ActFocusToggle, ActLayoutReset }\n` + plan053AppAnchor + '\n  ;(globalThis as any).__autoJadeSyncViewport?.();',
     )
   }
   fs.writeFileSync(appVue, a)

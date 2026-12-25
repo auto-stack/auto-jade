@@ -1,0 +1,44 @@
+{
+  "plan": "057",
+  "cases": [
+    {
+      "id": "057-v01-inventory-and-final-gate",
+      "plan": "057",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: Restricted --final 057 gate rejects missing legacy entry, duplicate new case, wrong/missing candidate, empty selection, and cross-mode mixing; ordinary --plan never enters --final; valid minimal and live --final 057 --list succeed with zero subprocesses/windows",
+      "track": "headless (editor-check --final 057 contract)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/057/v01-inventory-and-final-gate.test.mjs"],
+      "expected_assertions": 16,
+      "result_file": "tests/default-editor/057/.results/057-v01-inventory-and-final-gate.json"
+    },
+    {
+      "id": "057-v04-candidate-and-rollback-freeze",
+      "plan": "057",
+      "repo": "auto-jade",
+      "case": "V-04/AC-04: Candidate verification rejects tampered package/artifact SHA-256, tampered fingerprint, missing .md rollback record, missing .ad rollback record, and repo HEAD mismatch; valid frozen candidate verifies with zero window launches",
+      "track": "headless (candidate freeze & rollback contract)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/057/v04-candidate-and-rollback-freeze.test.mjs"],
+      "expected_assertions": 14,
+      "result_file": "tests/default-editor/057/.results/057-v04-candidate-and-rollback-freeze.json"
+    },
+    {
+      "id": "057-v02-v03-v05-audit-integrity",
+      "plan": "057",
+      "repo": "auto-jade",
+      "case": "V-02/V-03/V-05 / AC-02/AC-03/AC-05: Verifies master inventory completeness (legacy + 041-056 + upstream + rollback), T-02 defect ledger structure, T-03 real-author trial honesty (no fabricated 5x10 author logs), and final report / sign-off conservative deferral integrity",
+      "track": "headless (final audit & honesty gate)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/057/v02-v03-v05-audit-integrity.test.mjs"],
+      "expected_assertions": 18,
+      "result_file": "tests/default-editor/057/.results/057-v02-v03-v05-audit-integrity.json"
+    }
+  ]
+}

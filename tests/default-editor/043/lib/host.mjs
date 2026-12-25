@@ -24,6 +24,9 @@ export function installNatives() {
   g.dialog_save = () => ''
   g.Process = { exit: () => { throw new Error('[043] Process.exit must not be reached in these cases') } }
   g.__vmOnly = () => {}
+  g.code_editor_cancel_anchor_reveal = () => {}
+  g.code_editor_view_snapshot = () => ''
+  g.code_editor_focus = () => {}
 }
 
 export async function loadStore() {
@@ -56,6 +59,12 @@ export function workspace(files = new Map()) {
       case 'exists': return json(files.has(p))
       case 'read_source': { const f = files.get(p); return json(f && !f.undecodable ? f.toString('utf8') : '') }
       case 'source_state': { const f = files.get(p); return json(!f ? 'not-found' : f.undecodable ? 'undecodable' : 'ok') }
+      case 'read_source_versioned': {
+        const f = files.get(p)
+        if (!f) return json('not-found\n\nfile does not exist\n')
+        if (f.undecodable) return json('undecodable\nv1-0-0-0-0\nnot utf-8\n')
+        return json(`ok\nv1-1-${f.length}-1-0\n\n${f.toString('utf8')}`)
+      }
       case 'read_wiki': throw new Error(`[043] the front must not read the body any more (${route})`)
       case 'ws_root': return json('.')
       case 'env_str': return json('')

@@ -36,7 +36,7 @@ const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 760 } })
   await page.goto(session.url)
-  const tree = page.locator('.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('FileA.ad', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
 
   const body = t0()

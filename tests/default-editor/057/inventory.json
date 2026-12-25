@@ -1,0 +1,2045 @@
+{
+  "schema_version": 1,
+  "plan": "057",
+  "final_mode": true,
+  "generated_at": "2026-12-25T08:35:41.290Z",
+  "legacy": [
+    {
+      "id": "legacy:scripts/gate.mjs",
+      "path": "scripts/gate.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-041/057: scripts/editor-check.mjs --final 057 --candidate <path> (docs/specs/release-readiness.md §1.2, §9)"
+    },
+    {
+      "id": "legacy:tests/vm_matrix.mjs",
+      "path": "tests/vm_matrix.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-041..056 headless + AV/Vue suites (old -r vm retired per release-readiness.md §1.2)"
+    },
+    {
+      "id": "legacy:tests/ace_acceptance.py",
+      "path": "tests/ace_acceptance.py",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-043/044/045/046/047 native AV & Vue suites (Windows VM direct-Edit harness retired)"
+    },
+    {
+      "id": "legacy:tests/bench_release_150.mjs",
+      "path": "tests/bench_release_150.mjs",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-051: tests/default-editor/051/run-bench.mjs + 051-v01..v03 (200-page depth-8 + 100 KiB + 1 MiB, release-readiness.md §8)"
+    },
+    {
+      "id": "legacy:tests/draft_recovery_matrix.mjs",
+      "path": "tests/draft_recovery_matrix.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-045: 045-v02-backend, 045-v03-backend, 045-v02-vue, 045-v03-vue, 045-v02-av, 045-v03-av (draft-recovery.md §5)"
+    },
+    {
+      "id": "legacy:tests/test_061_theme.py",
+      "path": "tests/test_061_theme.py",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-056: 056-v02-narrow-theme-zoom-vue (theme-adoption.md)"
+    },
+    {
+      "id": "legacy:tests/probe_alias_linkify.mjs",
+      "path": "tests/probe_alias_linkify.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046: 046-v01-backend, 046-v01-vue (wiki-link-navigation.md §5)"
+    },
+    {
+      "id": "legacy:tests/probe_casefold.mjs",
+      "path": "tests/probe_casefold.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046: 046-v01-backend, 046-v01-vue, 046-v02-vue (name-search.md §5)"
+    },
+    {
+      "id": "legacy:tests/probe_command_availability.mjs",
+      "path": "tests/probe_command_availability.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-048: 048-v01-native, 048-v02-vue-commands (editor-command-availability.md)"
+    },
+    {
+      "id": "legacy:tests/probe_create.mjs",
+      "path": "tests/probe_create.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-044/046: 044-v01-backend, 044-v02-backend, 046-v03-vue (editor-safety.md §5)"
+    },
+    {
+      "id": "legacy:tests/probe_daily.mjs",
+      "path": "tests/probe_daily.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-044: 044-v01-backend (document-lifecycle.md)"
+    },
+    {
+      "id": "legacy:tests/probe_delete.mjs",
+      "path": "tests/probe_delete.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-047: 047-v01-backend, 047-v02-backend, 047-v04-vue (document-lifecycle.md §6)"
+    },
+    {
+      "id": "legacy:tests/probe_dir_move.mjs",
+      "path": "tests/probe_dir_move.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-047: 047-v01-backend, 047-v02-backend, 047-v03-backend (document-lifecycle.md §6)"
+    },
+    {
+      "id": "legacy:tests/probe_dir_ops.mjs",
+      "path": "tests/probe_dir_ops.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-047: 047-v01-backend, 047-v02-backend, 047-v03-backend, 047-v04-vue (document-lifecycle.md §6)"
+    },
+    {
+      "id": "legacy:tests/probe_draft_protocol.mjs",
+      "path": "tests/probe_draft_protocol.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-045/051: 045-v02-backend, 045-v03-backend, 051-v03-coalesce-and-inc-index (draft-recovery.md §5, §7)"
+    },
+    {
+      "id": "legacy:tests/probe_editor_host.mjs",
+      "path": "tests/probe_editor_host.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-043/048/049/052: 043-v01-shell, 043-v02-shell, 043-v01-native, 048/049/052 (editor-host-capabilities.md §1.5-1.12)"
+    },
+    {
+      "id": "legacy:tests/probe_inline_tags.mjs",
+      "path": "tests/probe_inline_tags.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046/051: 046-v01-backend, 051-v03-coalesce-and-inc-index (name-search.md §5)"
+    },
+    {
+      "id": "legacy:tests/probe_lifecycle.mjs",
+      "path": "tests/probe_lifecycle.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-047: 047-v01-backend, 047-v02-backend, 047-v03-backend, 047-v04-vue (document-lifecycle.md §6)"
+    },
+    {
+      "id": "legacy:tests/probe_mtime.mjs",
+      "path": "tests/probe_mtime.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-044/051: 044-v01-backend, 051-v03-coalesce-and-inc-index (editor-safety.md §5)"
+    },
+    {
+      "id": "legacy:tests/probe_name_search.mjs",
+      "path": "tests/probe_name_search.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046: 046-v01-backend, 046-v01-vue, 046-v02-vue (name-search.md §5)"
+    },
+    {
+      "id": "legacy:tests/probe_native_wiki_link.mjs",
+      "path": "tests/probe_native_wiki_link.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046/053: 046-v01-av..046-v05-av, 053-v02-vue-anchors (wiki-link-navigation.md §5-7)"
+    },
+    {
+      "id": "legacy:tests/probe_page_meta.mjs",
+      "path": "tests/probe_page_meta.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-043/044/046: 044-v01-backend, 046-v01-backend (editor-safety.md §4-5)"
+    },
+    {
+      "id": "legacy:tests/probe_quick_open.mjs",
+      "path": "tests/probe_quick_open.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046: 046-v02-vue, 046-v02-av (quick-open.md)"
+    },
+    {
+      "id": "legacy:tests/probe_receipt_d19.mjs",
+      "path": "tests/probe_receipt_d19.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-044/046: 044-v01-backend, 046-v01-backend (a2r Rust axum POST contract)"
+    },
+    {
+      "id": "legacy:tests/probe_recent.mjs",
+      "path": "tests/probe_recent.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-050: 050-v01-backend, 050-v02-vue (release-readiness.md §7)"
+    },
+    {
+      "id": "legacy:tests/probe_rename.mjs",
+      "path": "tests/probe_rename.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-047: 047-v01-backend, 047-v02-backend, 047-v04-vue (document-lifecycle.md §6)"
+    },
+    {
+      "id": "legacy:tests/probe_tags.mjs",
+      "path": "tests/probe_tags.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046/051: 046-v01-backend, 051-v03-coalesce-and-inc-index"
+    },
+    {
+      "id": "legacy:tests/probe_trash.mjs",
+      "path": "tests/probe_trash.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-047: 047-v01-backend, 047-v02-backend, 047-v04-vue (document-lifecycle.md §6)"
+    },
+    {
+      "id": "legacy:tests/probe_wiki_link_navigation.mjs",
+      "path": "tests/probe_wiki_link_navigation.mjs",
+      "status": "retired-vm",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046/053: 046-v01-vue, 046-v02-vue, 053-v02-vue-anchors (wiki-link-navigation.md §5-7)"
+    },
+    {
+      "id": "legacy:e2e/command-availability.spec.ts",
+      "path": "e2e/command-availability.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-048: 048-v02-vue-commands (supersedes PLAN-035 disabled-command UI; editor-command-availability.md)"
+    },
+    {
+      "id": "legacy:e2e/draft-recovery.spec.ts",
+      "path": "e2e/draft-recovery.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-045/056: 045-v02-backend, 045-v03-backend, 045-v02-vue, 045-v03-vue, 056-v01-workspace-focus-vue (draft-recovery.md §5)"
+    },
+    {
+      "id": "legacy:e2e/editor-host-capabilities.spec.ts",
+      "path": "e2e/editor-host-capabilities.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-043/048/049/052/053/056 (supersedes PLAN-034 missing-bridge survey; editor-host-capabilities.md §1.5-1.12)"
+    },
+    {
+      "id": "legacy:e2e/lifecycle-safety.spec.ts",
+      "path": "e2e/lifecycle-safety.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-047: 047-v01-backend..047-v03-backend, 047-v04-vue (document-lifecycle.md §6)"
+    },
+    {
+      "id": "legacy:e2e/matrix.spec.ts",
+      "path": "e2e/matrix.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-043/044/046/048..056 (supersedes pre-043 WYSIWYG-default whole-body edit matrix; editor-safety.md §4-10)"
+    },
+    {
+      "id": "legacy:e2e/name-search.spec.ts",
+      "path": "e2e/name-search.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046: 046-v01-backend, 046-v01-vue, 046-v02-vue (name-search.md §5)"
+    },
+    {
+      "id": "legacy:e2e/quick-open.spec.ts",
+      "path": "e2e/quick-open.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046: 046-v02-vue, 046-v02-av (quick-open.md)"
+    },
+    {
+      "id": "legacy:e2e/release-readiness.spec.ts",
+      "path": "e2e/release-readiness.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-043/044: 043-v01-shell, 043-v01-store, 044-v01-backend (supersedes PLAN-039 WYSIWYG empty-doc seed; editor-safety.md §4-5)"
+    },
+    {
+      "id": "legacy:e2e/reload-safety.spec.ts",
+      "path": "e2e/reload-safety.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-044/045/049: 044-v01-vue, 044-v02-vue, 045-v01..03-store, 049-v03-vue-view-restore"
+    },
+    {
+      "id": "legacy:e2e/wiki-link-navigation.spec.ts",
+      "path": "e2e/wiki-link-navigation.spec.ts",
+      "status": "migrated",
+      "owner_repo": "auto-jade",
+      "superseding_mapping": "PLAN-046/053: 046-v01-vue, 046-v02-vue, 053-v02-vue-anchors (wiki-link-navigation.md §5-7)"
+    }
+  ],
+  "plans": [
+    {
+      "plan": "041",
+      "cases": [
+        {
+          "id": "041-v03-selector",
+          "plan": "041",
+          "repo": "auto-jade",
+          "case": "V-03 selector ownership, negatives, desktop grouping, no implicit full suite",
+          "track": "headless",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/041/selector-contract.test.mjs"
+          ],
+          "expected_assertions": 17,
+          "result_file": "tests/default-editor/041/.results/041-v03-selector.json"
+        }
+      ]
+    },
+    {
+      "plan": "042",
+      "cases": [
+        {
+          "id": "042-v01-fixtures",
+          "plan": "042",
+          "repo": "auto-jade",
+          "case": "V-01 (a) / AC-01 — byte-exact fixture set: pinned hashes (READMEs at db45539, 14 pages, 14 bodies (13 non-empty)), 28 directed inputs (incl. U+FEFF away from offset 0 and code nested in list items), expectations are verifiable code-point-aligned byte ranges",
+          "track": "headless",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/042/v01-fixtures.test.mjs"
+          ],
+          "expected_assertions": 1600,
+          "result_file": "tests/default-editor/042/.results/042-v01-fixtures.json"
+        },
+        {
+          "id": "042-v01-parity",
+          "plan": "042",
+          "repo": "auto-down via auto-jade driver (TS: @autodown/engine ./parser exit under vitest; Rust: autodown-core bridge)",
+          "case": "V-01 (b) / AC-01 — both ends locate the same bytes on every fixture; TS and Rust answers byte-identical; links equal the independent expectations; whole-file and body measures reported separately",
+          "track": "headless",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/042/v01-parity.test.mjs"
+          ],
+          "expected_assertions": 2200,
+          "result_file": "tests/default-editor/042/.results/042-v01-parity.json"
+        },
+        {
+          "id": "042-v02-roundtrip",
+          "plan": "042",
+          "repo": "auto-down via auto-jade driver (TS + Rust)",
+          "case": "V-02 / AC-02 — only the second same-name link (after BOM, YAML, CRLF, CJK, emoji) is selected; code, fence, indented code, escapes and the [[[ form yield no link; source -> edit -> inverse restores every byte and the revision",
+          "track": "headless",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/042/v02-roundtrip.test.mjs"
+          ],
+          "expected_assertions": 110,
+          "result_file": "tests/default-editor/042/.results/042-v02-roundtrip.json"
+        },
+        {
+          "id": "042-v03-reject",
+          "plan": "042",
+          "repo": "auto-down via auto-jade driver (TS + Rust)",
+          "case": "V-03 / AC-03 — stale revision, out of range, cut into a code point, BOM region, overlap: the whole batch is refused with reasons, file and revision unchanged; a lone legal edit changes only its range",
+          "track": "headless",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/042/v03-reject.test.mjs"
+          ],
+          "expected_assertions": 230,
+          "result_file": "tests/default-editor/042/.results/042-v03-reject.json"
+        },
+        {
+          "id": "042-engine-corpus",
+          "plan": "042",
+          "repo": "auto-down (engine package)",
+          "case": "the engine's own corpus on both legs: vitest runs only source-map-042*.test.ts (no failure, no skip); the Rust bridge checks the same records",
+          "track": "headless",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/042/v04-engine-corpus.test.mjs"
+          ],
+          "expected_assertions": 12,
+          "result_file": "tests/default-editor/042/.results/042-engine-corpus.json"
+        }
+      ]
+    },
+    {
+      "plan": "043",
+      "cases": [
+        {
+          "id": "043-v01-shell",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the real Vue CodeEditor control: every 042 sample, X before the first heading, empty document typed directly, undo by bytes; BOM/CRLF kept; caret and history kept when the host re-sends the same value",
+          "track": "vue control (generated shell over CodeMirror, headless)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-shell.test.mjs"
+          ],
+          "expected_assertions": 1100,
+          "result_file": "tests/default-editor/043/.results/043-v01-shell.json"
+        },
+        {
+          "id": "043-v02-shell",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-02 / AC-02 — the Vue control: new lines inherit the adjacent line ending (LF with no sample), pasted block takes the adjacent ending, read-only refuses input, no replacement character",
+          "track": "vue control",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v02-shell.test.mjs"
+          ],
+          "expected_assertions": 2000,
+          "result_file": "tests/default-editor/043/.results/043-v02-shell.json"
+        },
+        {
+          "id": "043-v01-store",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the host: whole-source buffer, dirty by bytes, single edits, undo clean again, revision per edit",
+          "track": "vue host (generated EditorStore + API client, in-memory workspace)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-store.test.mjs"
+          ],
+          "expected_assertions": 850,
+          "result_file": "tests/default-editor/043/.results/043-v01-store.json"
+        },
+        {
+          "id": "043-v02-store",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-02 / AC-02 — the host: CRLF new line, undecodable file read-only with a reason, Save closed (PLAN-044), zero write requests",
+          "track": "vue host",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v02-store.test.mjs"
+          ],
+          "expected_assertions": 60,
+          "result_file": "tests/default-editor/043/.results/043-v02-store.json"
+        },
+        {
+          "id": "043-v03-store",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-03 / AC-03 — the host: preview ticket (document + revision), late and foreign receipts dropped, injected failure returns to source with a retry hint, Ctrl+E round trip, zero write requests",
+          "track": "vue host",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v03-store.test.mjs"
+          ],
+          "expected_assertions": 50,
+          "result_file": "tests/default-editor/043/.results/043-v03-store.json"
+        },
+        {
+          "id": "043-v01-native",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01..03 / AC-01..03 — the native editor core: typed byte only, Enter inherits the adjacent ending, copy/paste carry real endings, same-value re-push keeps caret and history, read-only leaves bytes alone; Ctrl+letter shortcut lookup",
+          "track": "native core (auto-ui-runtime unit tests, prebuilt binary)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-native.test.mjs"
+          ],
+          "expected_assertions": 15,
+          "result_file": "tests/default-editor/043/.results/043-v01-native.json"
+        },
+        {
+          "id": "043-v02-backend",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-02 / AC-02 — read_source/source_state over HTTP: whole source byte-exact for every sample, undecodable/empty/missing states",
+          "track": "generated Rust backend (prebuilt binary)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v02-backend.test.mjs"
+          ],
+          "expected_assertions": 90,
+          "result_file": "tests/default-editor/043/.results/043-v02-backend.json"
+        },
+        {
+          "id": "043-v01-av-1",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "0"
+          ],
+          "expected_assertions": 65,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-1.json"
+        },
+        {
+          "id": "043-v01-av-2",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "1"
+          ],
+          "expected_assertions": 65,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-2.json"
+        },
+        {
+          "id": "043-v01-av-3",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "2"
+          ],
+          "expected_assertions": 65,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-3.json"
+        },
+        {
+          "id": "043-v01-av-4",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "3"
+          ],
+          "expected_assertions": 65,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-4.json"
+        },
+        {
+          "id": "043-v01-av-5",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "4"
+          ],
+          "expected_assertions": 65,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-5.json"
+        },
+        {
+          "id": "043-v01-av-6",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "5"
+          ],
+          "expected_assertions": 39,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-6.json"
+        },
+        {
+          "id": "043-v01-av-7",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "6"
+          ],
+          "expected_assertions": 39,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-7.json"
+        },
+        {
+          "id": "043-v01-av-8",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "7"
+          ],
+          "expected_assertions": 39,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-8.json"
+        },
+        {
+          "id": "043-v01-av-9",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "8"
+          ],
+          "expected_assertions": 39,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-9.json"
+        },
+        {
+          "id": "043-v01-av-10",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "9"
+          ],
+          "expected_assertions": 39,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-10.json"
+        },
+        {
+          "id": "043-v01-av-11",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "10"
+          ],
+          "expected_assertions": 39,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-11.json"
+        },
+        {
+          "id": "043-v01-av-12",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the native AutoJade window: samples opened from the tree, X typed before the first heading by real keys, host checkpoints compared byte-exact, undo discards the draft",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-av.test.mjs",
+            "11"
+          ],
+          "expected_assertions": 13,
+          "result_file": "tests/default-editor/043/.results/043-v01-av-12.json"
+        },
+        {
+          "id": "043-v02-av",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-02 / AC-02 — the native window: Enter in a CRLF file keeps CRLF, empty document uses LF, a non-UTF-8 file is read-only (keys and Ctrl+S leave no trace)",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v02-av.test.mjs"
+          ],
+          "expected_assertions": 22,
+          "result_file": "tests/default-editor/043/.results/043-v02-av.json"
+        },
+        {
+          "id": "043-v03-av",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-03 / AC-03 — the native window: edit, Ctrl+E preview, typing and Save from the preview refused, switch to B and back, history intact after the round trip",
+          "track": "av desktop (XTest real keys, Xvfb)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v03-av.test.mjs"
+          ],
+          "expected_assertions": 22,
+          "result_file": "tests/default-editor/043/.results/043-v03-av.json"
+        },
+        {
+          "id": "043-v01-vue-1",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+          "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-vue.test.mjs",
+            "0"
+          ],
+          "expected_assertions": 60,
+          "result_file": "tests/default-editor/043/.results/043-v01-vue-1.json"
+        },
+        {
+          "id": "043-v01-vue-2",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+          "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-vue.test.mjs",
+            "1"
+          ],
+          "expected_assertions": 60,
+          "result_file": "tests/default-editor/043/.results/043-v01-vue-2.json"
+        },
+        {
+          "id": "043-v01-vue-3",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+          "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-vue.test.mjs",
+            "2"
+          ],
+          "expected_assertions": 60,
+          "result_file": "tests/default-editor/043/.results/043-v01-vue-3.json"
+        },
+        {
+          "id": "043-v01-vue-4",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+          "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-vue.test.mjs",
+            "3"
+          ],
+          "expected_assertions": 60,
+          "result_file": "tests/default-editor/043/.results/043-v01-vue-4.json"
+        },
+        {
+          "id": "043-v01-vue-5",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+          "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-vue.test.mjs",
+            "4"
+          ],
+          "expected_assertions": 60,
+          "result_file": "tests/default-editor/043/.results/043-v01-vue-5.json"
+        },
+        {
+          "id": "043-v01-vue-6",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-01 / AC-01 — the generated Vue app in a real browser: samples opened from the tree, X typed before the first heading, host checkpoints byte-exact, undo discards the draft",
+          "track": "vue desktop (generated Vue app in headless Chromium, Playwright keyboard)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v01-vue.test.mjs",
+            "5"
+          ],
+          "expected_assertions": 32,
+          "result_file": "tests/default-editor/043/.results/043-v01-vue-6.json"
+        },
+        {
+          "id": "043-v02-vue",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-02 / AC-02 — the Vue app: Enter in a CRLF file keeps CRLF, empty document uses LF, a non-UTF-8 file shows its reason and is not editable, zero draft records",
+          "track": "vue desktop (headless Chromium)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v02-vue.test.mjs"
+          ],
+          "expected_assertions": 16,
+          "result_file": "tests/default-editor/043/.results/043-v02-vue.json"
+        },
+        {
+          "id": "043-v03-vue",
+          "plan": "043",
+          "repo": "auto-jade",
+          "case": "V-03 / AC-03 — the Vue app: edit, Ctrl+E preview (rendered snapshot, control hidden), typing and Save refused, Ctrl+E back, undo, B holds only B",
+          "track": "vue desktop (headless Chromium)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/043/v03-vue.test.mjs"
+          ],
+          "expected_assertions": 11,
+          "result_file": "tests/default-editor/043/.results/043-v03-vue.json"
+        }
+      ]
+    },
+    {
+      "plan": "044",
+      "cases": [
+        {
+          "id": "044-v01-store",
+          "plan": "044",
+          "repo": "auto-jade",
+          "case": "V-01/V-02/V-03 host: versioned read, no-change zero-write save, conflict/cancel/copy/reload/recheck, normal and copy-unknown review, failed writes and untitled exclusive create",
+          "track": "vue host (generated EditorStore + API client, in-memory workspace)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/044/v01-store.test.mjs"
+          ],
+          "expected_assertions": 104,
+          "result_file": "tests/default-editor/044/.results/044-v01-store.json"
+        },
+        {
+          "id": "044-v01-backend",
+          "plan": "044",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01: every 042 fixture plus an explicit updated_at YAML sample round-trips byte-exact through versioned read/write; no-change is zero-write; permissions preserved; exclusive create refuses existing; old write_wiki blocked",
+          "track": "generated Rust backend (prebuilt binary)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/044/v01-backend.test.mjs"
+          ],
+          "expected_assertions": 813,
+          "result_file": "tests/default-editor/044/.results/044-v01-backend.json"
+        },
+        {
+          "id": "044-v02-backend",
+          "plan": "044",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02: same-length external edit with restored mtime, deletion, same-name replacement and an external write inserted in the last pre-commit window are conflicts; external bytes stay",
+          "track": "generated Rust backend",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/044/v02-backend.test.mjs"
+          ],
+          "expected_assertions": 27,
+          "result_file": "tests/default-editor/044/.results/044-v02-backend.json"
+        },
+        {
+          "id": "044-v03-backend",
+          "plan": "044",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03: read-only, disk-full, sync, pre-swap, post-swap readback/dir-sync, cleanup and process termination faults leave complete old/new target plus truthful recovery clues",
+          "track": "generated Rust backend (fault injection)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/044/v03-backend.test.mjs"
+          ],
+          "expected_assertions": 63,
+          "result_file": "tests/default-editor/044/.results/044-v03-backend.json"
+        },
+        {
+          "id": "044-v01-av",
+          "plan": "044",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01 native desktop: real XTest input saves one 042 fixture edit through the File menu, toolbar button and Ctrl+S; no-change keeps mtime/inode",
+          "track": "native AV window (XTest)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/044/v01-av.test.mjs"
+          ],
+          "expected_assertions": 25,
+          "result_file": "tests/default-editor/044/.results/044-v01-av.json"
+        },
+        {
+          "id": "044-v02-av",
+          "plan": "044",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 native desktop: conflict dialog, cancel, exclusive Save As copy, reload confirmation and confirmed reload of the external source",
+          "track": "native AV window (XTest)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/044/v02-av.test.mjs"
+          ],
+          "expected_assertions": 12,
+          "result_file": "tests/default-editor/044/.results/044-v02-av.json"
+        },
+        {
+          "id": "044-v01-vue",
+          "plan": "044",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01 Vue desktop: real Chromium editing and menu/toolbar/Ctrl+S saves, no-change, and reopen from the saved bytes",
+          "track": "vue desktop (Playwright Chromium + generated Rust backend)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/044/v01-vue.test.mjs"
+          ],
+          "expected_assertions": 30,
+          "result_file": "tests/default-editor/044/.results/044-v01-vue.json"
+        },
+        {
+          "id": "044-v02-vue",
+          "plan": "044",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 Vue desktop: conflict comparison, cancel, exclusive Save As copy and reload confirmation",
+          "track": "vue desktop (Playwright Chromium + generated Rust backend)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/044/v02-vue.test.mjs"
+          ],
+          "expected_assertions": 16,
+          "result_file": "tests/default-editor/044/.results/044-v02-vue.json"
+        }
+      ]
+    },
+    {
+      "plan": "045",
+      "cases": [
+        {
+          "id": "045-v01-store",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01 host: a save of B held in flight while A is closed, C is activated and B is closed and reopened writes only B, never rewrites the active page and is refused by the new instance; concurrent opens of one identity make one tab; saves of one document are serial",
+          "track": "vue host (generated EditorStore + API client, held and released responses)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v01-store.test.mjs"
+          ],
+          "expected_assertions": 65,
+          "result_file": "tests/default-editor/045/.results/045-v01-store.json"
+        },
+        {
+          "id": "045-v02-store",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 host: a save of revision 1 held while revision 2 is confirmed settles only revision 1 and leaves revision 2 protected; quit-save does not pass over newer input, a cancelled Save As or a failed write",
+          "track": "vue host (generated EditorStore + API client, held and released responses)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v02-store.test.mjs"
+          ],
+          "expected_assertions": 68,
+          "result_file": "tests/default-editor/045/.results/045-v02-store.json"
+        },
+        {
+          "id": "045-v03-store",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 host: an outside file is protected under the independent store with its absolute source, recovery selects the source by identity into a separate copy, the source draft is consumed once the copy is confirmed, a rejected checkpoint keeps the application open",
+          "track": "vue host (generated EditorStore + API client, held and released responses)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v03-store.test.mjs"
+          ],
+          "expected_assertions": 44,
+          "result_file": "tests/default-editor/045/.results/045-v03-store.json"
+        },
+        {
+          "id": "045-v02-backend",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 backend: settlement removes only checkpoints within both bounds; unknown revisions are kept and reported; late old checkpoints do not revive; v1 records stay byte-identical; identical listing after SIGKILL and restart",
+          "track": "generated Rust backend (prebuilt binary)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v02-backend.test.mjs"
+          ],
+          "expected_assertions": 35,
+          "result_file": "tests/default-editor/045/.results/045-v02-backend.json"
+        },
+        {
+          "id": "045-v03-backend",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 backend: outside files get independent identities and a source record under the user data directory, never next to the file; per-store source guards; damaged latest record falls back to the previous valid one; refused writes are reported; identical listing after SIGKILL and restart; no data directory means no outside store",
+          "track": "generated Rust backend (prebuilt binary)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v03-backend.test.mjs"
+          ],
+          "expected_assertions": 50,
+          "result_file": "tests/default-editor/045/.results/045-v03-backend.json"
+        },
+        {
+          "id": "045-v02-av",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 native desktop: the window manager's close on unsaved changes opens the quit prompt, cancel keeps the window and the protected buffer, save-and-quit writes the current revision and only then the window closes",
+          "track": "native AV window (XTest + WM_DELETE_WINDOW)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v02-av.test.mjs"
+          ],
+          "expected_assertions": 14,
+          "result_file": "tests/default-editor/045/.results/045-v02-av.json"
+        },
+        {
+          "id": "045-v03-av",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 native desktop: an outside file's edit is protected under the data directory, the process is killed with SIGKILL, the restarted window lists the draft with its absolute source and recovers it as a separate copy saved to a new path; the source and its folder stay unchanged",
+          "track": "native AV window (XTest, crash and restart)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v03-av.test.mjs"
+          ],
+          "expected_assertions": 18,
+          "result_file": "tests/default-editor/045/.results/045-v03-av.json"
+        },
+        {
+          "id": "045-v02-vue",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 Vue desktop: a save held inside the backend while the later revision is confirmed settles only the saved revision; after both processes are killed the restarted application offers exactly the later revision and recovers it as a copy",
+          "track": "vue desktop (Playwright Chromium + generated Rust backend, crash and restart)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v02-vue.test.mjs"
+          ],
+          "expected_assertions": 16,
+          "result_file": "tests/default-editor/045/.results/045-v02-vue.json"
+        },
+        {
+          "id": "045-v03-vue",
+          "plan": "045",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 Vue desktop: an outside file's edit is protected under the data directory, both processes are killed, the restarted page lists the draft with its absolute source and recovers a separate copy saved to a new path; the source stays unchanged",
+          "track": "vue desktop (Playwright Chromium + generated Rust backend, crash and restart)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/045/v03-vue.test.mjs"
+          ],
+          "expected_assertions": 17,
+          "result_file": "tests/default-editor/045/.results/045-v03-vue.json"
+        }
+      ]
+    },
+    {
+      "plan": "046",
+      "cases": [
+        {
+          "id": "046-v01-backend",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01: catalog, name directory, link index, search and tree list exactly the .ad/.md documents (ASCII case-insensitive tail, original spelling; dir.ad is a directory; .ad.bak and internal data excluded); create_document creates exclusively per format and never overwrites; legacy create_page keeps .ad",
+          "track": "generated Rust backend (prebuilt binary, HTTP)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v01-backend.test.mjs"
+          ],
+          "expected_assertions": 34,
+          "result_file": "tests/default-editor/046/.results/046-v01-backend.json"
+        },
+        {
+          "id": "046-v01-vue",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01: tree rows, quick open, tab bar and status bar show the same documents with suffix and path; dir.ad expands; non-documents do not open; New dialog creates in the chosen format and opens an existing same-name document without overwriting",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v01-vue.test.mjs"
+          ],
+          "expected_assertions": 40,
+          "result_file": "tests/default-editor/046/.results/046-v01-vue.json"
+        },
+        {
+          "id": "046-v02-vue",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02: an ambiguous [[A]] offers both candidates, cancel and pick write nothing; the index and backlinks do not count it; a unique alias and an explicit path open exactly one document; the anchor is passed through; a missing target asks before creating",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v02-vue.test.mjs"
+          ],
+          "expected_assertions": 30,
+          "result_file": "tests/default-editor/046/.results/046-v02-vue.json"
+        },
+        {
+          "id": "046-v03-vue",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03: from a subdirectory .md, relative standard links in the read-only preview open the right file with the anchor passed through; literal, code and escaped [[..]] never navigate or reach create-page; a missing relative target is reported, not created; external URLs stay outside the workspace; the generated app wires format and both link events",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v03-vue.test.mjs"
+          ],
+          "expected_assertions": 27,
+          "result_file": "tests/default-editor/046/.results/046-v03-vue.json"
+        },
+        {
+          "id": "046-v03-engine",
+          "plan": "046",
+          "repo": "auto-down",
+          "case": "V-03/AC-03: the engine's document link policy — Markdown keeps [[..]] literal, relative standard links are routed with the raw href, external URLs keep the plain anchor, no policy = legacy wiki links; a 042 source-map oracle finds no link range inside code or escapes; the existing wiki-link DOM contract is unchanged",
+          "track": "engine (vitest, same-group auto-down worktree)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/tools/engine-case.mjs"
+          ],
+          "expected_assertions": 15,
+          "result_file": "tests/default-editor/046/.results/046-v03-engine.json"
+        },
+        {
+          "id": "046-v01-av",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01 native AV window: the real file tree opens .md and .ad rows by exact path (recents.txt), a directory named dir.ad expands instead of opening, non-document rows open nothing",
+          "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v01-av.test.mjs"
+          ],
+          "expected_assertions": 15,
+          "result_file": "tests/default-editor/046/.results/046-v01-av.json"
+        },
+        {
+          "id": "046-v02-av",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01 native AV window: the New dialog creates a document only in the explicitly chosen format (Markdown and AutoDown, no implicit twin of the other) and opens an existing same-name document without touching its bytes",
+          "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v02-av.test.mjs"
+          ],
+          "expected_assertions": 11,
+          "result_file": "tests/default-editor/046/.results/046-v02-av.json"
+        },
+        {
+          "id": "046-v03-av",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 native AV window: in the read-only preview of an .ad document a unique [[D]] opens D.ad; an ambiguous [[A]] opens the chooser listing A.ad and A.md, picks nothing on its own, cancel writes nothing, choosing A.md opens exactly A.md",
+          "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v03-av.test.mjs"
+          ],
+          "expected_assertions": 15,
+          "result_file": "tests/default-editor/046/.results/046-v03-av.json"
+        },
+        {
+          "id": "046-v04-av",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 native AV window: from a .md document a relative standard link opens the right file and the status bar reports the anchor; a missing relative target is reported in the status bar and not created; an external URL and a literal [[..]] do nothing",
+          "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v04-av.test.mjs"
+          ],
+          "expected_assertions": 15,
+          "result_file": "tests/default-editor/046/.results/046-v04-av.json"
+        },
+        {
+          "id": "046-v05-av",
+          "plan": "046",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 native AV window: a missing [[Nope]] asks before creating and cancel writes nothing; an escaped and an inline-code [[..]] are literal text, not links",
+          "track": "native AV window (XTest on DISPLAY=:99, in-process merged backend)",
+          "desktop": true,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/046/v05-av.test.mjs"
+          ],
+          "expected_assertions": 13,
+          "result_file": "tests/default-editor/046/.results/046-v05-av.json"
+        }
+      ]
+    },
+    {
+      "plan": "047",
+      "cases": [
+        {
+          "id": "047-v01-backend",
+          "plan": "047",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01: rename and move rewrite exactly the listed link addresses (UTF-8 byte ranges); examples, escapes, aliases, display text, titles and anchors stay byte for byte; relative links are recomputed in both directions; the document's own links follow; mention-to-link touches plain text only; an unclosed fence refuses to rewrite",
+          "track": "generated Rust backend (prebuilt binary, HTTP)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/047/v01-backend.test.mjs"
+          ],
+          "expected_assertions": 60,
+          "result_file": "tests/default-editor/047/.results/047-v01-backend.json"
+        },
+        {
+          "id": "047-v02-backend",
+          "plan": "047",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02: a plan whose files changed afterwards commits nothing (stale); ambiguous bare links, case-only renames and case collisions, mixed directories and self-nesting are refused with zero writes; movedir's three merge choices (skip/overwrite/both) each match their preview; legacy raw endpoints run through the checked path",
+          "track": "generated Rust backend (prebuilt binary, HTTP)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/047/v02-backend.test.mjs"
+          ],
+          "expected_assertions": 82,
+          "result_file": "tests/default-editor/047/.results/047-v02-backend.json"
+        },
+        {
+          "id": "047-v03-backend",
+          "plan": "047",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03: copy-flip, short write, surviving source and a killed process never lose the last good copy and never report full success; recovery resumes, keeps both or asks for a human decision; restore and restore_all behave the same under faults",
+          "track": "generated Rust backend (prebuilt binary, HTTP, fault injection)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/047/v03-backend.test.mjs"
+          ],
+          "expected_assertions": 68,
+          "result_file": "tests/default-editor/047/.results/047-v03-backend.json"
+        },
+        {
+          "id": "047-v04-vue",
+          "plan": "047",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 + V-03/AC-03 (Vue): every lifecycle entry shows the impact list and commits only after confirmation; cancel writes nothing; a change after the preview triggers a fresh preview; a refused plan shows its reason without a confirm button; a dirty page blocks before any preview; an interrupted move is recovered at startup",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/047/v04-vue.test.mjs"
+          ],
+          "expected_assertions": 38,
+          "result_file": "tests/default-editor/047/.results/047-v04-vue.json"
+        }
+      ]
+    },
+    {
+      "plan": "048",
+      "cases": [
+        {
+          "id": "048-v01-native",
+          "plan": "048",
+          "repo": "auto-ui",
+          "case": "V-01/V-02/V-03 (native core): action_config Shift normalization; autodown_editor & code_editor IME single-step undo/redo, cancel/focus-lost zero-write, doc_selection replacement, failing-clipboard Cut preservation, paste single-step undo, Markdown list/quote Enter continuation & fenced code block rules",
+          "track": "native core (auto-ui-compiler + auto-ui-runtime unit tests)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/048/v01-native.test.mjs"
+          ],
+          "expected_assertions": 20,
+          "result_file": "tests/default-editor/048/.results/048-v01-native.json"
+        },
+        {
+          "id": "048-v02-engine",
+          "plan": "048",
+          "repo": "auto-down",
+          "case": "V-01/V-03 (engine + Vue shell): @autodown/engine dist source-list-continue, generated sourceEol IME defer-emit/cancel/commit & CM6 markdownNewlineCommand one-step undo, generated App.vue Shift keymap preservation without global edit-key hijacking",
+          "track": "engine dist + generated Vue shell (headless Node)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/048/v02-engine.test.mjs"
+          ],
+          "expected_assertions": 40,
+          "result_file": "tests/default-editor/048/.results/048-v02-engine.json"
+        },
+        {
+          "id": "048-v01-vue-ime",
+          "plan": "048",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01 (Vue): real CDP IME composition preedit/cancel/focus-lost zero-write, single commit + 1 checkpoint, single Ctrl+Z restores exact bytes & settles draft, Ctrl+Y redoes, no cross-tab leak",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/048/v01-vue-ime.test.mjs"
+          ],
+          "expected_assertions": 18,
+          "result_file": "tests/default-editor/048/.results/048-v01-vue-ime.json"
+        },
+        {
+          "id": "048-v02-vue-commands",
+          "plan": "048",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 (Vue): Edit menu 6 commands + toolbar Undo/Redo enabled/disabled states, cross-paragraph Chinese+emoji Copy/Cut/Paste/SelectAll/Undo/Redo once each, clipboard-write-denied Cut preserves original text, read-only preview disabling, modal input focus isolation",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/048/v02-vue-commands.test.mjs"
+          ],
+          "expected_assertions": 35,
+          "result_file": "tests/default-editor/048/.results/048-v02-vue-commands.json"
+        },
+        {
+          "id": "048-v03-vue-continue-keys",
+          "plan": "048",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 (Vue): real Enter continuation & empty-item exit for unordered/ordered/task lists and blockquotes, fenced code block non-continuation, one-step Ctrl+Z undo, and Ctrl+Shift+O/F/D distinct from unshifted Ctrl shortcuts",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/048/v03-vue-continue-keys.test.mjs"
+          ],
+          "expected_assertions": 12,
+          "result_file": "tests/default-editor/048/.results/048-v03-vue-continue-keys.json"
+        }
+      ]
+    },
+    {
+      "plan": "049",
+      "cases": [
+        {
+          "id": "049-v01-native-selection-reveal",
+          "plan": "049",
+          "repo": "auto-ui",
+          "case": "V-01/V-03 (native core): code_editor directional selection (anchor > focus), text-shrink UTF-8 clamping, real viewport reveal reporting, unmounted/disposed/stale rejection, user-scroll reveal cancellation, and provider scroll_to non-unconditional return",
+          "track": "native core (auto-ui-runtime unit tests)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/049/v01-native-selection-reveal.test.mjs"
+          ],
+          "expected_assertions": 12,
+          "result_file": "tests/default-editor/049/.results/049-v01-native-selection-reveal.json"
+        },
+        {
+          "id": "049-v02-engine-range-map",
+          "plan": "049",
+          "repo": "auto-down",
+          "case": "V-02 (engine dist + generated Vue shell): @autodown/engine selection-map UTF-8/CJK/emoji byte<->UTF-16 mapping, directional clamping, literal non-overlapping match/replace-all (incl. replacement containing query, stale rev, empty query, scope), sourceEol CRLF offset roundtrip, and App.vue Ctrl+F/Ctrl+H/Ctrl+Shift+F isolation",
+          "track": "engine dist + generated Vue shell (headless Node)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/049/v02-engine-range-map.test.mjs"
+          ],
+          "expected_assertions": 35,
+          "result_file": "tests/default-editor/049/.results/049-v02-engine-range-map.json"
+        },
+        {
+          "id": "049-v01-vue-find",
+          "plan": "049",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01 (Vue): docked in-doc Ctrl+F find over unsaved CJK/mixed-case/emoji/multi-screen file, Aa case toggle, Enter/Shift+Enter & prev/next visible viewport scroll, preview find-only mode, Escape close & focus restore, zero /api/search_wiki calls, and independent Ctrl+Shift+F workspace search",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/049/v01-vue-find.test.mjs"
+          ],
+          "expected_assertions": 20,
+          "result_file": "tests/default-editor/049/.results/049-v01-vue-find.json"
+        },
+        {
+          "id": "049-v02-vue-replace",
+          "plan": "049",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 (Vue): Ctrl+H single replace, selection-scope replace, Replace All (with replacement containing query & overlapping pattern) + single Ctrl+Z undo, and zero-write guards for empty query, zero matches, stale-after-edit revision, readonly preview, and readonly file",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/049/v02-vue-replace.test.mjs"
+          ],
+          "expected_assertions": 22,
+          "result_file": "tests/default-editor/049/.results/049-v02-vue-replace.json"
+        },
+        {
+          "id": "049-v03-vue-view-restore",
+          "plan": "049",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 (Vue): per-tab view state restore across A->B->A preserving visible first line, backward selection direction (anchor > head) & cursor with zero content/dirty mutation, stale callback rejection, user-scroll cancellation of delayed restore, and safe clamping after disk truncation + reload",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/049/v03-vue-view-restore.test.mjs"
+          ],
+          "expected_assertions": 18,
+          "result_file": "tests/default-editor/049/.results/049-v03-vue-view-restore.json"
+        }
+      ]
+    },
+    {
+      "plan": "050",
+      "cases": [
+        {
+          "id": "050-v01-backend",
+          "plan": "050",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01: standalone open of CJK/spaced .md and .ad without AUTO_JADE_WORKSPACE; deduplicated startup list; zero .auto-jade created in file dir or cwd; running-instance open queue push/drain; external draft recovery across restart",
+          "track": "generated Rust backend (prebuilt binary, HTTP)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/050/v01-standalone-backend.test.mjs"
+          ],
+          "expected_assertions": 24,
+          "result_file": "tests/default-editor/050/.results/050-v01-backend.json"
+        },
+        {
+          "id": "050-v02-save-as-store",
+          "plan": "050",
+          "repo": "auto-jade",
+          "case": "V-01/V-02/AC-01/AC-02: deduplicated reopen keeps dirty tab; Save As cancel, target-open, concurrent-exists and readonly preserve old identity, bytes, dirty and draft; Save As success (.md -> .ad) writes exact bytes without rewriting, preserves old file, switches identity, updates recents and settles old draft; Vue import/export distinguishes export copy from saved",
+          "track": "generated Vue EditorStore + compiled Rust backend HTTP",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/050/v02-save-as-store.test.mjs"
+          ],
+          "expected_assertions": 42,
+          "result_file": "tests/default-editor/050/.results/050-v02-save-as-store.json"
+        },
+        {
+          "id": "050-v02-vue",
+          "plan": "050",
+          "repo": "auto-jade",
+          "case": "V-01/V-02/AC-01/AC-02 (Vue Chromium): standalone single-file startup without forcing workspace sidebar open; zero .auto-jade in file dir; multi-file drop & cancelled drag; Save As dialog cancel & commit; real browser File API import and real Blob download export labeled as export copy (never saved)",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/050/v02-vue-standalone-import-export.test.mjs"
+          ],
+          "expected_assertions": 18,
+          "result_file": "tests/default-editor/050/.results/050-v02-vue.json"
+        },
+        {
+          "id": "050-v03-assoc-rollback",
+          "plan": "050",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03: isolated XDG per-extension (.md / .ad) candidate install without hijacking defaults, independent opt-in, custom app switch, single-extension rollback, full uninstall restoring both pre-associated and unassociated baselines, zero changes to real user desktop config, and cross-repo pac.at/apps.manifest/auto-explorer alignment",
+          "track": "isolated XDG file-assoc CLI + cross-repo manifest verification",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/050/v03-assoc-rollback.test.mjs"
+          ],
+          "expected_assertions": 30,
+          "result_file": "tests/default-editor/050/.results/050-v03-assoc-rollback.json"
+        }
+      ]
+    },
+    {
+      "plan": "051",
+      "cases": [
+        {
+          "id": "051-v01-open-and-zero-walk",
+          "plan": "051",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01: deterministic 200-page depth-8 corpus SHA-256 hash; standalone single-file cold open performs zero workspace directory walk (walk_count===0, zero tree/index HTTP calls, zero .auto-jade); deferred workspace panel indexing; cold<=2s, warm<=500ms, first keystroke effective; bench-baseline P95 budgets met",
+          "track": "vue (headless Chromium + compiled generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/051/v01-open-and-zero-walk.test.mjs"
+          ],
+          "expected_assertions": 28,
+          "result_file": "tests/default-editor/051/.results/051-v01-open-and-zero-walk.json"
+        },
+        {
+          "id": "051-v02-typing-and-1mib",
+          "plan": "051",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02: auto-down incremental/cancellable ParseSession 100% parity & stale cancellation on 100 KiB and 1 MiB docs; rapid typing + CJK commit P95<=50ms with zero workspace index calls; 1 MiB file edit/save/reopen 100% byte-for-byte integrity without crash or drop",
+          "track": "auto-down engine + vue (headless Chromium + compiled generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/051/v02-typing-and-1mib.test.mjs"
+          ],
+          "expected_assertions": 23,
+          "result_file": "tests/default-editor/051/.results/051-v02-typing-and-1mib.json"
+        },
+        {
+          "id": "051-v03-coalesce-and-inc-index",
+          "plan": "051",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03: rapid typing draft checkpoint coalescing (draft_coalesced_count>0, non-regressing draft_conf); forced drain on QuitKeepClose and Save; crash/restart recovery of latest coalesced revision; 200-page incremental workspace index 100% byte-for-byte parity vs fresh rebuild after edit/save/rename/delete; corrupt cache recovery and stale non-backfill guards",
+          "track": "generated Vue EditorStore + compiled generated Rust backend",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/051/v03-coalesce-and-inc-index.test.mjs"
+          ],
+          "expected_assertions": 50,
+          "result_file": "tests/default-editor/051/.results/051-v03-coalesce-and-inc-index.json"
+        }
+      ]
+    },
+    {
+      "plan": "052",
+      "cases": [
+        {
+          "id": "052-v01-native-lossless",
+          "plan": "052",
+          "repo": "auto-ui",
+          "case": "V-01/AC-01 (native core): LosslessRichSession & AutodownEditorCore lossless mode on 13/13 non-empty headings, empty page, both READMEs, 写作示例.ad [[欢迎]] preservation, CJK IME preedit/cancel/commit, undo/redo, and protected/guard rejections",
+          "track": "native core (auto-ui-runtime --features autodown unit tests)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/052/v01-native-lossless.test.mjs"
+          ],
+          "expected_assertions": 8,
+          "result_file": "tests/default-editor/052/.results/052-v01-native-lossless.json"
+        },
+        {
+          "id": "052-v01-engine-lossless",
+          "plan": "052",
+          "repo": "auto-down",
+          "case": "V-01/AC-01 (TS engine dist): 13/13 non-empty sample-workspace headings insert-X byte parity + exact undo, empty page, both READMEs, 写作示例.ad [[欢迎]] preservation, and every protected/BOM/cross-block/mid-codepoint/stale/syntax-boundary rejection",
+          "track": "engine dist (headless Node)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/052/v01-engine-lossless.test.mjs"
+          ],
+          "expected_assertions": 140,
+          "result_file": "tests/default-editor/052/.results/052-v01-engine-lossless.json"
+        },
+        {
+          "id": "052-v02-vue-rich-edit",
+          "plan": "052",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 (Vue): default Source mode, 3-mode switcher without re-serialization, Rich Mode heading & paragraph CJK IME/typing/delete/replace preserving [[欢迎]] & YAML, unified Ctrl+Z/Y undo/redo across modes clearing dirty on original bytes, and Ctrl+S save & reopen via PLAN-044",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/052/v02-vue-rich-edit.test.mjs"
+          ],
+          "expected_assertions": 28,
+          "result_file": "tests/default-editor/052/.results/052-v02-vue-rich-edit.json"
+        },
+        {
+          "id": "052-v03-vue-fallback-guards",
+          "plan": "052",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 (Vue): protected syntax ([[欢迎]], fenced code, YAML), syntax-breaking input, cross-node selection, broken/out-of-range offsets, stale rev/tab_uid events -> zero source mutation & zero write requests, amber fallback banner with line/byte/pending preview, Cancel zero-write, and Switch-to-Source single-apply confirmation",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/052/v03-vue-fallback-guards.test.mjs"
+          ],
+          "expected_assertions": 32,
+          "result_file": "tests/default-editor/052/.results/052-v03-vue-fallback-guards.json"
+        }
+      ]
+    },
+    {
+      "plan": "053",
+      "cases": [
+        {
+          "id": "053-v01-native-engine-outline",
+          "plan": "053",
+          "repo": "auto-ui+auto-down",
+          "case": "V-01/V-03 (native core + engine dist): auto-ui-runtime plan053_ read-only view selection/copy/zero-write unit tests + @autodown/engine extractDocumentOutline & resolveAnchorTargets (skipped levels, duplicate headings, fenced/indented/frontmatter/math/mermaid pseudo-headings excluded, explicit {#id}/^anchor priority, ambiguity, missing, CRLF/BOM/CJK/emoji)",
+          "track": "native core + engine dist (headless)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/053/v01-native-engine-outline.test.mjs"
+          ],
+          "expected_assertions": 28,
+          "result_file": "tests/default-editor/053/.results/053-v01-native-engine-outline.json"
+        },
+        {
+          "id": "053-v01-vue-outline",
+          "plan": "053",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01 (Vue): live heading edits update OUTLINE panel, skipped levels preserved without fake headings, duplicate headings listed distinctly with line numbers and click-scrolled to each exact target, code-fence/indented pseudo-headings excluded, collapsible groups, and stale older parse result rejected without rollback",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/053/v01-vue-outline.test.mjs"
+          ],
+          "expected_assertions": 18,
+          "result_file": "tests/default-editor/053/.results/053-v01-vue-outline.json"
+        },
+        {
+          "id": "053-v02-vue-anchors",
+          "plan": "053",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02 (Vue): wikilink [[Target#anchor]] and Markdown relative ./Target.md#anchor & #anchor jump into dirty open tabs without overwriting from disk, scroll visibly into view, ambiguous anchor disambiguation popover picks exact target, missing anchor reports honest non-revealed feedback, and tab switch cancels stale reveal",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/053/v02-vue-anchors.test.mjs"
+          ],
+          "expected_assertions": 22,
+          "result_file": "tests/default-editor/053/.results/053-v02-vue-anchors.json"
+        },
+        {
+          "id": "053-v03-vue-reading-mode",
+          "plan": "053",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03 (Vue): enter Read Mode from scrolled directional selection on dirty doc, render live unsaved edits, select & Ctrl+C copy, block typing/Backspace/Delete/Ctrl+V/Ctrl+X/Ctrl+S with zero writes/revisions/buffer/file changes, and return to Edit Mode restoring exact selection & scrolled viewport",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/053/v03-vue-reading-mode.test.mjs"
+          ],
+          "expected_assertions": 20,
+          "result_file": "tests/default-editor/053/.results/053-v03-vue-reading-mode.json"
+        }
+      ]
+    },
+    {
+      "plan": "054",
+      "cases": [
+        {
+          "id": "054-v01-native-engine",
+          "plan": "054",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01/AC-03: auto-down parser/serializer/source-map/render-node image title preservation, CJK/space/parens/angle-bracket paths, remote-URL block & broken placeholder + auto-ui-runtime autodown_render View::Image & image_pipeline relative resolution + a2r-std exclusive binary fs",
+          "track": "native Rust (auto-ui-runtime + a2r-std) & @autodown/engine Vitest",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/054/v01-native-engine.test.mjs"
+          ],
+          "expected_assertions": 12,
+          "result_file": "tests/default-editor/054/.results/054-v01-native-engine.json"
+        },
+        {
+          "id": "054-v01-assets-backend",
+          "plan": "054",
+          "repo": "auto-jade",
+          "case": "V-01/V-02/V-03 backend: same-name distinct-dir PNG/JPEG reads, CJK/space/parens/title/escape paths, 047 Move & 050 Save-As relative path rewrite preview & targeted apply, O_EXCL unique naming & identical-hash reuse without overwrite, remote/out-of-scope/symlink/corrupt/perm-denied/copy-fail fault guards",
+          "track": "generated Rust backend (prebuilt binary, HTTP)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/054/v01-assets-backend.test.mjs"
+          ],
+          "expected_assertions": 42,
+          "result_file": "tests/default-editor/054/.results/054-v01-assets-backend.json"
+        },
+        {
+          "id": "054-v02-v03-vue-assets",
+          "plan": "054",
+          "repo": "auto-jade",
+          "case": "V-01/V-02/V-03 Vue Chromium: same-name distinct-pixel relative preview across dirs, broken placeholder keeping alt/src/reason, remote URL zero-network-request assertion, Insert Attachment conflict dialog (cancel zero-write, unique rename, ordinary attachment, single-undo preserving disk & shared refs), Save-As rewrite preview cancel/confirm, stale-tab unreferenced copy notice",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/054/v02-v03-vue-assets.test.mjs"
+          ],
+          "expected_assertions": 35,
+          "result_file": "tests/default-editor/054/.results/054-v02-v03-vue-assets.json"
+        }
+      ]
+    },
+    {
+      "plan": "055",
+      "cases": [
+        {
+          "id": "055-v01-history-backend",
+          "plan": "055",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01: A->B->C version history capture, duplicate C no-op, conflict & save-fail zero fake record, write-fail honesty (cancel vs explicit proceed), disable toggle without affecting save or draft recovery, rename preserves history identity, Save As starts fresh identity, cross-restart exact byte verification of A & B",
+          "track": "generated Rust backend (prebuilt binary, HTTP)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/055/v01-history-backend.test.mjs"
+          ],
+          "expected_assertions": 40,
+          "result_file": "tests/default-editor/055/.results/055-v01-history-backend.json"
+        },
+        {
+          "id": "055-v02-diff-restore-vue",
+          "plan": "055",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02: Vue Chromium History panel, pin & read-only side-by-side diff against dirty buffer with focus isolation & heading context, restore B to new copy tab leaving dirty tab & disk untouched, Save As on restored copy, external disk modification before Write-Back triggers PLAN-044 conflict protection",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/055/v02-diff-restore-vue.test.mjs"
+          ],
+          "expected_assertions": 30,
+          "result_file": "tests/default-editor/055/.results/055-v02-diff-restore-vue.json"
+        },
+        {
+          "id": "055-v03-quota-corrupt-isolation",
+          "plan": "055",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03: per-doc & global byte quota pruning after verifying new entry readable, pinned active-entry protection, corrupt entry diagnostic visibility, interrupted staged crash recovery, prune-fail honesty, foreign file safety, and byte-for-byte draft & source file isolation",
+          "track": "generated Rust backend (prebuilt binary, HTTP)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/055/v03-quota-corrupt-isolation.test.mjs"
+          ],
+          "expected_assertions": 35,
+          "result_file": "tests/default-editor/055/.results/055-v03-quota-corrupt-isolation.json"
+        }
+      ]
+    },
+    {
+      "plan": "056",
+      "cases": [
+        {
+          "id": "056-v01-workspace-focus-vue",
+          "plan": "056",
+          "repo": "auto-jade",
+          "case": "V-01/AC-01: Standalone single-file startup collapses workspace nav; 3-column separation (left: files/search/tags/trash, right: outline/backlinks/history); Focus Mode hides sidebars/chrome while preserving filename, dirty badge, draft error, draft recovery & conflict dialog; closing panels or exiting Focus Mode returns keyboard focus cleanly to active editor without misrouted keystrokes",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/056/v01-workspace-focus-vue.test.mjs"
+          ],
+          "expected_assertions": 32,
+          "result_file": "tests/default-editor/056/.results/056-v01-workspace-focus-vue.json"
+        },
+        {
+          "id": "056-v02-narrow-theme-zoom-vue",
+          "plan": "056",
+          "repo": "auto-jade",
+          "case": "V-02/AC-02: Responsive layout across 1440x900, 1100x750 & 640x480; narrow window opens dismissible temporary slide-over drawer (backdrop, close button & Escape focus return); Light & Dark theme token contrast; 150% zoom readability & operability; zero document rewrite, zero rev bump & preserved directional selection",
+          "track": "vue (headless Chromium + generated Rust backend)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/056/v02-narrow-theme-zoom-vue.test.mjs"
+          ],
+          "expected_assertions": 30,
+          "result_file": "tests/default-editor/056/.results/056-v02-narrow-theme-zoom-vue.json"
+        },
+        {
+          "id": "056-v03-prefs-fallback-reset",
+          "plan": "056",
+          "repo": "auto-jade",
+          "case": "V-03/AC-03: Independent layout preference persistence across restart (<user_data_dir>/layout-prefs.json); oversized/negative widths & corrupted/truncated JSON safely fall back to usable defaults with diagnostics; Reset Layout restores defaults with zero writes to user documents, drafts, or recents",
+          "track": "generated Rust backend + vue (headless Chromium)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/056/v03-prefs-fallback-reset.test.mjs"
+          ],
+          "expected_assertions": 30,
+          "result_file": "tests/default-editor/056/.results/056-v03-prefs-fallback-reset.json"
+        },
+        {
+          "id": "056-v04-native-layout-unit",
+          "plan": "056",
+          "repo": "auto-ui",
+          "case": "V-01/V-02/V-03 native core: auto-ui-runtime workspace_layout breakpoint/zoom clamping, corrupt prefs fallback, Escape priority & CodeEditorCore resize/focus-return selection & zero-rev-bump unit tests",
+          "track": "native Rust kernel (auto-ui-runtime unit tests)",
+          "desktop": false,
+          "cwd": ".",
+          "command": "node",
+          "args": [
+            "tests/default-editor/056/v04-native-layout-unit.test.mjs"
+          ],
+          "expected_assertions": 5,
+          "result_file": "tests/default-editor/056/.results/056-v04-native-layout-unit.json"
+        }
+      ]
+    }
+  ],
+  "upstream": [
+    {
+      "id": "upstream-autodown-vitest",
+      "repo": "auto-down",
+      "title": "@autodown/engine full Vitest suite (src/)",
+      "cwd": "../auto-down/autodown/packages/engine",
+      "command": "pnpm",
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "src"
+      ],
+      "runner": "vitest",
+      "expected_min_tests": 1000,
+      "note": "1 env-gated projection bridge file (source-map-042.projection.test.ts) runs via PLAN-042 cases 042-v01-parity / 042-v02-roundtrip / 042-v03-reject."
+    },
+    {
+      "id": "upstream-autodown-inline-palette",
+      "repo": "auto-down",
+      "title": "@autodown/engine inline-palette node:test suite",
+      "cwd": "../auto-down/autodown/packages/engine",
+      "command": "node",
+      "args": [
+        "--test",
+        "scripts/inline-palette.test.mjs"
+      ],
+      "runner": "node-test",
+      "expected_min_tests": 2
+    },
+    {
+      "id": "upstream-autodown-rust",
+      "repo": "auto-down",
+      "title": "autodown-core Rust unit & parity integration suite",
+      "cwd": "../auto-down/autodown/packages/engine",
+      "command": "cargo",
+      "args": [
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml"
+      ],
+      "runner": "cargo-test",
+      "expected_min_tests": 20
+    },
+    {
+      "id": "upstream-autoui-compiler",
+      "repo": "auto-ui",
+      "title": "auto-ui-compiler Rust unit suite (lib)",
+      "cwd": "../auto-ui",
+      "command": "cargo",
+      "args": [
+        "test",
+        "-p",
+        "auto-ui-compiler",
+        "--lib"
+      ],
+      "runner": "cargo-test",
+      "expected_min_tests": 1200,
+      "env": {
+        "CARGO_TARGET_DIR": "${REPO_ROOT}/../target"
+      }
+    },
+    {
+      "id": "upstream-autoui-runtime-editor",
+      "repo": "auto-ui",
+      "title": "auto-ui-runtime editor, autodown, layout, desktop-host & shortcut unit suites",
+      "cwd": "../auto-ui",
+      "command": "cargo",
+      "args": [
+        "test",
+        "-p",
+        "auto-ui-runtime",
+        "--features",
+        "ace-bridge autodown",
+        "--lib",
+        "--",
+        "--test-threads=1",
+        "ui::code_editor::core::tests::",
+        "ui::code_editor::core::search::tests::",
+        "ui::autodown_editor::",
+        "ui::autodown_render::",
+        "ui::workspace_layout::",
+        "ui::desktop_host::",
+        "app_registry::",
+        "shortcut_lookup_tests::"
+      ],
+      "runner": "cargo-test",
+      "expected_min_tests": 150,
+      "env": {
+        "CARGO_TARGET_DIR": "${REPO_ROOT}/../target"
+      }
+    },
+    {
+      "id": "upstream-autolang-a2r-std",
+      "repo": "auto-lang",
+      "title": "a2r-std Rust library unit suite (fs, process, json, path primitives consumed by auto-jade)",
+      "cwd": "../auto-lang",
+      "command": "cargo",
+      "args": [
+        "test",
+        "-p",
+        "a2r-std",
+        "--lib"
+      ],
+      "runner": "cargo-test",
+      "expected_min_tests": 100,
+      "env": {
+        "CARGO_TARGET_DIR": "${REPO_ROOT}/../target"
+      }
+    },
+    {
+      "id": "upstream-autolang-host-runtime",
+      "repo": "auto-lang",
+      "title": "auto-host-runtime Rust lib & integration suite",
+      "cwd": "../auto-lang",
+      "command": "cargo",
+      "args": [
+        "test",
+        "-p",
+        "auto-host-runtime",
+        "--lib",
+        "--tests"
+      ],
+      "runner": "cargo-test",
+      "expected_min_tests": 140,
+      "env": {
+        "CARGO_TARGET_DIR": "${REPO_ROOT}/../target"
+      }
+    }
+  ],
+  "rollback": [
+    {
+      "id": "rollback-050-md-ad",
+      "plan": "050",
+      "case_id": "050-v03-assoc-rollback",
+      "repo": "auto-jade",
+      "extensions": [
+        ".md",
+        ".ad"
+      ],
+      "cwd": ".",
+      "command": "node",
+      "args": [
+        "tests/default-editor/050/v03-assoc-rollback.test.mjs"
+      ],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/050/.results/050-v03-assoc-rollback.json"
+    }
+  ]
+}

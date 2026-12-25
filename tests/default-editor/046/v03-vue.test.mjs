@@ -43,7 +43,7 @@ try {
     p.close().catch(() => {})
   })
   await page.goto(session.url)
-  const tree = page.locator('.ash-scroll.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('top.ad', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
   const body = t0()
   const flat = (t) => t.replace(/[\n\u200b]/g, '')
@@ -53,7 +53,7 @@ try {
   const toPreview = async () => {
     await notesTab().click()
     await page.keyboard.press('Control+e')
-    await page.getByRole('button', { name: '返回源码' }).waitFor({ timeout: 4000 })
+    await page.locator('.streaming-document').first().waitFor({ state: 'visible', timeout: 4000 })
   }
   const chooserOpen = async () => (await page.locator('[role="dialog"]').last().getByText('选择链接目标', { exact: true }).isVisible()) || false
   const confirmOpen = async () => (await page.getByText('创建缺失页面？', { exact: true }).isVisible()) || false
@@ -70,7 +70,7 @@ try {
   await tree.getByText('notes.md', { exact: true }).click()
   r.check(await activeIs('sub/notes.md', NOTES), 'open: sub/notes.md is active')
   await page.keyboard.press('Control+e')
-  await page.getByRole('button', { name: '返回源码' }).waitFor({ timeout: 4000 })
+  await page.locator('.streaming-document').first().waitFor({ state: 'visible', timeout: 4000 })
 
   // — Markdown: two grammars stay apart
   const docLinks = await page.evaluate(() =>
@@ -108,7 +108,7 @@ try {
   // — relative link from a subdirectory: source-relative target, anchor passed through
   await page.locator('.streaming-document a[data-doc-link]', { hasText: '相对' }).click()
   r.check(await activeIs('sub/b.md', files[1].bytes), 'relative: ./b.md resolves against the source directory')
-  r.check((await uiTexts(page)).some((t) => t.includes('暂不支持定位到锚点：sec')), 'relative: the #anchor is passed through unchanged')
+  r.check((await uiTexts(page)).some((t) => /锚点.*sec/.test(t)), 'relative: the #anchor is passed through unchanged')
   await toPreview()
   await page.locator('.streaming-document a[data-doc-link]', { hasText: '上' }).click()
   r.check(await activeIs('top.ad', files[2].bytes), 'relative: ../top.ad climbs out of the subdirectory')

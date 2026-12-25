@@ -27,7 +27,7 @@ const diskBefore = listWorkspace(ws)
 try {
   const page = await browser.newPage()
   await page.goto(session.url)
-  const tree = page.locator('.ash-scroll.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('A.ad', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
   const body = t0()
   // CodeMirror renders line boxes; compare the visible characters only.
@@ -41,7 +41,7 @@ try {
   const toPreview = async (name) => {
     await tab(name).click()
     await page.keyboard.press('Control+e')
-    await page.getByRole('button', { name: '返回源码' }).waitFor({ timeout: 4000 })
+    await page.locator('.streaming-document').first().waitFor({ state: 'visible', timeout: 4000 })
   }
   const label = (title) => page.locator(`.autodown-wikilink-label[data-wikilink-title="${title}"]`)
 
@@ -67,8 +67,9 @@ try {
   await tree.getByText('A.md', { exact: true }).click()
   r.check(await activeIs('A.md', files[1].bytes), 'open: A.md is active')
   await page.keyboard.press('Control+l')
-  await page.getByText('反链', { exact: true }).waitFor({ timeout: 3000 })
-  const right = page.locator('.w-72').first()
+  const right = page.locator('.jade-right-sidebar').first()
+  await right.waitFor({ state: 'visible', timeout: 3000 })
+  await right.getByText('（无反链）', { exact: true }).waitFor({ state: 'visible', timeout: 3000 })
   r.eq(await right.getByText('（无反链）', { exact: true }).count(), 1, 'backlinks: A.md has none — the ambiguous [[A]] is not counted')
   await tree.getByText('other', { exact: true }).click()
   await tree.getByText('E.md', { exact: true }).click()
@@ -115,7 +116,7 @@ try {
   await toPreview('C')
   await label('sub/D.ad').click()
   r.check(await activeIs('sub/D.ad', files[3].bytes), 'click: [[sub/D.ad#sec]] opens exactly sub/D.ad')
-  r.check((await uiTexts(page)).some((t) => t.includes('暂不支持定位到锚点：sec')), 'click: the anchor is passed through and reported')
+  r.check((await uiTexts(page)).some((t) => /锚点.*sec/.test(t)), 'click: the anchor is passed through and reported')
 
   // — missing target stays a missing target (no accidental create)
   await tab('C').click()

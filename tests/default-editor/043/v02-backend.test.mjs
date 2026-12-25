@@ -15,13 +15,25 @@ import { insertXFixtures, FIXTURE_FILE } from './lib/expect.mjs'
 
 const r = recorder('043-v02-backend')
 const start = t0()
-const BIN = path.join(REPO, 'rust-workspace/auto-jade-fff4753f-back/bin/debug/auto-jade-fff4753f-back')
+function findGeneratedBackend() {
+  const wsDir = path.join(REPO, 'rust-workspace')
+  if (!fs.existsSync(wsDir)) return ''
+  const cands = []
+  for (const ent of fs.readdirSync(wsDir, { withFileTypes: true })) {
+    if (!ent.isDirectory() || !/^auto-jade-.*-back$/.test(ent.name)) continue
+    const p = path.join(wsDir, ent.name, 'bin', 'debug', ent.name)
+    if (fs.existsSync(p)) cands.push({ p, mtimeMs: fs.statSync(p).mtimeMs })
+  }
+  cands.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return cands[0]?.p ?? ''
+}
+const BIN = findGeneratedBackend()
 const missing = (why) => {
   console.error(`[043] preparation missing: ${why}`)
   console.error('  run: AUTO_UI_TOOL_BIN=<auto-ui-tool> node tests/default-editor/043/tools/prepare-backend.mjs')
   process.exit(3)
 }
-if (!fs.existsSync(BIN)) missing(`no generated backend at ${path.relative(REPO, BIN)}`)
+if (!BIN || !fs.existsSync(BIN)) missing('no generated backend under rust-workspace/auto-jade-*-back/bin/debug/')
 const binTime = fs.statSync(BIN).mtimeMs
 for (const f of ['api.at', 'wsys.at']) {
   const src = path.join(REPO, 'src/back', f)

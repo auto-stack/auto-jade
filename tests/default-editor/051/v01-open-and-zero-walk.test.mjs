@@ -104,12 +104,15 @@ try {
   }
 
   // 3. 200-page depth-8 workspace cold open: deferred non-critical panel indexes, cold <= 2000ms, warm <= 500ms
+  const wsData = path.join(RUNTIME, 'ws-data')
+  fs.mkdirSync(wsData, { recursive: true })
   const wsSession = await ensureVue('v01-ws', {
     ws: corpusA.wsDir,
     backCwd: RUNTIME,
     backPort: DEFAULT_BACK_PORT,
     frontPort: DEFAULT_FRONT_PORT,
     backEnv: {
+      AUTO_JADE_DATA_DIR: wsData,
       AUTO_OPEN_PATH: corpusA.daily100kRel,
     },
   })

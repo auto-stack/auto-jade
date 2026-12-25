@@ -25,10 +25,13 @@ export async function ensureVue(setId, files) {
   fs.mkdirSync(RUNTIME, { recursive: true })
   const ws = makeWorkspace(path.join(RUNTIME, `vue-ws-${setId}`), files)
 
+  const dataDir = path.join(RUNTIME, `vue-data-${setId}`)
+  fs.rmSync(dataDir, { recursive: true, force: true })
+  fs.mkdirSync(dataDir, { recursive: true })
   const backLog = path.join(RUNTIME, `vue-${setId}-back.log`)
   fs.rmSync(backLog, { force: true })
   const back = spawn(bin, [], {
-    env: { ...process.env, AUTO_JADE_WORKSPACE: ws, AUTO_HTTP_PORT: String(BACK_PORT) },
+    env: { ...process.env, AUTO_JADE_WORKSPACE: ws, AUTO_JADE_DATA_DIR: dataDir, AUTO_HTTP_PORT: String(BACK_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   back.stdout.on('data', (d) => fs.appendFileSync(backLog, d))

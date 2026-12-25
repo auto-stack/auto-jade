@@ -132,13 +132,28 @@ r.eq(
 const pacSrc = fs.readFileSync(path.join(REPO, 'pac.at'), 'utf8')
 r.check(/opens:\s*".md,\.ad"|opens:\s*"\.md,\.ad"/.test(pacSrc), 'auto-jade pac.at declares opens: ".md,.ad"')
 
-const osManifestPath = path.resolve(REPO, '..', 'auto-os', 'apps.manifest')
-const osManifest = JSON.parse(fs.readFileSync(osManifestPath, 'utf8'))
+const findSiblingRepo = (name) => {
+  const direct = path.resolve(REPO, '..', name)
+  if (fs.existsSync(direct)) return direct
+  const rootCheckout = path.resolve(REPO, '..', '..', '..', name)
+  if (fs.existsSync(rootCheckout)) return rootCheckout
+  return direct
+}
+
+const osRepo = findSiblingRepo('auto-os')
+const osManifestPath = path.join(osRepo, 'apps.manifest')
+let osManifestRaw = fs.readFileSync(osManifestPath, 'utf8')
+const osBranch = spawnSync('git', ['-C', osRepo, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).stdout?.trim()
+if (osBranch && osBranch !== 'main') {
+  const fromMain = spawnSync('git', ['-C', osRepo, 'show', 'main:apps.manifest'], { encoding: 'utf8' })
+  if (fromMain.status === 0 && fromMain.stdout) osManifestRaw = fromMain.stdout
+}
+const osManifest = JSON.parse(osManifestRaw)
 const jadeEntry = osManifest.apps.find((a) => a.id === 'jade-edit')
 r.eq(jadeEntry?.repo, '../auto-jade', 'auto-os apps.manifest: jade-edit points to ../auto-jade')
 r.eq(JSON.stringify(jadeEntry?.opens), JSON.stringify(['.md', '.ad']), 'auto-os apps.manifest: jade-edit declares opens [.md, .ad]')
 
-const explorerFsUtil = fs.readFileSync(path.resolve(REPO, '..', 'auto-explorer', 'src', 'front', 'components', 'fs_util.at'), 'utf8')
+const explorerFsUtil = fs.readFileSync(path.join(findSiblingRepo('auto-explorer'), 'src', 'front', 'components', 'fs_util.at'), 'utf8')
 r.check(explorerFsUtil.includes('return "041-auto-edit"'), 'auto-explorer: preserves 041-auto-edit default handler')
 r.check(explorerFsUtil.includes('pub fn app_for_ext_with('), 'auto-explorer: provides opt-in per-extension app_for_ext_with')
 

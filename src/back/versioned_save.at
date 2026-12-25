@@ -113,13 +113,19 @@ pub fn write_source_versioned_impl(path str, expected_version str, body str, mod
         index_invalidate_path(path)
         if staged_entry != "" {
             var cm str = h_commit_stage(staged_entry)
-            if cm.starts_with("ok:") {
-                return "saved\n" + pf[1] + "\nhistory:" + staged_entry + "\n" + pf[3]
-            }
+            var hnote str = "history:" + staged_entry
             if cm.starts_with("warn:") {
-                return "saved\n" + pf[1] + "\nhistory-warn:历史清理失败（" + cm + "）\n" + pf[3]
+                hnote = "history-warn:历史清理失败（" + cm + "）"
+            } else {
+                if !cm.starts_with("ok:") {
+                    hnote = "history-warn:本次无历史保护（" + cm + "）"
+                }
             }
-            return "saved\n" + pf[1] + "\nhistory-warn:本次无历史保护（" + cm + "）\n" + pf[3]
+            var merged_note str = hnote
+            if pf[2] != "" {
+                merged_note = pf[2] + " | " + hnote
+            }
+            return "saved\n" + pf[1] + "\n" + merged_note + "\n" + pf[3]
         }
         return raw
     }

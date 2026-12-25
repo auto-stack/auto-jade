@@ -42,7 +42,7 @@ try {
   })
 
   await page.goto(session.url)
-  const tree = page.locator('.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('LongFind.ad', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
   await tree.getByText('LongFind.ad', { exact: true }).click()
   await page.locator('.cm-content').waitFor({ state: 'visible', timeout: 8000 })

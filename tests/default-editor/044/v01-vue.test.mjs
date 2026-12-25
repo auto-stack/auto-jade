@@ -21,7 +21,7 @@ try {
   const page = await browser.newPage()
   const open = async () => {
     await page.goto(session.url)
-    const tree = page.locator('.ash-scroll.w-56').first()
+    const tree = page.locator('.jade-left-sidebar').first()
     const folder = tree.getByText('wiki', { exact: true }).first()
     await folder.waitFor({ state: 'visible', timeout: 15000 })
     await folder.click()
@@ -38,7 +38,7 @@ try {
     if (await row.isVisible()) await row.click()
     else await tree.getByText(stem, { exact: true }).first().click()
     const tabUp = () => page.evaluate(
-      (labels) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && labels.includes(e.textContent) && !e.closest('.w-56') && !e.closest('.cm-editor')),
+      (labels) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && labels.includes(e.textContent) && !e.closest('.jade-left-sidebar') && !e.closest('.cm-editor')),
       [stem, lbl],
     )
     for (const till = Date.now() + 8000; Date.now() < till && !(await tabUp()); ) await page.waitForTimeout(20)

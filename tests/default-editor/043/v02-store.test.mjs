@@ -70,7 +70,8 @@ const v = (x) => x.value
   r.check(!v(store.active_body).includes('\ufffd'), 'undecodable: no replacement character in the buffer')
 }
 
-// 3. Save on an edited UTF-8 document is closed until PLAN-044: no request.
+// 3. Legacy raw write_wiki stays permanently closed after PLAN-044: Save routes
+//    only through versioned save (and on transport failure keeps buffer dirty & disk untouched).
 {
   const f = fx.find((x) => x.name === '写作示例.ad')
   const path = 'wiki/save-closed.ad'
@@ -80,15 +81,14 @@ const v = (x) => x.value
   await run(() => store.SrcEdit(text))
   r.eq(v(store.active_dirty), true, 'save closed: dirty before Save')
   const writesBefore = ws.writes.length
-  const refusedBefore = v(store.writes_refused)
   await run(() => store.Save())
-  r.eq(ws.writes.length, writesBefore, 'save closed: no write request')
-  r.eq(v(store.writes_refused), refusedBefore + 1, 'save closed: Save is counted as refused')
-  r.check(/044/.test(v(store.save_note)), 'save closed: the note says why', v(store.save_note))
+  r.eq(ws.writes.length, writesBefore, 'save closed: zero legacy write_wiki requests')
+  r.check(ws.calls.some((c) => c.route === 'write_source_versioned'), 'save closed: Save routes exclusively via versioned save')
+  r.check(/save-failed|failed/.test(v(store.save_note)), 'save closed: transport failure reported honestly', v(store.save_note))
   r.eq(v(store.active_body), text, 'save closed: the buffer keeps the edit')
   r.eq(v(store.active_dirty), true, 'save closed: the document stays dirty')
   r.eq(ws.files.get(path), Buffer.from(f.bytes), 'save closed: the file on disk is untouched')
-  r.check(consoleTrail().some((l) => l.startsWith('save-closed: plan-044')), 'save closed: the console records it')
+  r.check(!ws.calls.some((c) => c.route === 'write_wiki'), 'save closed: legacy write_wiki never called')
 }
 
 // 4. No buffer ever carries a replacement character for undecodable bytes.

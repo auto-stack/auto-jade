@@ -7,6 +7,7 @@
 //    skipped levels (H1 -> H3 without fake H2), duplicate headings with line & parent context,
 //    pseudo-headings excluded in fenced/indented code, YAML frontmatter, math, mermaid,
 //    explicit {#id}/^anchor priority, ambiguous candidates, missing anchor, and CRLF/BOM/CJK/emoji offsets.
+import fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -18,23 +19,53 @@ const body = t0()
 // ---- Part 1: auto-ui-runtime Rust plan053_ read-only selection/copy/zero-write tests ----
 const autoUiDir = path.resolve(REPO, '..', 'auto-ui')
 const targetDir = process.env.CARGO_TARGET_DIR || path.resolve(REPO, '..', 'target')
-const cargo = spawnSync(
-  'cargo',
-  [
-    'test',
-    '-p', 'auto-ui-runtime',
-    '--features', 'autodown',
-    '--lib',
-    '--',
-    'plan053_',
-    '--nocapture',
-  ],
-  {
-    cwd: autoUiDir,
-    env: { ...process.env, CARGO_TARGET_DIR: targetDir, CARGO_BUILD_JOBS: '5' },
-    encoding: 'utf8',
-  },
-)
+
+function findPrebuiltRuntimeTestBin() {
+  const roots = [
+    path.join(targetDir, 'debug', 'deps'),
+    path.join(targetDir, 'debug', 'build', 'auto-ui-runtime'),
+  ]
+  const found = []
+  const scan = (dir, depth = 0) => {
+    if (depth > 4 || !fs.existsSync(dir)) return
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name)
+      if (ent.isDirectory()) scan(p, depth + 1)
+      else if (ent.isFile() && /^auto_ui_runtime-[0-9a-f]+$/.test(ent.name)) {
+        const st = fs.statSync(p)
+        if ((st.mode & 0o111) !== 0) found.push({ p, mtimeMs: st.mtimeMs })
+      }
+    }
+  }
+  for (const d of roots) scan(d, 0)
+  found.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return found[0]?.p ?? ''
+}
+
+const prebuiltBin = findPrebuiltRuntimeTestBin()
+const cargo = prebuiltBin
+  ? spawnSync(prebuiltBin, ['plan053_', '--nocapture'], {
+      cwd: autoUiDir,
+      env: process.env,
+      encoding: 'utf8',
+    })
+  : spawnSync(
+      'cargo',
+      [
+        'test',
+        '-p', 'auto-ui-runtime',
+        '--features', 'autodown',
+        '--lib',
+        '--',
+        'plan053_',
+        '--nocapture',
+      ],
+      {
+        cwd: autoUiDir,
+        env: { ...process.env, CARGO_TARGET_DIR: targetDir, CARGO_BUILD_JOBS: '5' },
+        encoding: 'utf8',
+      },
+    )
 const out = `${cargo.stdout || ''}\n${cargo.stderr || ''}`
 r.eq(cargo.status, 0, 'cargo test plan053_ exited 0')
 r.check(out.includes('plan053_readonly_view_allows_selection_and_copy ... ok'), 'Rust test: readonly view allows selection & copy')

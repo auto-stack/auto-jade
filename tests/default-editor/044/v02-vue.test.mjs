@@ -30,7 +30,7 @@ const browser = await chromium.launch()
 try {
   const page = await browser.newPage()
   await page.goto(session.url)
-  const tree = page.locator('.ash-scroll.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   const folder = tree.getByText('wiki', { exact: true }).first()
   await folder.waitFor({ state: 'visible', timeout: 15000 })
   await folder.click()
@@ -38,7 +38,7 @@ try {
   const openRow = async () => {
     await tree.getByText(stem, { exact: true }).first().click()
     for (const till = Date.now() + 8000; Date.now() < till; ) {
-      const up = await page.evaluate((s) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && e.textContent === s && !e.closest('.w-56') && !e.closest('.cm-editor')), stem)
+      const up = await page.evaluate((s) => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && e.textContent === s && !e.closest('.jade-left-sidebar') && !e.closest('.cm-editor')), stem)
       if (up) return true
       await page.waitForTimeout(20)
     }

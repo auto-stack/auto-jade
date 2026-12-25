@@ -43,7 +43,7 @@ const text = async (page, sel) => (await page.locator(sel).innerText()).replace(
 const openApp = async () => {
   const page = await browser.newPage()
   await page.goto(session.url)
-  await page.locator('.ash-scroll.w-56').first().waitFor({ state: 'visible', timeout: 15000 })
+  await page.locator('.jade-left-sidebar').first().waitFor({ state: 'visible', timeout: 15000 })
   return page
 }
 const waitText = async (page, sel, needle, ms) => {

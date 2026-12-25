@@ -2057,7 +2057,7 @@ store EditorStore {
             while idx < .tabs.len() {
                 if .tabs[idx].dirty {
                     if .tabs[idx].doc_id != "" {
-                        if .tabs[idx].draft_erev > .tabs[idx].draft_conf || .tabs[idx].draft_state != "saved" {
+                        if .tabs[idx].draft_state != "sending" && (.tabs[idx].draft_erev > .tabs[idx].draft_conf || .tabs[idx].draft_state != "saved") {
                             var doc str = .tabs[idx].doc_id
                             var erev int = .tabs[idx].draft_erev
                             var bsnap str = .tabs[idx].body
@@ -2254,12 +2254,18 @@ store EditorStore {
         // ----
         .SaveSeq(quit_mode) -> {
             .save_result = ""
-            // PLAN-053: 只读阅读模式 / 只读预览模式禁止借由保存快捷键或菜单触发磁盘写入。
-            if quit_mode == 0 && (.read_mode || .preview) {
+            // PLAN-053 / PLAN-057 (DEF-057-12): 只读阅读模式、只读预览模式或不可解码只读文档
+            // 严禁经保存快捷键或菜单触发磁盘写入，必须拒绝并计入 writes_refused。
+            if quit_mode == 0 && (.read_mode || .preview || .active_ro != "") {
                 .writes_refused = .writes_refused + 1
                 .save_result = "refused-readonly"
-                .save_note = "只读阅读模式禁止写入保存"
-                console_log("save-refused: read-mode")
+                if .active_ro != "" {
+                    .save_note = "只读文档（不可解码）禁止写入保存"
+                    console_log("save-refused: read-only " + .active_path)
+                } else {
+                    .save_note = "只读阅读模式禁止写入保存"
+                    console_log("save-refused: read-mode")
+                }
                 .console = console_lines()
             } else {
             var for_quit int = quit_mode
@@ -2344,9 +2350,10 @@ store EditorStore {
                             .save_note = "保存进行中——请等待本次写入完成"
                             console_log("save-busy: " + uid.str())
                         } else {
-                            // PLAN-051 T-03：Save / QuitSaveClose 前强制排空已合并的待写草稿检查点，
-                            // 确保即使保存取消/冲突/失败，最新未保存修订仍完整落盘保护。
-                            if .tabs[j].dirty && .tabs[j].doc_id != "" && .tabs[j].draft_erev > .tabs[j].draft_conf {
+                            // PLAN-051 T-03 + PLAN-057 (DEF-057-10)：Save / QuitSaveClose 前强制排空
+                            // 尚未发送的已合并草稿检查点；若已有检查点在途（draft_state == "sending"），
+                            // 绝不并发重发重复检查点，维护 PLAN-045 单在途排水不变量。
+                            if .tabs[j].dirty && .tabs[j].doc_id != "" && .tabs[j].draft_state != "sending" && .tabs[j].draft_erev > .tabs[j].draft_conf {
                                 var fd_doc str = .tabs[j].doc_id
                                 var fd_erev int = .tabs[j].draft_erev
                                 var fd_body str = .tabs[j].body
@@ -5699,7 +5706,7 @@ store EditorStore {
                         pv = ""
                     }
                     var rows = lc_impact_rows_of(pv)
-                    if rows.len() > 0 {
+                    if pv.contains("\nE|") && rows.len() > 0 {
                         .save_as_open = false
                         .save_as_rw_dst = dst
                         .save_as_rw_text = pv

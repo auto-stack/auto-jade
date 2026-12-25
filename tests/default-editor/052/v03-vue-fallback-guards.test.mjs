@@ -47,7 +47,7 @@ try {
   })
 
   await page.goto(session.url)
-  const tree = page.locator('.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   const guardItem = tree.getByText(/Guard\.ad|受保护测试/).first()
   await guardItem.waitFor({ state: 'visible', timeout: 15000 })
   await guardItem.click()

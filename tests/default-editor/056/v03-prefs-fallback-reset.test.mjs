@@ -136,6 +136,9 @@ try {
   const page = await ctx.newPage()
   await page.goto(vueSession.url)
   await page.locator('.jade-left-sidebar').waitFor({ state: 'visible', timeout: 15000 })
+  // Wait for initial boot tree fetch to settle before snapshotting workspace
+  await page.locator('.jade-left-sidebar').getByText('notes', { exact: true }).waitFor({ state: 'visible', timeout: 8000 })
+  await page.waitForTimeout(100)
 
   const corruptUi = await page.evaluate(() => ({
     corrupt: window.__autoJadeStore.layout_pref_corrupt.value,

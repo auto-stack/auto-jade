@@ -52,6 +52,8 @@ globalThis.dialog_open = () => ''
 globalThis.dialog_save = () => globalThis.__dialog_save ?? ''
 globalThis.Process = { exit: () => {} }
 globalThis.__vmOnly = () => {}
+globalThis.code_editor_cancel_anchor_reveal = () => {}
+globalThis.code_editor_view_snapshot = () => ''
 
 const origFetch = globalThis.fetch
 globalThis.fetch = (input, init) => {

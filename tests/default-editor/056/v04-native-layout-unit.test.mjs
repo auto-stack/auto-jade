@@ -14,21 +14,25 @@ const uiRoot = path.resolve(REPO, '..', 'auto-ui')
 const targetDir = process.env.CARGO_TARGET_DIR || path.resolve(REPO, '..', 'target')
 
 // Find prebuilt auto_ui_runtime test binary to avoid any implicit compilation.
-const depsDir = path.join(targetDir, 'debug', 'deps')
-let testBin = ''
-if (fs.existsSync(depsDir)) {
-  const candidates = fs
-    .readdirSync(depsDir)
-    .filter((f) => /^auto_ui_runtime-[0-9a-f]+$/.test(f))
-    .map((f) => {
-      const p = path.join(depsDir, f)
+const scanRoots = [
+  path.join(targetDir, 'debug', 'deps'),
+  path.join(targetDir, 'debug', 'build', 'auto-ui-runtime'),
+]
+const candidates = []
+const scanBins = (dir, depth = 0) => {
+  if (depth > 4 || !fs.existsSync(dir)) return
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name)
+    if (ent.isDirectory()) scanBins(p, depth + 1)
+    else if (ent.isFile() && /^auto_ui_runtime-[0-9a-f]+$/.test(ent.name)) {
       const st = fs.statSync(p)
-      return { p, mtimeMs: st.mtimeMs, exec: st.isFile() && (st.mode & 0o111) !== 0 }
-    })
-    .filter((x) => x.exec)
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
-  if (candidates.length > 0) testBin = candidates[0].p
+      if ((st.mode & 0o111) !== 0) candidates.push({ p, mtimeMs: st.mtimeMs })
+    }
+  }
 }
+for (const root of scanRoots) scanBins(root, 0)
+candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+let testBin = candidates[0]?.p ?? ''
 
 const bodyStart = t0()
 let out = ''

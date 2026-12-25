@@ -30,7 +30,7 @@ const browser = await chromium.launch()
 const openApp = async () => {
   const page = await browser.newPage()
   await page.goto(session.url)
-  const tree = page.locator('.ash-scroll.w-56').first()
+  const tree = page.locator('.jade-left-sidebar').first()
   await tree.getByText('wiki', { exact: true }).first().waitFor({ state: 'visible', timeout: 15000 })
   await tree.getByText('wiki', { exact: true }).first().click()
   await tree.getByText('q.ad', { exact: true }).first().click()
