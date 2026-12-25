@@ -24,7 +24,7 @@ touched_goals:
 
 **auto-jade、auto-down 牵头。** 从大纲和链接能滚到正确段落，阅读后返回原编辑位置。
 
-前置为 [049](049-document-search-and-view-state.md) 的交付回执（承接 042 解析、046 链接锚点与 049 定位接口，不依赖 052 富文本回写，Wave 3 可与 054、051 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-053)移交。
+前置为 [049](archived/049-document-search-and-view-state.md) 的交付回执（承接 042 解析、046 链接锚点与 049 定位接口，不依赖 052 富文本回写，Wave 3 可与 054、051 并行开发）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-053)移交。
 
 ## 1. 目标
 

@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-049
-status: reviewed
+status: archived
 feature_name: 增加文内查找替换和标签视图恢复
 author: [codex]
 created_at: 2026-12-22T08:10:17Z
-updated_at: 2026-12-25T06:50:00Z
+updated_at: 2026-12-25T06:58:00Z
 plan_revision: 2
-current_step: 4
+completion_kind: delivered
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-048]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade、auto-ui 牵头。** 查找定位到可见文字，全部替换可一次撤销，切页恢复光标和视口。
 
-前置为 [048](archived/048-ime-history-and-commands.md) 的交付回执。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-049)移交。
+前置为 [048](048-ime-history-and-commands.md) 的交付回执。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-049)移交。
 
 ## 1. 目标
 
@@ -55,7 +56,7 @@ Auto Store、原生选区与滚动控制器、Vue selection、原文范围。文
 
 ### 界面设计图
 
-![PLAN-049 文内查找替换浮层与视口定位设计图](attachments/designs/049-in-doc-find-replace.jpg)
+![PLAN-049 文内查找替换浮层与视口定位设计图](../attachments/designs/049-in-doc-find-replace.jpg)
 
 Ctrl+F 查找、Ctrl+H 替换，首版按字面匹配，支持大小写选项、前后跳转、计数和选区范围。空查询禁止替换。全部替换基于同一修订的非重叠匹配，逆序一次提交。预览只查不改。切页保存光标、选区方向、首个可见原文位置及偏移，重挂载后恢复。文本变短时夹到合法位置，用户主动滚动取消迟到定位。
 
@@ -98,11 +99,15 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down、auto-jade 在原文范围上完成单次与批量替换，核对历史和版本门。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui、auto-lang、auto-jade 接选区和视口回报，验证切页、旧实例销毁和边界。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-049 r2 · `outcome: pass` · `next: merge`（T-04 / AC-04 完成，详见 [PLAN-049-review.md](../reviews/PLAN-049-review.md)）。
+- 2026-12-25 · `stage: merge` · PLAN-049 r2 · checkpoints `prepared` / `landed` / `canonical_verified` / `archived` / `cleaned` · `outcome: pass` · 关闭回执。
+  - **受审与合入**：独立终审 [PLAN-049-review](../../reviews/PLAN-049-review.md) 通过（`reviewed_commit: 94c85fa`，docs-only 评审提交 `8ff60e0`）；三仓变基到含 PLAN-055/052 的最新 `main`/`master`（`auto-down master` `839031d → 9f69c39`，`auto-ui master` `73589365 → e65785be`，`auto-jade main` `0138a47 → 3d69d7e → 16f107e`），重编 `@autodown/engine`、`auto-ui-tool`、Vue 与后端后复跑 `auto-ui-runtime plan049_` 5/5 与 `node scripts/editor-check.mjs --plan 049` 5/5 全绿（136/136 断言，wallMs 910/1/1962/3397/1300 ms），随后 `--ff-only` 合入三仓主分支。
+  - **规范与归档**：SD-01 落 `docs/specs/editor-host-capabilities.md` §1.10，SD-02 落 `docs/specs/editor-safety.md` §10；本计划 `git mv` 至 `docs/plans/archived/049-document-search-and-view-state.md`，`docs/ARCHITECTURE.md` 与路线表同步更新；legacy `specs.json` 未写。
+  - **清理**：工作树 `/home/zpm/autostack/.wt/jade-049`、已合入分支 `plan-049-dev`（三仓）与暂存范围 `/home/zpm/autostack/plan-artifacts/plan-049` 核验清理。原生 AV 桌面实机交互与字面查找边界如实保留。
+- 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-049 r2 · `outcome: pass` · `next: merge`（T-04 / AC-04 完成，详见 [PLAN-049-review.md](../../reviews/PLAN-049-review.md)）。
   - 冻结基线：`auto-jade` `reviewed_commit: 94c85fa`（base `d5b96a8`）、`auto-ui` `1a6ca777`（base `2e7ba2de`）、`auto-down` `12118aa`（base `3e3cfd2`）、`auto-lang` `1f185ec173`（只读未改）；分支 `plan-049-dev`，工作树 `/home/zpm/autostack/.wt/jade-049/`。
   - 独立复跑：`auto-ui-runtime` `plan049_` 5/5（0.94s，零重编）、`@autodown/engine` `selection-map-source.test.ts` 4/4（8 ms）、`editor-check.mjs --plan 049` 5/5（136/136 断言，逐案 `wallMs` 922 / 1 / 1859 / 3409 / 1301 ms，全部 ≤10 s）及自设 102/102 边界探针全绿。
   - 规范与剩余限制：SD-01（`docs/specs/editor-host-capabilities.md` §1.9）与 SD-02（`docs/specs/editor-safety.md` §8）与交付行为一致，零 legacy `specs.json` 写入；原生 AV 桌面实机（`--desktop-only`）与字面查找边界如实保留。移交 T-05（merge）。
