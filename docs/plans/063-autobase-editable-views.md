@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-063
-status: execution_done
+status: reviewed
 feature_name: AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊）
 author: [codex]
 created_at: 2026-12-25T22:25:00Z
-updated_at: 2026-12-25T23:12:00Z
+updated_at: 2026-12-25T23:25:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-062]
 affects: [auto-jade]
@@ -62,7 +62,7 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/base.at` 与 `/api/base_{query,patch_prop,views_get,views_set}`（逐字节无损 Frontmatter 补丁 + 044 版本门）。
 - [x] T-02（work · V-02/AC-02）实现 `src/front/base_panel.at` 与表格/看板拖拽/画廊前端视图、筛选排序与新建记录，接入 Ribbon 与 `Ctrl+Shift+P`。
 - [x] T-03（work）补齐 `tests/default-editor/063/`、明暗截图与 SD-01/SD-02，确认 `--plan 063` 与 `--plan 061`/`062` 零回归。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-063-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-063-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-063`。
 
 ## 6. 复审记录
@@ -87,3 +87,5 @@ touched_goals:
     - `/home/zpm/autostack/plan-artifacts/plan-063/v02-base-kanban-light.png`
     - `/home/zpm/autostack/plan-artifacts/plan-063/v03-base-gallery-dark.png`
   - **待门控**：T-04 独立终审（review）与 T-05 fast-forward 合入归档（merge）。
+- 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-063 r1 · `outcome: pass` · `reviewed_commit: 1126016`（基线 `7f79d59`）· `next: merge`
+  - 独立复跑 `--plan 063` 2/2 PASS（88/88 断言：`277 ms` / `5853 ms` ≤ `10000 ms`）、`--plan 062` 2/2 PASS（61/61）、`--plan 061` 3/3 PASS（119/119），独立对抗探针 26/26 PASS；目视核验 4 张 Dark/Light 截图达标；上游 5 仓、`vendor/themes` 与 legacy `specs.json` 零修改；冻结 `SD-01`（`docs/specs/editor-host-capabilities.md` §1.18）与 `SD-02`（`docs/specs/editor-safety.md` §12）；0 条阻断发现（3 条非阻断观察）。详见 [PLAN-063-review.md](../reviews/PLAN-063-review.md)。
