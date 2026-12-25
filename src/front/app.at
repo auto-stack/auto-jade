@@ -1578,15 +1578,20 @@ fn source_of(body str) str {
     return body
 }
 
-/// PLAN-048：编辑写命令（撤销/重做/剪切/粘贴）启用门——必须有打开页、处于源码态且非只读。
-fn can_write_edit_of(tab_count int, src_show bool, active_ro str) bool {
+/// PLAN-048 / PLAN-052：编辑写命令（撤销/重做）启用门——必须有打开页、处于源码或受限保真富文本态且非只读。
+fn can_write_edit_of(tab_count int, src_show bool, rich_mode bool, active_ro str) bool {
     if tab_count <= 0 {
         return false
     }
-    if !src_show {
+    if !src_show && !rich_mode {
         return false
     }
     return active_ro == ""
+}
+
+/// PLAN-052：富文本受限保真模式实例键（按 key+uid 绑定，切页/重载换实例，同页编辑不重挂载）。
+fn rich_key_of(key str, uid int) str {
+    return key + "#rich-" + uid.str()
 }
 
 /// PLAN-048：编辑读命令（复制/全选）启用门——必须有打开页且处于源码态（只读源码仍允许复制与全选）。
@@ -1663,6 +1668,11 @@ widget App {
         // PLAN-046：预览标准链接点击 / 新建格式选择 / 链接目标消歧。
         OpenDocLink(str), NewFmt(str), AmbPick(str), AmbCancel,
         SrcEdit(str), ActSrcMode, ActSrcBack, PreviewFail(str, int, str), PreviewShown(str, int),
+        // PLAN-052：三模式切换、版本化局部补丁与受保护语法安全回退。
+        ActModeSource, ActModeRich, ActModePreview,
+        RichPatch(int, str, int, str, int, int, int, int, str, str),
+        RichFallback(int, str, int, str, str, int, int, int, str),
+        RichFallbackGoSource, RichFallbackApplyOnce, RichFallbackDismiss,
         FindEdit(str), FindRun, ActFindFiles, ActFindText, FindPick(str),
         QuickEdit(str), QuickPick(str), QuickConfirm, QuickCancel,
         CreateClick(str), CreateGo, CreateCancel,
@@ -1943,8 +1953,10 @@ widget App {
         // 预览实例身份 = 文档 key + 修订：修订前进即换实例，旧实例的迟到
         // 渲染随实例卸载而作废。
         preview_key => preview_key_of(.store.preview_key, .store.preview_rev)
-        // PLAN-048：六编辑命令按焦点/模式/只读的启用门。
-        edit_can_write => can_write_edit_of(.store.tab_count, .store.src_show, .store.active_ro)
+        // PLAN-052：受限保真富文本实例身份（key + uid）。
+        rich_key => rich_key_of(.store.active_key, .store.active_uid)
+        // PLAN-048 / PLAN-052：六编辑命令按焦点/模式/只读的启用门。
+        edit_can_write => can_write_edit_of(.store.tab_count, .store.src_show, .store.rich_mode, .store.active_ro)
         edit_can_read => can_read_edit_of(.store.tab_count, .store.src_show)
     }
 
@@ -2292,15 +2304,87 @@ widget App {
                                 }
                             }
                         }
-                        row (style: "h-7 px-3 items-center gap-2 shrink-0") {
-                            button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground") {
-                                text "预览（只读）Ctrl+E" {}
-                                onclick: .ActSrcMode
+                        // PLAN-052：三模式分段切换条（源码 [默认] | 富文本 (受限保真) | 只读预览 (Ctrl+E)）
+                        row (style: "h-9 px-3 items-center justify-center gap-1 shrink-0 border-b border-border/60 bg-muted/20") {
+                            row (style: "items-center gap-1 p-0.5 rounded-md border border-border bg-background/70") {
+                                if .store.editor_mode == "source" {
+                                    button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500 text-white") {
+                                        text "源码" {}
+                                        onclick: .ActModeSource
+                                    }
+                                }
+                                if .store.editor_mode != "source" {
+                                    button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded") {
+                                        text "源码" {}
+                                        onclick: .ActModeSource
+                                    }
+                                }
+                                if .store.editor_mode == "rich" {
+                                    button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500 text-white") {
+                                        text "富文本 (受限保真)" {}
+                                        onclick: .ActModeRich
+                                    }
+                                }
+                                if .store.editor_mode != "rich" {
+                                    button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded") {
+                                        text "富文本 (受限保真)" {}
+                                        onclick: .ActModeRich
+                                    }
+                                }
+                                if .store.editor_mode == "preview" {
+                                    button (variant: "text", style: "h-6 px-2.5 text-[12px] font-medium rounded bg-indigo-500 text-white") {
+                                        text "只读预览 (Ctrl+E)" {}
+                                        onclick: .ActModePreview
+                                    }
+                                }
+                                if .store.editor_mode != "preview" {
+                                    button (variant: "text", style: "h-6 px-2.5 text-[12px] text-muted-foreground rounded") {
+                                        text "只读预览 (Ctrl+E)" {}
+                                        onclick: .ActModePreview
+                                    }
+                                }
                             }
-                            if .store.preview {
-                                button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground") {
-                                    text "返回源码" {}
-                                    onclick: .ActSrcBack
+                        }
+                        // PLAN-052：受保护语法安全回退横幅（富文本态触发；原文 100% 不变，零写请求）
+                        if .store.rich_fallback_open && .store.rich_fallback_stage == "banner" {
+                            row (style: "mx-4 my-2 px-3.5 py-2.5 items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-950/40 shrink-0") {
+                                col (style: "flex-1 gap-1 min-w-0") {
+                                    text "${.store.rich_fallback_msg} — 原文位置 第 ${.store.rich_fallback_line} 行 [字节 ${.store.rich_fallback_start}..${.store.rich_fallback_end}]" {
+                                        style: "text-[12px] font-medium text-amber-200"
+                                    }
+                                    if .store.rich_fallback_pending != "" {
+                                        text "待输入内容：「${.store.rich_fallback_pending}」" {
+                                            style: "text-[11px] text-amber-300/90"
+                                        }
+                                    }
+                                }
+                                row (style: "items-center gap-2 shrink-0") {
+                                    button (variant: "text", style: "h-7 px-3 text-[12px] font-medium rounded bg-amber-500 text-zinc-950") {
+                                        text "切回源码并定位" {}
+                                        onclick: .RichFallbackGoSource
+                                    }
+                                    button (variant: "text", style: "h-7 px-2.5 text-[12px] rounded border border-border text-muted-foreground") {
+                                        text "取消" {}
+                                        onclick: .RichFallbackDismiss
+                                    }
+                                }
+                            }
+                        }
+                        // PLAN-052：已切回源码定位后的单次确认应用条（未确认不静默应用、不静默丢弃）
+                        if .store.rich_fallback_open && .store.rich_fallback_stage == "confirm_source" {
+                            row (style: "mx-4 my-1.5 px-3 py-2 items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-950/30 shrink-0") {
+                                text "已定位至源码 第 ${.store.rich_fallback_line} 行 [字节 ${.store.rich_fallback_start}..${.store.rich_fallback_end}] · 待输入内容：「${.store.rich_fallback_pending}」" {
+                                    style: "text-[12px] text-amber-200 flex-1"
+                                }
+                                row (style: "items-center gap-2 shrink-0") {
+                                    button (variant: "text", style: "h-7 px-3 text-[12px] font-medium rounded bg-amber-500 text-zinc-950") {
+                                        text "确认应用到源码" {}
+                                        onclick: .RichFallbackApplyOnce
+                                    }
+                                    button (variant: "text", style: "h-7 px-2.5 text-[12px] rounded border border-border text-muted-foreground") {
+                                        text "取消" {}
+                                        onclick: .RichFallbackDismiss
+                                    }
                                 }
                             }
                             button (variant: "text", style: "h-6 px-2 text-[12px] text-muted-foreground ml-auto") {
@@ -2414,6 +2498,16 @@ widget App {
                                         }
                                     }
                                 }
+                            }
+                        }
+                        // PLAN-052：受限保真富文本编辑器（严禁整文 oninput 回写；仅提交版本化 SrcPatch 或安全回退）
+                        if .store.rich_mode {
+                            autodown_editor (key: .rich_key, content: .editor_source, lossless_mode: true, format: preview_fmt_of(.store.active_path), doc_uid: .store.active_uid, doc_key: .store.active_key, doc_rev: .store.active_rev, can_edit: .store.active_ro == "", show_actions: false, dark_mode: .dark_mode, style: "flex-1 w-full") {
+                                on "rich-patch": .RichPatch,
+                                on "rich-fallback": .RichFallback,
+                                on "rich-undo": .ActUndo,
+                                on "rich-redo": .ActRedo,
+                                on "open-wiki-link": .OpenWikiLink
                             }
                         }
                         // 只读预览（PLAN-043）：只消费进入预览时的原文快照，
@@ -3770,9 +3864,21 @@ widget App {
         // 受保护流在 store，内部业务同步仍走 store.Reload 原边界）。
         // —— 源码模式与只读预览（PLAN-043）：App 只做薄委托，策略在 store。
         .SrcEdit(text) -> { store.SrcEdit(text) }
-        // Ctrl+E / 菜单「只读预览」/ 编辑区按钮：同一入口，往返切换。
+        // Ctrl+E / 菜单「只读预览」/ 编辑区三模式按钮：统一经 store.SrcMode，绝不触发重序列化。
         .ActSrcMode -> { store.SrcToggle() }
         .ActSrcBack -> { store.SrcMode("source") }
+        .ActModeSource -> { store.SrcMode("source") }
+        .ActModeRich -> { store.SrcMode("rich") }
+        .ActModePreview -> { store.SrcMode("preview") }
+        .RichPatch(uid, key, rev, base_ver, byte_start, byte_end, unit_start, unit_end, insert_text, expected_before) -> {
+            store.RichPatch(uid, key, rev, base_ver, byte_start, byte_end, unit_start, unit_end, insert_text, expected_before)
+        }
+        .RichFallback(uid, key, rev, reason, msg, line, byte_start, byte_end, pending_text) -> {
+            store.RichFallback(uid, key, rev, reason, msg, line, byte_start, byte_end, pending_text)
+        }
+        .RichFallbackGoSource -> { store.RichFallbackGoSource() }
+        .RichFallbackApplyOnce -> { store.RichFallbackApplyOnce() }
+        .RichFallbackDismiss -> { store.RichFallbackDismiss() }
         .PreviewFail(key, rev, reason) -> { store.PreviewFail(key, rev, reason) }
         .PreviewShown(key, rev) -> { store.PreviewShown(key, rev) }
         .Reload -> { store.RequestReload() }

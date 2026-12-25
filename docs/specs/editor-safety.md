@@ -248,7 +248,6 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
      与提示「导出副本（原路径未写回）」，**绝不**伪报「已保存」，不修改 `original_body`，
      不清 `dirty`，不触碰原磁盘文件。
 
-
 ## 8. 历史版本只读比较、恢复副本与写回冲突保护（PLAN-055 · SD-02）
 
 > 状态：**已实现（T-02），待复审**。权威实现：`src/front/history_panel.at`、
@@ -270,3 +269,21 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - 若磁盘文件期间被外部修改，后端返回 `conflict` 且宿主立即呈现 §5 冲突保护对话框，完整保留外部磁盘字节与当前脏标签缓冲，绝不静默覆盖。
 5. **历史写失败诚实警示**：
    - 保存阶段若后端返回 `history-warn`（如历史目录不可写或超出配额），宿主打开「本次无历史保护」确认层，提供「取消保存」（磁盘与脏标不变）与「仍要保存（无历史保护）」（显式走 `replace-no-history` 并在状态栏如实标注无历史保护），绝不伪造已受保护回执。
+## 9. 受限保真富文本局部补丁门与安全回退（PLAN-052 · SD-02）
+
+> 状态：**已实现（Vue 完整链路 + 原生内核单元测试），随 PLAN-052 交付（AC-02 / AC-03）**。权威实现：`auto-down` `src/editor/engine/lossless-rich-patch.ts` + `EngineEditor.vue`（`losslessMode`）、`auto-ui` `ui/autodown_editor/lossless.rs` + `core.rs` + `auto-ui-tools/src/vue.rs`（`__autoJadeRichBridge`）、`auto-jade` `src/front/editor_store.at`（`RichPatch` / `RichFallback` / `RichFallbackGoSource` / `RichFallbackApplyOnce` / `RichFallbackDismiss`）与 `src/front/app.at`。验证：`tests/default-editor/052/`。
+
+1. **禁止整文重序列化覆盖缓冲**：
+   - 受限保真富文本模式（`editor_mode = "rich"`）下，`AutoDownEditor` 停用 `serialize(doc, true)` 的整文 `update` 回写并隐藏内置 Save 按钮；原生 `AutodownEditorCore` 启用 `lossless_mode` 后停用 `emit_document` 骨架重建，直接返回经局部补丁维护的精确原文。
+   - 宿主仅接受来自受核验局部切片的 `RichPatch`；旧整文入口 `App .Edit` 继续保持关闭。
+2. **宿主补丁五重门（`store.RichPatch`）**：
+   - 必须同时满足：①有活动页、处于 `rich_mode` 且非只读（`active_ro == ""`）；②来源身份 `uid == active_uid`、`key == active_key`、`rev == active_rev`；③`base_ver` 非空且字节与宿主单元区间合法不越界；④原缓冲 `substr(unit_start, unit_end - unit_start) == expected_before` 逐字符匹配；⑤引擎侧已完成 PLAN-042 `applySourcePatches`、语法边界检查与后置结构不变量（块序/受保护段零漂移、`invertPatches` 逐字节还原）验证。
+   - 任一不满足立即整批拒绝，计入 `rich_stale_dropped`，零正文变更、零脏标翻动、零草稿与磁盘写入。
+3. **受保护语法降级与安全回退横幅（`store.RichFallback`）**：
+   - 命中受保护语法（双链、链接、图片、代码、转义、YAML、表 IAL、未知 `$Ext(`、BOM）、非普通块、跨节点/跨块选区或破坏语法边界的输入时，保持原文 100% 不变与零写请求，展示琥珀色安全回退横幅，明确给出原因、原文行号、UTF-8 字节区间及 `待输入内容` 预览。
+   - 过期或来自其他标签页的回退事件直接丢弃（计入 `rich_stale_dropped`），绝不覆盖当前页横幅。
+   - `取消` 仅关闭横幅，零原文改动、零写请求。
+   - `切回源码并定位` 切换到源码模式并定位选区到精确字节区间，**绝不**静默应用待输入内容、也**绝不**静默丢弃；当存在 `待输入内容` 时展示源码确认条，用户显式点击 `确认应用到源码` 后**仅应用一次**并立即清空挂起状态，重复触发被拒绝。
+4. **单一历史与单一保存门**：
+   - 每次通过校验的 `RichPatch` 以独立隔离事务同步进入活动页 `CodeEditor` 历史栈，实现源码与富文本跨模式单一 `Ctrl+Z` / `Ctrl+Y` 撤销重做；撤回至 `original_body` 时 `dirty` 清除并结算草稿（`discarded`）。
+   - `Ctrl+S` 与宿主保存入口统一走 §5 PLAN-044 `write_source_versioned` 版本化原子保存门。

@@ -1,0 +1,57 @@
+{
+  "plan": "052",
+  "cases": [
+    {
+      "id": "052-v01-native-lossless",
+      "plan": "052",
+      "repo": "auto-ui",
+      "case": "V-01/AC-01 (native core): LosslessRichSession & AutodownEditorCore lossless mode on 13/13 non-empty headings, empty page, both READMEs, 写作示例.ad [[欢迎]] preservation, CJK IME preedit/cancel/commit, undo/redo, and protected/guard rejections",
+      "track": "native core (auto-ui-runtime --features autodown unit tests)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/052/v01-native-lossless.test.mjs"],
+      "expected_assertions": 8,
+      "result_file": "tests/default-editor/052/.results/052-v01-native-lossless.json"
+    },
+    {
+      "id": "052-v01-engine-lossless",
+      "plan": "052",
+      "repo": "auto-down",
+      "case": "V-01/AC-01 (TS engine dist): 13/13 non-empty sample-workspace headings insert-X byte parity + exact undo, empty page, both READMEs, 写作示例.ad [[欢迎]] preservation, and every protected/BOM/cross-block/mid-codepoint/stale/syntax-boundary rejection",
+      "track": "engine dist (headless Node)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/052/v01-engine-lossless.test.mjs"],
+      "expected_assertions": 140,
+      "result_file": "tests/default-editor/052/.results/052-v01-engine-lossless.json"
+    },
+    {
+      "id": "052-v02-vue-rich-edit",
+      "plan": "052",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 (Vue): default Source mode, 3-mode switcher without re-serialization, Rich Mode heading & paragraph CJK IME/typing/delete/replace preserving [[欢迎]] & YAML, unified Ctrl+Z/Y undo/redo across modes clearing dirty on original bytes, and Ctrl+S save & reopen via PLAN-044",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/052/v02-vue-rich-edit.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/052/.results/052-v02-vue-rich-edit.json"
+    },
+    {
+      "id": "052-v03-vue-fallback-guards",
+      "plan": "052",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 (Vue): protected syntax ([[欢迎]], fenced code, YAML), syntax-breaking input, cross-node selection, broken/out-of-range offsets, stale rev/tab_uid events -> zero source mutation & zero write requests, amber fallback banner with line/byte/pending preview, Cancel zero-write, and Switch-to-Source single-apply confirmation",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/052/v03-vue-fallback-guards.test.mjs"],
+      "expected_assertions": 32,
+      "result_file": "tests/default-editor/052/.results/052-v03-vue-fallback-guards.json"
+    }
+  ]
+}

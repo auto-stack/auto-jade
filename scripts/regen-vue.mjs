@@ -290,6 +290,40 @@ console.log('[regen-vue] 补件：src/vm-natives.ts 运行期垫片（console �
   console.log('[regen-vue] 补件：Vue 真实文件导入 (<input type="file">) + 导出副本 (Blob download) 桥接线')
 }
 
+// ②c-3 补件 4（PLAN-052）：Vue 受限保真富文本补丁与 CodeMirror 单一历史桥 + 安全回退定位/单次应用桥。
+{
+  const storeTs = path.join(vueDir, 'src', 'stores', 'useEditorStore.ts')
+  let s = fs.readFileSync(storeTs, 'utf8')
+  const patchAnchor = "console_log('rich-patch-applied: ' + key + ' [' + String(byte_start) + '..' + String(byte_end) + ']');"
+  const patchAnchorAlt = 'console_log("rich-patch-applied: " + key + " [" + String(byte_start) + ".." + String(byte_end) + "]");'
+  const patchRe = /console_log\(['"]rich-patch-applied: ['"][^\n;]*\);?/
+  if (!patchRe.test(s)) {
+    throw new Error('[regen-vue] 补件 "PLAN-052 rich-patch-applied" anchor 未命中')
+  }
+  s = s.replace(
+    patchRe,
+    (m) => m + '\n;(globalThis as any).__autoJadeRichBridge?.applyPatch?.(key, prev_body, unit_start, unit_end, insert_text);',
+  )
+  const goSrcRe = /console_log\(['"]rich-fallback-go-source: ['"][^\n;]*\);?/
+  if (!goSrcRe.test(s)) {
+    throw new Error('[regen-vue] 补件 "PLAN-052 rich-fallback-go-source" anchor 未命中')
+  }
+  s = s.replace(
+    goSrcRe,
+    (m) => m + '\n;setTimeout(() => { (globalThis as any).__autoJadeRichBridge?.revealByteRange?.(active_key.value, active_body.value, rich_fallback_start.value, rich_fallback_end.value) }, 0);',
+  )
+  const applyOnceRe = /console_log\(['"]rich-fallback-apply-once: ['"][^\n;]*\);?/
+  if (!applyOnceRe.test(s)) {
+    throw new Error('[regen-vue] 补件 "PLAN-052 rich-fallback-apply-once" anchor 未命中')
+  }
+  s = s.replace(
+    applyOnceRe,
+    (m) => m + '\n;(globalThis as any).__autoJadeRichBridge?.insertAtByteRange?.(fb_key, fb_body, fb_start, fb_end, fb_pending);',
+  )
+  fs.writeFileSync(storeTs, s)
+  console.log('[regen-vue] 补件：PLAN-052 受限保真富文本单一历史同步 + 安全回退定位/单次确认应用桥')
+}
+
 // ②d/②e（补件 3/4）已随上游 PLAN-682 delivered 撤除（2026-09-22 回执步，
 // 见头注三批退役：1914 原生直发 :key 绑定 + gen-only 物化扫描落地）。
 

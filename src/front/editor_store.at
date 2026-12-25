@@ -545,6 +545,25 @@ store EditorStore {
         var history_warn_version str = ""
         var history_warn_body str = ""
         var history_warn_note str = ""
+        // —— PLAN-052 受限保真富文本模式、版本化局部补丁与安全回退 ——
+        // editor_mode 缺省 "source"；"rich" 为按原文范围受限保真编辑；"preview" 为只读预览。
+        // 切换模式绝不重序列化、不改写 active_body / dirty / active_rev。
+        var editor_mode str = "source"
+        var rich_mode bool = false
+        var rich_stale_dropped int = 0
+        var rich_patches_applied int = 0
+        var rich_last_base_ver str = ""
+        var rich_fallback_open bool = false
+        var rich_fallback_stage str = ""
+        var rich_fallback_reason str = ""
+        var rich_fallback_msg str = ""
+        var rich_fallback_line int = 0
+        var rich_fallback_start int = 0
+        var rich_fallback_end int = 0
+        var rich_fallback_pending str = ""
+        var rich_fallback_uid int = 0
+        var rich_fallback_key str = ""
+        var rich_fallback_rev int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -585,6 +604,9 @@ store EditorStore {
         HistoryRestoreCopy(str, int, str),
         HistoryWriteBackOpen, HistoryWriteBackCancel, HistoryWriteBackGo,
         HistoryWarnCancel, HistoryWarnProceed,
+        RichPatch(int, str, int, str, int, int, int, int, str, str),
+        RichFallback(int, str, int, str, str, int, int, int, str),
+        RichFallbackGoSource, RichFallbackApplyOnce, RichFallbackDismiss,
     }
 
     on {
@@ -603,8 +625,8 @@ store EditorStore {
             .active_dirty = .tabs[i].dirty
             .active_uid = .tabs[i].tab_uid
             .sel_gen = .sel_gen + 1
-            // PLAN-043：修订与只读原因随活动页投影；预览票据属于离开的文档，
-            // 切页即退出预览（票据不跨文档复活）。
+            // PLAN-043 / PLAN-052：修订与只读原因随活动页投影；切页默认回到源码，
+            // 清理旧文档的预览票据与安全回退横幅，防止跨文档串扰。
             .active_rev = .tabs[i].src_rev
             .active_ro = .tabs[i].src_ro
             .preview = false
@@ -617,7 +639,14 @@ store EditorStore {
                     history_pin(prev_pin, false).wait
                 } catch (e_hp) {}
             }
+            .rich_mode = false
+            .editor_mode = "source"
             .src_show = true
+            .rich_fallback_open = false
+            .rich_fallback_stage = ""
+            .rich_fallback_reason = ""
+            .rich_fallback_msg = ""
+            .rich_fallback_pending = ""
         }
 
         // ---- Open({path})：已开 tab 激活；否则 exists 守卫 + 读盘新 tab ----
@@ -786,8 +815,12 @@ store EditorStore {
                 .active_dirty = .tabs[j].dirty
                 if changed {
                     // 文档修订已前进：在途预览快照过期，票据作废。
+                    // PLAN-052：若当前处于受限保真富文本态（如由单一历史撤销/重做触发），保持富文本态。
                     .preview = false
-                    .src_show = true
+                    if !.rich_mode {
+                        .src_show = true
+                        .editor_mode = "source"
+                    }
                     if .tabs[j].dirty {
                         if .tabs[j].doc_id == "" {
                             if !.draft_allocating {
@@ -844,11 +877,8 @@ store EditorStore {
             store.Edit(text)
         }
 
-        // ---- 源码 ⇄ 只读预览（PLAN-043）。进预览 = 为活动文档开一张票据
-        //（key + 修订）并对原文拍快照；预览视图只读快照，不碰 tab.body、
-        // 不写盘、不动控件历史与光标（源码控件保持挂载，仅隐藏）。任何被
-        // 接受的原文变更或切页都使票据作废（Edit/TabActivate 清 preview）。
-        //----
+        // ---- 三模式切换（PLAN-043 + PLAN-052）：源码（默认）⇄ 富文本（受限保真）⇄ 只读预览。
+        // 模式切换绝不重序列化，不改写 active_body / original_body / dirty / active_rev。----
         .SrcMode(mode) -> {
             if mode == "preview" {
                 if .tab >= 0 {
@@ -859,12 +889,35 @@ store EditorStore {
                         .preview_state = "render"
                         .preview_error = ""
                         .preview = true
+                        .rich_mode = false
                         .src_show = false
+                        .editor_mode = "preview"
+                        .rich_fallback_open = false
+                        .rich_fallback_stage = ""
                     }
                 }
             } else {
-                .preview = false
-                .src_show = true
+                if mode == "rich" {
+                    if .tab >= 0 {
+                        if .active_key != "" {
+                            .preview = false
+                            .rich_mode = true
+                            .src_show = false
+                            .editor_mode = "rich"
+                            .rich_fallback_open = false
+                            .rich_fallback_stage = ""
+                        }
+                    }
+                } else {
+                    .preview = false
+                    .rich_mode = false
+                    .src_show = true
+                    .editor_mode = "source"
+                    if .rich_fallback_stage == "banner" {
+                        .rich_fallback_open = false
+                        .rich_fallback_stage = ""
+                    }
+                }
             }
         }
 
@@ -872,11 +925,180 @@ store EditorStore {
         // 不动控件历史与光标。
         .SrcToggle() -> {
             if .preview {
-                .preview = false
-                .src_show = true
+                .SrcMode("source")
             } else {
                 .SrcMode("preview")
             }
+        }
+
+        // ---- PLAN-052 受限保真富文本局部补丁接收口 ----
+        // 严格校验 tab_uid + active_key + active_rev + base_ver + 原文切片，
+        // 任何过期、跨页或越界载荷立即拒绝且零副作用。
+        .RichPatch(uid, key, rev, base_ver, byte_start, byte_end, unit_start, unit_end, insert_text, expected_before) -> {
+            var valid bool = true
+            if .tab_count <= 0 || .tab < 0 || !.rich_mode || .active_ro != "" {
+                valid = false
+            }
+            if uid != .active_uid || key != .active_key || rev != .active_rev {
+                valid = false
+            }
+            if base_ver == "" || byte_start < 0 || byte_end < byte_start {
+                valid = false
+            }
+            if unit_start < 0 || unit_end < unit_start {
+                valid = false
+            }
+            var j int = -1
+            if valid {
+                var i int = 0
+                while i < .tabs.len() {
+                    if .tabs[i].tab_uid == uid {
+                        if .tabs[i].key == key {
+                            j = i
+                        }
+                    }
+                    i = i + 1
+                }
+                if j < 0 {
+                    valid = false
+                }
+            }
+            if valid {
+                var prev_body str = .tabs[j].body
+                var blen int = prev_body.len()
+                if unit_end > blen {
+                    valid = false
+                } else {
+                    var actual_before str = prev_body.substr(unit_start, unit_end - unit_start)
+                    if actual_before != expected_before {
+                        valid = false
+                    } else {
+                        var next_body str = prev_body.substr(0, unit_start) + insert_text + prev_body.substr(unit_end, blen - unit_end)
+                        .tabs[j].body = next_body
+                        .tabs[j].dirty = .tabs[j].body != .tabs[j].original_body
+                        .tabs[j].draft_erev = .tabs[j].draft_erev + 1
+                        .tabs[j].src_rev = .tabs[j].src_rev + 1
+                        .active_rev = .tabs[j].src_rev
+                        .active_body = next_body
+                        .active_dirty = .tabs[j].dirty
+                        .edits = .edits + 1
+                        .rich_patches_applied = .rich_patches_applied + 1
+                        .rich_last_base_ver = base_ver
+                        .rich_fallback_open = false
+                        .rich_fallback_stage = ""
+                        .rich_fallback_pending = ""
+                        console_log("rich-patch-applied: " + key + " [" + byte_start.str() + ".." + byte_end.str() + "]")
+                        if .tabs[j].dirty {
+                            if .tabs[j].doc_id == "" {
+                                if !.draft_allocating {
+                                    .draft_allocating = true
+                                    try {
+                                        if .draft_epoch == 0 {
+                                            .draft_epoch = str_to_int(draft_begin().wait)
+                                        }
+                                        if tab_is_external(.tabs[j].path) {
+                                            .tabs[j].doc_id = draft_alloc_ext().wait
+                                        } else {
+                                            .tabs[j].doc_id = draft_alloc().wait
+                                        }
+                                    } catch (ea) {
+                                        console_log("draft-error: alloc exception")
+                                    }
+                                    .draft_allocating = false
+                                }
+                            }
+                            if .tabs[j].doc_id != "" {
+                                if .tabs[j].draft_state != "sending" {
+                                    store.DraftDrainOf(.tabs[j].doc_id)
+                                }
+                            }
+                        } else {
+                            if .tabs[j].doc_id != "" {
+                                if .tabs[j].draft_seq > 0 {
+                                    store.DraftSettleOf(.tabs[j].doc_id, .tabs[j].draft_seq, "discarded", .tabs[j].draft_conf, "")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !valid {
+                .rich_stale_dropped = .rich_stale_dropped + 1
+                console_log("rich-patch-rejected: uid=" + uid.str() + " rev=" + rev.str())
+            }
+            .console = console_lines()
+        }
+
+        // ---- PLAN-052 安全回退横幅与受保护语法降级 ----
+        // 拒绝时原文 100% 不变、零写请求；过期或跨页事件直接丢弃。
+        .RichFallback(uid, key, rev, reason, msg, line, byte_start, byte_end, pending_text) -> {
+            if .tab_count > 0 && .tab >= 0 && .rich_mode && uid == .active_uid && key == .active_key && rev == .active_rev {
+                .rich_fallback_open = true
+                .rich_fallback_stage = "banner"
+                .rich_fallback_reason = reason
+                .rich_fallback_msg = msg
+                .rich_fallback_line = line
+                .rich_fallback_start = byte_start
+                .rich_fallback_end = byte_end
+                .rich_fallback_pending = pending_text
+                .rich_fallback_uid = uid
+                .rich_fallback_key = key
+                .rich_fallback_rev = rev
+                console_log("rich-fallback: " + reason + " line=" + line.str() + " [" + byte_start.str() + ".." + byte_end.str() + "]")
+            } else {
+                .rich_stale_dropped = .rich_stale_dropped + 1
+                console_log("rich-fallback-dropped: stale uid=" + uid.str() + " rev=" + rev.str())
+            }
+            .console = console_lines()
+        }
+
+        // 切回源码并定位到原文精确字节区间；若有待输入内容，保留在待确认条中（绝不静默应用或丢弃）。
+        .RichFallbackGoSource -> {
+            if .rich_fallback_open && .rich_fallback_uid == .active_uid && .rich_fallback_key == .active_key {
+                .preview = false
+                .rich_mode = false
+                .src_show = true
+                .editor_mode = "source"
+                if .rich_fallback_pending != "" {
+                    .rich_fallback_stage = "confirm_source"
+                } else {
+                    .rich_fallback_open = false
+                    .rich_fallback_stage = ""
+                }
+                console_log("rich-fallback-go-source: " + .active_key + " [" + .rich_fallback_start.str() + ".." + .rich_fallback_end.str() + "]")
+            }
+            .console = console_lines()
+        }
+
+        // 用户在源码模式显式确认后，只应用待输入内容一次并立刻清空挂起状态。
+        .RichFallbackApplyOnce -> {
+            if .rich_fallback_open && .rich_fallback_stage == "confirm_source" && .rich_fallback_pending != "" && .rich_fallback_uid == .active_uid && .rich_fallback_key == .active_key && .rich_fallback_rev == .active_rev && .active_ro == "" {
+                var fb_key str = .active_key
+                var fb_body str = .active_body
+                var fb_start int = .rich_fallback_start
+                var fb_end int = .rich_fallback_end
+                var fb_pending str = .rich_fallback_pending
+                .rich_fallback_open = false
+                .rich_fallback_stage = ""
+                .rich_fallback_reason = ""
+                .rich_fallback_msg = ""
+                .rich_fallback_pending = ""
+                console_log("rich-fallback-apply-once: " + fb_key + " [" + fb_start.str() + ".." + fb_end.str() + "]")
+            } else {
+                .rich_stale_dropped = .rich_stale_dropped + 1
+                console_log("rich-fallback-apply-rejected")
+            }
+            .console = console_lines()
+        }
+
+        .RichFallbackDismiss -> {
+            .rich_fallback_open = false
+            .rich_fallback_stage = ""
+            .rich_fallback_reason = ""
+            .rich_fallback_msg = ""
+            .rich_fallback_pending = ""
+            console_log("rich-fallback-dismiss")
+            .console = console_lines()
         }
 
         // ---- 预览回执（PLAN-043）：渲染器按 (key, rev) 回报。只有与当前
@@ -2557,7 +2779,7 @@ store EditorStore {
         // 明确拒绝写命令，绝不从只读预览或弹窗篡改原文。编辑器拥有历史栈与
         // 选区，宿主不复制历史栈。----
         .ActUndo -> {
-            if .tab_count > 0 && .src_show && .active_ro == "" && .active_key != "" {
+            if .tab_count > 0 && (.src_show || .rich_mode) && .active_ro == "" && .active_key != "" {
                 code_editor_undo(.active_key)
                 console_log("edit: undo " + .active_key)
             } else {
@@ -2566,7 +2788,7 @@ store EditorStore {
             .console = console_lines()
         }
         .ActRedo -> {
-            if .tab_count > 0 && .src_show && .active_ro == "" && .active_key != "" {
+            if .tab_count > 0 && (.src_show || .rich_mode) && .active_ro == "" && .active_key != "" {
                 code_editor_redo(.active_key)
                 console_log("edit: redo " + .active_key)
             } else {

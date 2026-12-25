@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-052
-status: drafting
+status: execution_done
 feature_name: 按原文范围开放受限富文本编辑
 author: [codex]
 created_at: 2026-12-22T08:12:23Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T06:45:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-048]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -94,14 +94,30 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `plan-052-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-052/<repo>`（Wave 2 与 PLAN-049、PLAN-055 并行开发）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-ui 以 042 切片替代两端全量重建，记录支持表与真实输入结果。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 在 `editor_store.at` 贯通历史、输入法与保存链路，auto-lang 核载荷。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 按模式和操作实现拒绝与回退，在受保护语法上验证状态不变。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-down、auto-ui 以 042 切片替代两端全量重建，记录支持表与真实输入结果。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui 在 `editor_store.at` 贯通历史、输入法与保存链路，auto-lang 核载荷。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 按模式和操作实现拒绝与回退，在受保护语法上验证状态不变。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-052 r2 · `outcome: execution_done` · `next: review`。
+  - 工作树与基点：`/home/zpm/autostack/.wt/jade-052/{auto-jade,auto-down,auto-ui}`，分支 `plan-052-dev`（基点 `auto-jade@d5b96a8`、`auto-ui@2e7ba2de`、`auto-down@3e3cfd2`；候选提交 `auto-down@839031d`、`auto-ui@73589365`、本提交 `auto-jade`）。未修改 `auto-lang`（现行多参事件与版本化补丁原语满足需求）。
+  - 交付变更：
+    - `auto-down`：新增 `src/editor/engine/lossless-rich-patch.ts`（基于 PLAN-042 `parseSourceMap`/`applySourcePatches`/`invertPatches`/`unitOffsetOfByte` 切分普通标题与普通段落纯文本可编辑区间，拒绝受保护语法/BOM/跨块/跨节点/断开码点/过期版本/破坏语法边界输入并做后置结构不变量校验）与单测 `__tests__/lossless-rich-patch.test.ts`；`EngineEditor.vue` 新增 `losslessMode` / `format` / `docUid` / `docKey` / `docRev` / `canEdit` / `showActions` props 与 `@rich-patch` / `@rich-fallback` / `@rich-undo` / `@rich-redo` 事件（停用 `serialize(doc, true)` 回写并隐藏内置 Save 钮）；重建 `@autodown/engine` `dist/`。
+    - `auto-ui`：新增 `crates/auto-ui-runtime/src/ui/autodown_editor/lossless.rs`（`LosslessRichSession` 与 3 组 `plan052_` 单测）并接入 `autodown_editor/core.rs`（`enable_lossless_mode` 停用 `emit_document` 全文重建）；`auto-ui-compiler`（`schema.rs`/`shadcn_attrs.rs`）放行 `autodown_editor` 无损属性；`auto-ui-tools/src/vue.rs` 在 `editorBridge.ts` 新增 `__autoJadeRichBridge`（`codeEditorApplyRichPatch` 隔离单步历史同步、`codeEditorRevealByteRange`、`codeEditorInsertAtByteRange`）。
+    - `auto-jade`：`src/front/editor_store.at`、`src/front/app.at`、`src/front/status_bar.at` 与 `scripts/regen-vue.mjs` 实现默认源码模式、三模式切换条（`源码` | `富文本 (受限保真)` | `只读预览 (Ctrl+E)`，零重序列化）、`RichPatch` 五重门校验、跨模式单一撤销历史、`Ctrl+S` 走 PLAN-044 保存门、琥珀色安全回退横幅与源码定位单次确认应用；更新 `docs/specs/editor-host-capabilities.md`（SD-01 §1.9）与 `docs/specs/editor-safety.md`（SD-02 §8）。
+  - 实测证据：
+    - `@autodown/engine`：`pnpm --filter @autodown/engine build` 绿（含 4 项构建守卫）；Vitest `lossless-rich-patch.test.ts` + `focus-path.test.ts` + `data-loaders.test.ts` 26/26 通过。
+    - `auto-ui-runtime`：`cargo test -p auto-ui-runtime --features autodown --lib -- plan052_` 3/3 通过（含 13/13 非空样例首标题、空页、两份 README、`写作示例.ad` `[[欢迎]]`、CJK IME、撤销/重做与全部受保护拒绝）。
+    - 定向套件：`PATH="/usr/lib/chatgpt/resources:$PATH" CARGO_TARGET_DIR=/home/zpm/autostack/.wt/jade-052/target AUTO_JADE_052_PORT=9527 AUTO_JADE_052_FRONT_PORT=5281 node scripts/editor-check.mjs --plan 052` **4/4 案全部通过（223/223 断言）**：
+      - `052-v01-native-lossless`：8/8（730 ms）
+      - `052-v01-engine-lossless`：147/147（125 ms）
+      - `052-v02-vue-rich-edit`：30/30（2111 ms）
+      - `052-v03-vue-fallback-guards`：38/38（1450 ms）
+    - 原始结果目录：`tests/default-editor/052/.results/`（与 `plan-artifacts/plan-052/`）。
+  - 未覆盖项（如实保留）：原生 AV 桌面窗体（Iced）的富文本交互壳三模式切换与真机 XTest 键入未覆盖（原生轨已通过 `autodown_editor` Rust 内核单测验证 13/13 语料、IME、撤销与受保护拒绝；Vue 轨已通过无头 Chromium 端到端验证）。
 - 2026-12-25 · `stage: new` · PLAN-052 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，解除对 051 的非实质串行依赖（改 `depends_on: [PLAN-048]`，纳入 Wave 2 与 049/055 并行开发），补充界面设计图 `attachments/designs/052-lossless-rich-edit-and-fallback.jpg`。
 - 2026-12-22 · `stage: new` · PLAN-052 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [051](051-editor-performance-budget.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 

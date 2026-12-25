@@ -35,6 +35,17 @@ widget StatusBar {
                 if .store.tab_count > 0 {
                     text status_fmt_tag(.store.active_path) { style: status_text }
                     text .store.active_path { style: status_alt }
+                    if .store.editor_mode == "rich" {
+                        text "富文本保真模式" { style: "text-[11px] text-indigo-400" }
+                    }
+                    if .store.editor_mode == "preview" {
+                        text "只读预览" { style: status_text }
+                    }
+                    if .store.editor_mode == "source" {
+                        text "源码模式" { style: status_text }
+                    }
+                    text "修订 #${.store.active_rev}" { style: status_text }
+                    text "单一撤销历史" { style: status_text }
                 }
                 if .store.history_diff_open {
                     text "历史对比（只读）" { style: "text-[11px] text-sky-400" }

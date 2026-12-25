@@ -126,6 +126,24 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 - 本轮验证覆盖原生 Rust 单元测试（`auto-ui-compiler` + `auto-ui-runtime --features autodown`）、`@autodown/engine` Vitest/dist 与无头 Chromium（CDP `Input.imeSetComposition`/`Input.insertText` + Playwright 剪贴板/真键）；真机 Linux 桌面输入法（fcitx/ibus）物理窗体交互与原生 AV 窗体菜单点击仍留待桌面手工/真机验收，不以无头证据外推。
 - 菜单/工具栏的「撤销」「重做」启用态当前由源码可写门（`.edit_can_write`）驱动，尚未从底层编辑器实时回传 `can_undo`/`can_redo` 栈深布尔值（遵循 §2 第 3 条不复制历史栈原则；空栈点击为安全 no-op）。
 
+### 1.9 按原文范围受限保真富文本能力表（PLAN-052 · SD-01）
+
+> 状态：**已实现（Vue 无头浏览器 + `@autodown/engine` dist + 原生 `autodown_editor` Rust 内核单测）**。默认打开模式保持**源码**（`editor_mode = "source"`）；用户可经三模式切换条（`源码` | `富文本 (受限保真)` | `只读预览 (Ctrl+E)`）显式进入受限保真富文本，模式切换绝不触发全量重序列化。
+> 证据：`tests/default-editor/052/`（`node scripts/editor-check.mjs --plan 052`，4 案 223/223 断言）。
+
+| 能力 / 操作 | 格式（`.ad` / `.md`） | Vue 轨（`EngineEditor.vue` `losslessMode` + `editorBridge`） | 原生内核（`autodown_editor/lossless.rs` + `core.rs`） | 拒绝与降级语义 |
+| --- | --- | --- | --- | --- |
+| 普通标题连续纯文本（插入 / 删除 / 替换 / CJK IME） | `.ad` & `.md` | **已开放**：基于 PLAN-042 `parseSourceMap` / `applySourcePatches` 输出版本化局部 `SrcPatch`（`@rich-patch`），停用 `serialize(doc, true)` 全文回写，隐藏内置 Save 钮 | **已开放**：`LosslessRichSession` + `AutodownEditorCore::enable_lossless_mode` 走版本化 `SrcPatch`，停用 `emit_document` 全文重建 | 13/13 非空样例与两份 README 首标题插 `X` 逐字节一致，其余字节零差异 |
+| 普通段落连续纯文本（插入 / 删除 / 替换 / CJK IME） | `.ad` & `.md` | **已开放**：混合语法段落仅开放受保护片段外的唯一定位纯文本区间（如 `写作示例.ad` `返回 ` 与 `。`，`[[欢迎]]` 锁定为只读保护胶囊） | **已开放**：同规则切分可编辑纯文本区间，支持 IME 预编辑零写、取消零写、单步提交 | 任一受保护片段与非编辑字节 100% 原样保留 |
+| 空文档首字输入 | `.ad` & `.md` | **已开放**：0 字节文档开放 `[0, 0)` 单可编辑段落槽位，撤销回空清 `dirty` | **已开放**：同左 | — |
+| 单一撤销历史与保存入口 | `.ad` & `.md` | **已开放**：`RichPatch` 以 `isolateHistory` 单步事务同步进 `CodeEditor` CM6 历史栈；`Ctrl+Z`/`Ctrl+Y` 与工具栏/菜单撤销重做跨源码/富文本统一，撤回原文清 `dirty`；`Ctrl+S` 走 PLAN-044 `write_source_versioned` | **已开放（内核）**：`LosslessRichSession::undo/redo` 通过 `invertPatches` + `applySourcePatches` 逐字节往返，撤回原文清 `is_dirty()` | 模式切换零重序列化、零历史丢失 |
+| 受保护语法（`wiki_link`、`md_link`、`md_image`、`code` 围栏/行内/缩进/math/mermaid、`escape`、`unknown` YAML/表 IAL/`$Ext(`、BOM） | `.ad` & `.md` | **明确拒绝 + 安全回退**：原文不变、零写请求，弹出琥珀色安全回退横幅（原因、原文行号、UTF-8 字节区间、`待输入内容` 预览、`切回源码并定位`、`取消`） | **明确拒绝 + 返回精确回退坐标**：`LosslessFallback{reason, message, line, byte_start, byte_end, pending_text}`，原文零改动 | 切回源码后不静默应用、不静默丢弃；用户显式确认后仅应用一次 |
+| 跨块 / 跨节点编辑、语法边界破坏输入（`\n`、`[[`、`]]`、`` ` ``、`\`、行首块标记等）、断开多字节 UTF-8、过期修订 / 错页 `tab_uid` | `.ad` & `.md` | **明确拒绝**：`cross_block` / `cross_node` / `syntax_boundary:*` / `cut_codepoint` / `stale_version`；旧页或过期事件计入 `rich_stale_dropped`，零副作用 | **明确拒绝**：同左，附后置结构不变量校验（块序列、受保护段类型与目标不变且 `invertPatches` 逐字节可逆） | 绝不部分生效或污染当前文档 |
+| 列表 / 引用 / 表格 / 显式排版与结构变换 | `.ad` & `.md` | **未开放（受保护块只读呈现）**：点击编辑安全回退至源码 | **未开放（受保护块拒绝）**：返回精确源码行号与字节区间 | 保留后续计划演进 |
+
+**已知未覆盖限制（如实保留）**：
+- 原生 AV 桌面窗体（Iced）的富文本交互壳尚未接入三模式分段切换与真实 XTest 键入（本轮原生轨道覆盖 `auto-ui-runtime --features autodown` 内核单元测试 `LosslessRichSession` / `AutodownEditorCore` 13/13 语料、IME、撤销与受保护拒绝；Vue 轨道覆盖无头 Chromium 真实键入/CDP IME/模式切换/保存/回退全链）。不以内核单测外推原生桌面窗体交互。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。
