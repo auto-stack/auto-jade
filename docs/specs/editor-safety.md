@@ -393,4 +393,23 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - 序列化落盘保留所有 JSON Canvas 1.0 未知顶层、节点级与连线级扩展字段不丢弃；「思考卡转独立笔记 `.ad`」同样执行严格分段路径校验（拒绝穿越段、绝对路径、反斜杠、控制字符及 `.auto-jade/` / `.trash/` / `.hidden.ad` 等点前缀段）并经 PLAN-044 `mode="create"` 排他创建，遇重名或非法路径安全拒绝零写盘并保持原卡片不变。
    - 渲染与几何计算严格强制数值有限化（`safeCoord`/`safeDim`）与 `nodes`/`edges` 非对象元素容错，杜绝恶意 `.canvas` 节点坐标属性逃逸注入 XSS 或空元素崩溃；后端 JSON 响应经 RFC 8259 完整控制字符转义（`json.encode`），确保含控制字符的损坏 `.canvas` 亦可靠返回 `corrupt: true`。
 
+## 15. `/api/link_mention` 字节区间内容复核、周期笔记排他新建与脏缓冲防覆写不变式（PLAN-067 · SD-03）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/vault_health.at`、`scripts/health-calendar-client.ts`。验证：`tests/default-editor/067/`（`067-v01` 与 `067-v02`）。
+
+1. **`POST /api/link_mention` 写入前四重核验与单区间逐字节恒等不变式**：
+   - ① **工作区与符号链接边界**：前置校验工作区相对 `.md`/`.ad` 路径（拒绝穿越段、绝对路径、反斜杠、控制字符、点目录/点文件），经 `fs.canonical` 严格核验文件规范路径等于 `<ws_canon>/<rel>`，且经 `fs.versioned_read` 确认合法 UTF-8。
+   - ② **PLAN-044 并发版本门**：强制要求非空 `expected_version` 与磁盘现行版本严格一致；空版本或陈旧版本一律返回 `{ ok: false, status: "conflict" }` 且**零磁盘写入**。
+   - ③ **UTF-8 字符边界与原文切片防漂移**：核验 `0 <= byte_start < byte_end <= total_bytes`、起止偏移均落在合法 UTF-8 字符边界（`ranges.cw > 0`），且 `content.sub(byte_start, byte_end) == expected_match`；任一失配返回 `{ ok: false, status: "mismatch" }` 且**零磁盘写入**。
+   - ④ **目标双链名净化**：拒绝含 `[[`、`]]`、`|`、换行或 ASCII 控制字符的 `target_stem`（`status: "invalid-target"`，零写入）。
+   - 仅拼接 `content[0..byte_start] + replacement + content[byte_end..total_bytes]` 并经 PLAN-044 `write_source_versioned_impl(..., "replace")` 原子替换落盘，保证目标区间外全部字节（UTF-8 BOM、CRLF/LF、YAML Frontmatter、末尾空行）**100% 逐字节恒等**。
+2. **编辑器脏标签防覆写与干净标签无脏同步**：
+   - 点击「转为双链」（`.jade-link-mention-btn`）前，前端先检查 `EditorStore.tabs`：若源文档已在编辑区打开且 `dirty === true`，直接拦截请求并展示琥珀色守卫横幅（`.jade-mention-dirty-guard`：「源文档有未保存修改，请先保存后再转为双链」），保证**零后端请求、零磁盘写入**。
+   - 若源文档已打开且为干净态（`dirty === false`），落盘成功后立即经 `store.BaseSyncCleanTab(path, content, expected_version)` 同步内存正文与 `disk_version`，标签继续保持 `dirty === false` 不串脏。
+3. **周期笔记严格格式校验与排他创建**：
+   - `POST /api/periodic_note` 仅接受精确 `YYYY-MM-DD`（含闰年与月天数校验，拒绝 `2026-02-31`、`../evil` 等）或 `YYYY-Www`（`01..53`，拒绝 `2026-W99`）；非法键值一律返回 `{ ok: false, error: "invalid periodic key" }` 且**零磁盘写入**。
+   - 检查 `daily` 目录及目标文件非符号链接：若 `daily/<key>.ad` 或 `daily/<key>.md` 已存在，直接返回 `{ ok: true, path, created: false, existed: true }` 绝不覆写；仅在均不存在时经 PLAN-044 `write_source_versioned_impl(..., "create")` 排他新建。
+4. **纯只读扫描零写盘与 RFC 8259 控制字符转义**：
+   - `POST /api/unlinked_mentions`、`GET /api/calendar_overview` 与 `GET /api/vault_health` 全程严格零磁盘写入，自动跳过点目录、符号链接与非 UTF-8 文件；所有 JSON 字符串经 `json.encode` 完整转义控制字符，前端所有摘要/标题/路径渲染均经 HTML 转义杜绝 XSS。
+
 

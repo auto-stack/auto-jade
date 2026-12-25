@@ -428,6 +428,10 @@ fn extract_links_json(body str, stems List<str>, aliases List<List<str>>, rels L
             var nl = cand.split("\n")
             if nl.len() < 2 {
                 var trimmed str = cand.trim()
+                var pp = util.split_once(trimmed, "|")
+                if pp.len() == 2 {
+                    trimmed = pp[0].trim()
+                }
                 if trimmed.len() > 0 {
                     var target str = trimmed
                     var anchor str = ""
@@ -3570,6 +3574,10 @@ fn idx_extract_raw_links(body str) str {
             var nl = cand.split("\n")
             if nl.len() < 2 {
                 var trimmed str = cand.trim()
+                var pp = util.split_once(trimmed, "|")
+                if pp.len() == 2 {
+                    trimmed = pp[0].trim()
+                }
                 if trimmed.len() > 0 {
                     var target str = trimmed
                     var anchor str = ""

@@ -955,6 +955,11 @@ store EditorStore {
         // —— PLAN-066: AutoCanvas 无限空间白板（JSON Canvas 1.0） ——
         var canvas_open bool = false
         var canvas_refresh_seq int = 0
+        // —— PLAN-067: 知识网络自愈中心（周期日历 + 知识库健康巡检） ——
+        var health_open bool = false
+        var health_refresh_seq int = 0
+        var calendar_open bool = false
+        var calendar_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1033,6 +1038,9 @@ store EditorStore {
         AiToggle,
         // PLAN-066: AutoCanvas Spatial Whiteboard (JSON Canvas 1.0)
         CanvasOpen, CanvasClose, CanvasToggle, CanvasBumpRefresh,
+        // PLAN-067: Knowledge Network Self-Healing Center (Vault Health & Periodic Calendar)
+        HealthOpen, HealthClose, HealthToggle, HealthBumpRefresh,
+        CalendarOpen, CalendarClose, CalendarToggle, CalendarBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6598,6 +6606,8 @@ store EditorStore {
             .focus_mode = false
             .graph_open = false
             .canvas_open = false
+            .health_open = false
+            .calendar_open = false
             .base_open = true
             .base_refresh_seq = .base_refresh_seq + 1
         }
@@ -6691,6 +6701,8 @@ store EditorStore {
             .focus_mode = false
             .graph_open = false
             .base_open = false
+            .health_open = false
+            .calendar_open = false
             .canvas_open = true
             .canvas_refresh_seq = .canvas_refresh_seq + 1
         }
@@ -6712,6 +6724,61 @@ store EditorStore {
 
         .CanvasBumpRefresh -> {
             .canvas_refresh_seq = .canvas_refresh_seq + 1
+        }
+
+        // ---- PLAN-067: Knowledge Network Self-Healing Center (Vault Health & Periodic Calendar) ----
+
+        .HealthOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = false
+            .canvas_open = false
+            .calendar_open = false
+            .health_open = true
+            .health_refresh_seq = .health_refresh_seq + 1
+        }
+
+        .HealthClose -> {
+            if .health_open {
+                .health_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .HealthToggle -> {
+            if .health_open {
+                store.HealthClose()
+            } else {
+                store.HealthOpen()
+            }
+        }
+
+        .HealthBumpRefresh -> {
+            .health_refresh_seq = .health_refresh_seq + 1
+        }
+
+        .CalendarOpen -> {
+            .calendar_open = true
+            .calendar_refresh_seq = .calendar_refresh_seq + 1
+        }
+
+        .CalendarClose -> {
+            if .calendar_open {
+                .calendar_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .CalendarToggle -> {
+            if .calendar_open {
+                store.CalendarClose()
+            } else {
+                store.CalendarOpen()
+            }
+        }
+
+        .CalendarBumpRefresh -> {
+            .calendar_refresh_seq = .calendar_refresh_seq + 1
         }
     }
 }

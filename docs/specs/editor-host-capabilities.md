@@ -328,6 +328,20 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoCanvas 空间白板留待后续批次评估。
 
+### 1.22 周期日历 / 周记面板与知识库健康巡检中心（PLAN-067 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{vault_health,api,templates_bookmarks,wsys}.at`、`src/front/{health_calendar_panel,editor_store,pkm_util,app}.at`、`scripts/{health-calendar-client.ts,regen-vue.mjs}`。
+> 证据：`tests/default-editor/067/`（`node scripts/editor-check.mjs --plan 067`，2 案全通过且每案 `wallMs <= 10s`）、PLAN-065/066 回归及明暗双主题视觉截图 `/home/zpm/autostack/plan-artifacts/plan-067/`。
+
+| 能力 | Vue 轨（`HealthOverlay` / `CalendarPopover` / `UnlinkedMentionsHost` / `health-calendar.ts`） | 后端契约（`src/back/vault_health.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| 周期日历与周记面板（`.jade-calendar-popover`） | 左侧 Ribbon 日历图标（`.jade-ribbon-calendar`）、`Ctrl+Shift+D`、视图菜单「周期日历」与 `Ctrl+Shift+P`「打开周期日历」唤起交互月历（`YYYY年 M月`、上下月、`今天`、周一至周日网格）；已有日记日期显示翠绿圆点（`.jade-cal-has-note`），今日靛蓝高亮；点击任意日期打开或排他新建 `daily/YYYY-MM-DD.ad`，底部「本周复盘（`YYYY-Www`）」钮（`.jade-cal-weekly-btn`）打开或排他新建周记；点外区域或 `Escape` 关闭并归还焦点至 `.cm-content` | `GET /api/calendar_overview` 纯只读扫描 `daily/` 返回 `daily_dates`、`weekly_notes`、`today` 与 ISO 8601 `current_week`；`POST /api/periodic_note` 严格校验 `YYYY-MM-DD`（含闰年/月天数）与 `YYYY-Www`（`01..53`），已存在直接返回既有路径绝不覆盖，不存在时套用 `templates/{daily,weekly}.{ad,md}`（复用 `tb_expand_vars`）并经 PLAN-044 `mode="create"` 排他落盘 | 非法日期/周次与路径穿越零写盘拒绝；已有周期笔记绝不覆盖 |
+| 知识库健康巡检中心（`.jade-health-overlay`） | 左侧 Ribbon 护盾图标（`.jade-ribbon-health`）、视图菜单「知识库健康巡检」与 `Ctrl+Shift+P`「知识库健康巡检」唤起主区仪表盘（不卸载编辑器）；顶部展示环形健康度评分（`N 分`）、4 项指标卡片（`悬空断链` / `孤立文档` / `缺失属性` / `重名歧义`）、筛选胶囊与可操作治理列表：断链「一键安全建页」复用 `CreateConfirm`（取消零写、确认安全建页并实时刷新）、孤页「打开文档」（含可选推荐关联）、缺属性「在 AutoBase 补齐」（直达 PLAN-063）与重名路径胶囊；`Escape` 在关闭嵌套弹窗后关闭仪表盘并归还 `.cm-content` 焦点 | `GET /api/vault_health` 纯只读扫描工作区合法非软链 UTF-8 `.md`/`.ad`，跳过代码块/行内代码统计 `broken_links`、`orphan_docs`、`missing_meta_docs`、`ambiguous_names` 与确定性 `0..100` `health_score` | 巡检全程严格零写盘；排除点目录、符号链接与非 UTF-8 文件 |
+| 未链接提及一键转双链（`.jade-unlinked-mentions`） | 挂载于右栏「反链」页签下方，随活动文档切换自动刷新；展示来源路径、行号、HTML 转义高亮上下文与「转为双链」钮（`.jade-link-mention-btn`）；脏标签拦截提示与干净标签无脏同步 | `POST /api/unlinked_mentions` 纯读精确 UTF-8 字节区间；`POST /api/link_mention` 四重安全核验 + 逐字节无损单区间替换 + PLAN-044 原子落盘 | 其余字节（BOM/CRLF/Frontmatter/末尾换行）100% 恒等；脏标签零写盘 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的日历与健康巡检面板留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

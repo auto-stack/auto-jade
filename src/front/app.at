@@ -38,6 +38,7 @@ use base_panel: BaseOverlay
 use template_bookmarks_panel: BookmarksPanel, TemplateModal
 use ai_panel: AiCopilotPanel
 use canvas_panel: CanvasOverlay
+use health_calendar_panel: HealthOverlay, CalendarPopover, UnlinkedMentionsHost
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1433,6 +1434,9 @@ widget App {
         ActTplOpen(str), ActTplClose, ActBookmarkToggle, ActAiToggle,
         // PLAN-066：AutoCanvas 无限空间白板（JSON Canvas 1.0）。
         ActCanvasToggle, ActCanvasOpen, ActCanvasClose, ActCanvasOpenDoc(str),
+        // PLAN-067：知识网络自愈中心（周期日历 + 知识库健康巡检）。
+        ActHealthToggle, ActHealthOpen, ActHealthClose, ActHealthOpenDoc(str), ActHealthCreateGhost(str), ActHealthOpenBase,
+        ActCalendarToggle, ActCalendarOpen, ActCalendarClose, ActCalendarOpenDoc(str),
     }
 
     model {
@@ -1802,6 +1806,8 @@ widget App {
         ribbon_base_cls => ribbon_btn_cls("jade-ribbon-base", .store.base_open)
         ribbon_canvas_cls => ribbon_btn_cls("jade-ribbon-canvas", .store.canvas_open)
         ribbon_ai_cls => ribbon_btn_cls("jade-ribbon-ai", .store.ai_open)
+        ribbon_calendar_cls => ribbon_btn_cls("jade-ribbon-calendar", .store.calendar_open)
+        ribbon_health_cls => ribbon_btn_cls("jade-ribbon-health", .store.health_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -1904,12 +1910,16 @@ widget App {
         action (id: "view.canvas",     handler: .ActCanvasToggle, title: "AutoCanvas 白板", icon: "presentation", shortcut: "Ctrl+Shift+C",
                 checked_if: ".store.canvas_open")
         action (id: "view.ai-copilot", handler: .ActAiToggle,    title: "AI 知识副驾驶", icon: "sparkles", shortcut: "Ctrl+Shift+I", checked_if: ".store.ai_open")
+        action (id: "view.calendar",   handler: .ActCalendarToggle, title: "周期日历", icon: "calendar-days", shortcut: "Ctrl+Shift+D",
+                checked_if: ".store.calendar_open")
+        action (id: "view.health",     handler: .ActHealthToggle, title: "知识库健康巡检", icon: "shield-check",
+                checked_if: ".store.health_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
         action (id: "view.find-text",  handler: .ActFindText,  title: "全文检索", icon: "search", shortcut: "Ctrl+Shift+F",
                 checked_if: ".store.find_open && .store.find_mode == \"text\"")
-        action (id: "view.find-wanted", handler: .ActFindWanted, title: "悬空清单", shortcut: "Ctrl+Shift+D",
+        action (id: "view.find-wanted", handler: .ActFindWanted, title: "悬空清单",
                 checked_if: ".store.find_open && .store.find_mode == \"wanted\"")
         // 孤页清单（PLAN-020 T-01；第五模式入口——O 族：Ctrl+O 打开在册
         // 、Ctrl+Shift+O 空闲实核[Ctrl+Shift+D/F/M/R/T 在册，Shift+O 空
@@ -2038,6 +2048,8 @@ widget App {
                             menubar-checkbox-item (title: "AutoBase 数据库", icon: "database", checked: .store.base_open, shortcut: "Ctrl+Shift+K") { onclick: .ActBaseToggle }
                             menubar-checkbox-item (title: "AutoCanvas 白板", icon: "presentation", checked: .store.canvas_open, shortcut: "Ctrl+Shift+C") { onclick: .ActCanvasToggle }
                             menubar-checkbox-item (title: "AI 知识副驾驶", icon: "sparkles", checked: .store.ai_open, shortcut: "Ctrl+Shift+I") { onclick: .ActAiToggle }
+                            menubar-checkbox-item (title: "周期日历", icon: "calendar-days", checked: .store.calendar_open, shortcut: "Ctrl+Shift+D") { onclick: .ActCalendarToggle }
+                            menubar-checkbox-item (title: "知识库健康巡检", icon: "shield-check", checked: .store.health_open) { onclick: .ActHealthToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2154,6 +2166,10 @@ widget App {
                             onclick: .ActDaily
                             style: "jade-ribbon-daily h-9 w-10 px-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center justify-center transition-colors duration-150"
                         }
+                        button (variant: "ghost", class: .ribbon_calendar_cls) {
+                            icon (name: "calendar-days", style: "h-4 w-4") {}
+                            onclick: .ActCalendarToggle
+                        }
                         button (variant: "ghost", class: .ribbon_graph_cls) {
                             icon (name: "share-2", style: "h-4 w-4") {}
                             onclick: .ActGraphToggle
@@ -2165,6 +2181,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_canvas_cls) {
                             icon (name: "presentation", style: "h-4 w-4") {}
                             onclick: .ActCanvasToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_health_cls) {
+                            icon (name: "shield-check", style: "h-4 w-4") {}
+                            onclick: .ActHealthToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -3193,6 +3213,9 @@ widget App {
                     BaseOverlay {}
                     // —— PLAN-066 AutoCanvas 无限空间白板（Ctrl+Shift+C / Ribbon 白板图标 / 命令面板）——
                     CanvasOverlay {}
+                    // —— PLAN-067 知识库健康巡检中心 & 周期日历浮层 ——
+                    HealthOverlay {}
+                    CalendarPopover {}
                     // —— PLAN-064 智能模板选择弹层（Ctrl+Shift+T / 命令面板 / 文件菜单）——
                     TemplateModal {}
                 }
@@ -3339,25 +3362,8 @@ widget App {
                                     }
                                 }
                             }
-                            row (style: "h-6 items-center shrink-0 px-3") {
-                                text "未链接提及" { style: "text-[11px] font-bold text-muted-foreground" }
-                            }
-                            if .mention_rows.len() == 0 {
-                                text "（无未链接提及）" { style: "text-[11px] text-muted-foreground px-3" }
-                            }
-                            for r in .mention_rows {
-                                row (style: "w-full items-center justify-between") {
-                                    button (text: dtitle_of(.titles, r.path, r.path), variant: "ghost") {
-                                        onclick: .OpenLink(r.path)
-                                        style: "flex-1 justify-start px-3 h-6 text-left text-[12px]"
-                                    }
-                                    button (text: "转为链接", variant: "text") {
-                                        onclick: .LinkifyGo(r.path)
-                                        style: "text-[11px] h-5 px-2 text-muted-foreground shrink-0"
-                                    }
-                                }
-                                text r.snippet { style: "text-[11px] text-muted-foreground px-3" }
-                            }
+                            // PLAN-067：未链接提及逐字节无损转双链面板（scripts/health-calendar-client.ts 驱动）
+                            UnlinkedMentionsHost {}
                         }
                         // —— 本地版本历史面板区（PLAN-055 T-02）——
                         if .store.right_tab == "history" {
@@ -5371,6 +5377,9 @@ widget App {
                 .MentionsRefreshOf(active)
                 if .store.graph_open || .store.graph_tab_open {
                     store.GraphBumpRefresh()
+                }
+                if .store.health_open {
+                    store.HealthBumpRefresh()
                 }
             } else {
                 .stale_index_dropped = .stale_index_dropped + 1
@@ -8900,6 +8909,8 @@ widget App {
                 "view.ai-copilot" -> { .ActRightTab("ai") }
                 "view.base" -> { .ActBaseOpen() }
                 "view.canvas" -> { .ActCanvasOpen() }
+                "view.calendar" -> { .ActCalendarOpen() }
+                "view.health" -> { .ActHealthOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9355,6 +9366,50 @@ widget App {
             if path != "" {
                 store.CanvasClose()
                 .OpenLink(path)
+            }
+        }
+
+        // ---- PLAN-067: 知识网络自愈中心（周期日历 + 知识库健康巡检） ----
+        .ActHealthToggle -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.HealthToggle()
+        }
+        .ActHealthOpen -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.HealthOpen()
+        }
+        .ActHealthClose -> { store.HealthClose() }
+        .ActHealthOpenDoc(path str) -> {
+            if path != "" {
+                store.HealthClose()
+                .OpenLink(path)
+            }
+        }
+        .ActHealthCreateGhost(target str) -> {
+            if target != "" {
+                .CreateClick(target)
+            }
+        }
+        .ActHealthOpenBase -> {
+            store.HealthClose()
+            store.BaseOpen()
+        }
+        .ActCalendarToggle -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.CalendarToggle()
+        }
+        .ActCalendarOpen -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.CalendarOpen()
+        }
+        .ActCalendarClose -> { store.CalendarClose() }
+        .ActCalendarOpenDoc(path str) -> {
+            if path != "" {
+                store.CalendarClose()
+                .TreeRefresh()
+                .NamesInvalidate()
+                .OpenLink(path)
+                .LinksRefreshOf(path)
             }
         }
     }

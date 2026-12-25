@@ -1,0 +1,60 @@
+// health_calendar_panel.at — PLAN-067 Knowledge Network Self-Healing Center UI hosts:
+//   - HealthOverlay: full-stage Vault Health Dashboard overlay (.jade-health-overlay)
+//   - CalendarPopover: floating interactive Periodic Calendar & Weekly Note popover (.jade-calendar-popover)
+//   - UnlinkedMentionsHost: collapsible Unlinked Mentions mount inside Right Sidebar Backlinks tab (.jade-unlinked-mentions)
+//
+// Mounts without unmounting the editor so Escape returns focus cleanly to .cm-content.
+// Interactive rendering, dirty-tab guard, clean-tab sync, and API calls are driven by
+// scripts/health-calendar-client.ts.
+
+use editor_store: EditorStore
+
+widget HealthOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.health_open {
+            div (style: "jade-health-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-health-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.HealthClose() }
+    }
+}
+
+widget CalendarPopover {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.calendar_open {
+            div (style: "jade-calendar-popover fixed left-12 top-11 z-40 w-[308px] rounded-xl border border-border bg-card text-foreground shadow-2xl overflow-hidden") {
+                div (style: "jade-calendar-host w-full flex flex-col") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.CalendarClose() }
+    }
+}
+
+widget UnlinkedMentionsHost {
+    msg {
+        Refresh,
+    }
+
+    view {
+        div (style: "jade-unlinked-mentions w-full flex flex-col border-t border-border/70 mt-2 pt-2") {}
+    }
+
+    on {
+        .Refresh -> { store.HealthBumpRefresh() }
+    }
+}

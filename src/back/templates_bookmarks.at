@@ -244,7 +244,7 @@ fn tb_tpl_item_json(tid str, name str, source str, rel_path str, fmt str, conten
 }
 
 /// Single-pass left-to-right {{var}} expander (F-01: substituted values are never re-scanned).
-fn tb_expand_vars(raw str, title str, folder str, date_val str, time_val str) str {
+pub fn tb_expand_vars(raw str, title str, folder str, date_val str, time_val str) str {
     var out str = ""
     var n int = raw.len()
     var i int = 0

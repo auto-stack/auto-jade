@@ -1,0 +1,31 @@
+{
+  "plan": "067",
+  "cases": [
+    {
+      "id": "067-v01-unlinked-calendar-health-backend",
+      "plan": "067",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: POST /api/unlinked_mentions (read-only exact UTF-8 byte spans skipping frontmatter/fenced code/inline backticks/existing wikilinks/Markdown links/ASCII partial words while matching CJK & aliases), POST /api/link_mention (BOM+CRLF byte-exact single-span splice, [[target|alias]] format, stale version & drifted match & mid-UTF8 refusal with zero writes), GET /api/calendar_overview & POST /api/periodic_note (exclusive daily/weekly template creation, existing non-overwrite, invalid dates/weeks/traversal zero-write rejection), GET /api/vault_health (read-only broken links/orphans/missing meta/ambiguous stems/score excluding symlinks)",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/067/v01-unlinked-calendar-health-backend.test.mjs"],
+      "expected_assertions": 35,
+      "result_file": "tests/default-editor/067/.results/067-v01-unlinked-calendar-health-backend.json"
+    },
+    {
+      "id": "067-v02-health-calendar-mentions-vue",
+      "plan": "067",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium Right Sidebar Unlinked Mentions dirty-tab refusal (zero disk write) + atomic byte-lossless link conversion promoting to formal Backlinks + clean-tab sync, Periodic Calendar daily/weekly note creation + emerald indicators, Vault Health Dashboard score/cards/filters/safe CreateConfirm cancel & confirm/AutoBase jump, Escape focus return to .cm-content, and Dark/Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/067/v02-health-calendar-mentions-vue.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/067/.results/067-v02-health-calendar-mentions-vue.json"
+    }
+  ]
+}

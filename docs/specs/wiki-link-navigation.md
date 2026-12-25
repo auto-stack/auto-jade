@@ -144,4 +144,19 @@ PLAN-064 在既有双链与锚点解析契约（§1/§5/§7）之上，将 `![[T
 
 证据：`tests/default-editor/064/`（`064-v02-transclusion-templates-bookmarks-vue`）。
 
+## 11. 未链接提及扫描排除规则与精确字节区间转双链契约（PLAN-067 · SD-01）
+
+PLAN-067 在既有双链解析（§1/§5）与受检编辑区间（§6）之上，提供独立只读接口 `POST /api/unlinked_mentions` 与单区间原子转化接口 `POST /api/link_mention`，并将交互面板（`.jade-unlinked-mentions`）原生集成于右栏「反链」页签下方：
+
+| 面 | 规则 |
+| --- | --- |
+| 候选词集合与最长优先 | 基于目标文档 `stem`、Frontmatter `title` 及 `aliases`/`alias` 构建候选词表（跳过长度 `< 2` 的噪声短词，去重并按 UTF-8 字节长度降序排序），确保长词组优先于子串命中且同位置绝不重叠双计 |
+| 严格排除区（零误伤） | 扫描工作区其他合法非软链 UTF-8 `.md`/`.ad` 文档时，严格跳过：① `[0, fmEnd)` YAML Frontmatter（含可选前导 UTF-8 BOM 与 CRLF/LF）；② 围栏代码块（匹配开闭 ```` ``` ```` / `~~~`）；③ 行内反引号代码（单/多反引号）；④ 已有双链 `[[...]]` 与转嵌 `![[...]]`；⑤ Markdown 链接 `[text](url)` / 图片 `![alt](url)`（跳过整段避免嵌套双链）与裸 `http(s)://` URL；⑥ 反斜杠转义序列与纯 ASCII 词边界（如 `Core` 不匹配 `CoreEngine`/`myCore`，CJK 词自然匹配） |
+| 精确 UTF-8 字节坐标 | 返回每条命中的精确文件 UTF-8 字节区间 `[byte_start, byte_end)`、1 基行号 `line`、`matched_text`、`target_stem`、`is_alias`、行上下文 `snippet` 与 PLAN-044 `expected_version`，全过程 100% 纯读零写盘 |
+| 精确单区间转双链格式 | `POST /api/link_mention` 仅替换 `[byte_start, byte_end)`：当 `expected_match == target_stem` 时替换为 `[[target_stem]]`，否则（别名或标题匹配）替换为 `[[target_stem\|expected_match]]`；`wsys` 链接索引同步支持剥离 `\|显示名` 以使转化后的别名双链即时晋升为正式反链 |
+| 界面交互与实时晋升 | 右栏「反链」页签下方可折叠展示「未链接提及 (N)」（HTML 转义上下文 + 琥珀高亮命中词）；点击「转为双链」成功落盘后自动经 `BaseSyncCleanTab` 同步干净标签并刷新 `LinksRefreshOf` 与未链接提及清单，命中条目实时从「未链接提及」晋升至正式「反链」 |
+
+证据：`tests/default-editor/067/`（`067-v01-unlinked-calendar-health-backend`、`067-v02-health-calendar-mentions-vue`）。
+
+
 

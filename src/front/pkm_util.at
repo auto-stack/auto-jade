@@ -93,6 +93,8 @@ pub fn cmd_catalog() List {
         { id: "view.ai-copilot", title: "打开 AI 知识副驾驶", shortcut: "Ctrl+Shift+I", keywords: "ai copilot assistant aaid diff summarize polish tags 副驾驶 助手 摘要 润色 标签" },
         { id: "view.base", title: "打开 AutoBase 数据库", shortcut: "Ctrl+Shift+K", keywords: "base autobase database table kanban gallery 数据库 表格 看板 画廊 多维" },
         { id: "view.canvas", title: "打开 AutoCanvas 白板", shortcut: "Ctrl+Shift+C", keywords: "canvas autocanvas whiteboard spatial board json 白板 画布 无限空间 导图" },
+        { id: "view.calendar", title: "打开周期日历", shortcut: "Ctrl+Shift+D", keywords: "calendar daily weekly periodic 日历 周期 日记 周记 复盘" },
+        { id: "view.health", title: "知识库健康巡检", shortcut: "", keywords: "vault health broken orphan missing meta ambiguous 健康 巡检 断链 孤页 自愈" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
         { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },

@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-067
-status: drafting
+status: execution_done
 feature_name: 知识网络自愈中心（未链接提及一键转双链 + 周期日历 + 知识库健康巡检）
 author: [codex]
 created_at: 2026-12-26T00:55:00Z
-updated_at: 2026-12-26T00:55:00Z
+updated_at: 2026-12-26T02:45:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-066]
 affects: [auto-jade]
@@ -64,11 +64,12 @@ touched_goals:
 - `067-v02-health-calendar-mentions-vue`：无头 Chromium 验证右栏「反链」展示未链接提及、点击「转为双链」后实时晋升为正式反链且文档其余字节无损（及脏标签防覆写）；验证月历面板高亮已有日记、点击新日期排他创建日记与点击「本周复盘」创建周记；验证健康巡检面板展示断链/孤页/缺失属性并可一键建页/跳源，以及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/vault_health.at` + `src/back/api.at`（`unlinked_mentions` / `link_mention` / `calendar_overview` / `periodic_note` / `vault_health`）。
-- [ ] T-02（work · V-02/AC-02）实现 `src/front/health_calendar_panel.at` + `scripts/health-calendar-client.ts`（未链接提及转化、周期日历/周记、健康巡检仪表盘）。
-- [ ] T-03（work）补齐 `tests/default-editor/067/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 067` 与 `--plan 065`/`066` 零回归。
+- [x] T-01（work · V-01/AC-01）实现 `src/back/vault_health.at` + `src/back/api.at`（`unlinked_mentions` / `link_mention` / `calendar_overview` / `periodic_note` / `vault_health`）。
+- [x] T-02（work · V-02/AC-02）实现 `src/front/health_calendar_panel.at` + `scripts/health-calendar-client.ts`（未链接提及转化、周期日历/周记、健康巡检仪表盘）。
+- [x] T-03（work）补齐 `tests/default-editor/067/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 067` 与 `--plan 065`/`066` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-067-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-067`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-067 r1 · `outcome: pass` · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-067 r1 · `outcome: pass` · worktree `/home/zpm/autostack/.wt/jade-067/auto-jade` (`plan-067-dev`, base `c766083`) · completed T-01/T-02/T-03 (AC-01/AC-02, SD-01/SD-02/SD-03) · `src/front/app.at` = 9416 lines (< 9700) · tests: `--plan 067` 2/2 PASS (`067-v01` 68/68 in 197 ms, `067-v02` 28/28 in 4750 ms; all `wallMs <= 10000 ms`), `--plan 066` 2/2 PASS (49/49 in 190 ms, 48/48 in 4585 ms), `--plan 065` 2/2 PASS (57/57 in 1106 ms, 32/32 in 4280 ms) · visually inspected screenshots `/home/zpm/autostack/plan-artifacts/plan-067/{v01-vault-health-and-mentions-dark.png,v01-vault-health-and-mentions-light.png,v02-calendar-popover-dark.png}` · `next: review` (T-04/T-05 pending).

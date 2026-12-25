@@ -35,6 +35,7 @@ use base: base_query_impl, base_patch_prop_impl, base_views_get_impl, base_views
 use templates_bookmarks: templates_list_impl, template_render_impl, bookmarks_get_impl, bookmarks_set_impl, daily_note_with_template_impl
 use ai_copilot: ai_status_impl, ai_assist_impl
 use canvas: canvas_list_impl, canvas_read_impl, canvas_save_impl
+use vault_health: unlinked_mentions_impl, link_mention_impl, calendar_overview_impl, periodic_note_impl, vault_health_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -890,4 +891,41 @@ pub fn canvas_read(path str) str {
 #[api(method = "POST", path = "/api/canvas_save")]
 pub fn canvas_save(path str, content str, expected_version str, mode str) str {
     return canvas_save_impl(path, content, expected_version, mode)
+}
+
+// ---- 知识网络自愈中心契约（PLAN-067；实现 src/back/vault_health.at） ----
+
+/// 纯只读扫描工作区 `.md`/`.ad` 文档，找出未链接提及目标文档标题/别名的精确 UTF-8 字节区间（严格跳过 Frontmatter/代码块/行内代码/已有双链/Markdown URL）。
+/// POST /api/unlinked_mentions
+#[api(method = "POST", path = "/api/unlinked_mentions")]
+pub fn unlinked_mentions(target_path str) str {
+    return unlinked_mentions_impl(target_path)
+}
+
+/// 四重安全校验 + UTF-8 逐字节无损单区间转双链（经 PLAN-044 版本化原子保存，其余字节 100% 恒等）。
+/// POST /api/link_mention
+#[api(method = "POST", path = "/api/link_mention")]
+pub fn link_mention(path str, expected_version str, byte_start int, byte_end int, expected_match str, target_stem str) str {
+    return link_mention_impl(path, expected_version, byte_start, byte_end, expected_match, target_stem)
+}
+
+/// 纯只读扫描 `daily/` 下已有日记（YYYY-MM-DD）与周记（YYYY-Www）清单（零写盘）。
+/// GET /api/calendar_overview
+#[api(method = "GET", path = "/api/calendar_overview")]
+pub fn calendar_overview() str {
+    return calendar_overview_impl()
+}
+
+/// 严格校验日期/周次格式，排他新建或打开既有日记/周记（套用 templates/{daily,weekly}.{ad,md}，绝不覆盖已有文件）。
+/// POST /api/periodic_note
+#[api(method = "POST", path = "/api/periodic_note")]
+pub fn periodic_note(kind str, key str) str {
+    return periodic_note_impl(kind, key)
+}
+
+/// 纯只读聚合知识库健康巡检指标：悬空断链、孤立文档、缺失属性文档、重名歧义与确定性健康分（零写盘）。
+/// GET /api/vault_health
+#[api(method = "GET", path = "/api/vault_health")]
+pub fn vault_health() str {
+    return vault_health_impl()
 }
