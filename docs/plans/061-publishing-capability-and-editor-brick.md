@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-061
-status: execution_done
+status: executing
 feature_name: 出版能力消费口（publishing）、JadeEditor Brick 抽取与前端模块化
 author: [codex]
 created_at: 2026-12-25T20:55:00Z
-updated_at: 2026-12-25T21:25:00Z
+updated_at: 2026-12-25T21:40:00Z
 plan_revision: 1
-current_step: 3
+current_step: 1
 total_steps: 5
 depends_on: [PLAN-060]
 affects: [auto-jade]
@@ -97,9 +97,9 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
 
 拟用分支 `plan-061-dev`，隔离工作树 `/home/zpm/autostack/.wt/jade-061/<repo>`，测试端口 `9617`/`6181`。
 
-- [x] T-01（work · 核对前置 · V-01/AC-01）实现 `src/back/publishing.at` 与 `/api/pub_{status,export,handoff}` 能力消费与隔离只读快照导出/交接（附 `scripts/pub-service-bridge.mjs` 本地桥接器）。
+- [ ] T-01（work · 核对前置 · V-01/AC-01 · 复审重开 F-01/F-03）实现 `src/back/publishing.at` 与 `/api/pub_{status,export,handoff}` 能力消费与隔离只读快照导出/交接（附 `scripts/pub-service-bridge.mjs` 本地桥接器）。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）实现 `src/front/publish_panel.at`（`PublishExport Brick`）并接入菜单与 `Ctrl+Shift+P` 命令面板，覆盖已连接态与未安装优雅降级态。
-- [x] T-03（work · 依赖 T-02 · V-03/AC-03）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、4 张明暗视觉截图与 SD-01/SD-02。
+- [ ] T-03（work · 依赖 T-02 · V-03/AC-03 · 复审重开 F-02）抽取 `JadeEditor Brick`（`jade_editor_brick.at` + `pkm_util.at` + `src/front/bricks/*.json` + `RevealBlockId` 双向定位），补齐 `tests/default-editor/061/`、4 张明暗视觉截图与 SD-01/SD-02。
 - [ ] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-061-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-061`。
 
@@ -113,6 +113,7 @@ AutoOS ACS（Capability / Service / Brick / APE）、`doc-wire v2` / `publishing
     - 回归验证：`node scripts/editor-check.mjs --plan 060` → **3/3 PASS（71/71 断言）**（`2065 ms`/`2703 ms`/`1827 ms`）；`node scripts/editor-check.mjs --plan 059` → **3/3 PASS（83/83 断言）**（`3292 ms`/`4358 ms`/`513 ms`）。
     - 视觉截图（已逐张 `read_file` 人工审视通过）：`/home/zpm/autostack/plan-artifacts/plan-061/{v02-publish-brick-connected-dark.png,v02-publish-brick-connected-light.png,v02-publish-brick-fallback-dark.png,v03-editor-brick-block-pulse-dark.png}`。
   - 待后续阶段关口：T-04 (`review` / AC-04)、T-05 (`merge` / AC-05)。
+- 2026-12-25 · `stage: review` · PLAN-061 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: auto-jade@49b2765`（只读依赖 `auto-ui@4295f38a`, `auto-down@ec81459`, `auto-lang@38a98df708` 干净零改动） · `affected: T-01/AC-01 (F-01, F-03), T-03/AC-03 (F-02)` · `unaffected: T-02/AC-02` · `next: work` · 详单见 [PLAN-061-review.md](../reviews/PLAN-061-review.md)。复跑 `--plan 061` 3/3 PASS（`477 ms`/`8723 ms`/`3624 ms`）、`--plan 060` 3/3 PASS、`--plan 059` 3/3 PASS、4 张截图目视通过，但独立对抗探针复现 3 项阻断发现（F-01 `pub-service-bridge.mjs` 未校验路径/参数/格式且忽略 `base_dir`；F-02 块级富文本多行段落末尾 `^anchor` 定位返回 `block-not-found`；F-03 `pub_export_impl` 预建 `out_parent` 导致失败残留新建空目录且可能污染既有输出）。
 
 ## 10. 待澄清事项
 
