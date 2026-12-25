@@ -30,6 +30,11 @@ export async function startMockAaid({
 
       if (req.url === '/v1/status') {
         calls.push({ endpoint: '/v1/status', method: req.method, at: Date.now() })
+        if (req.method !== 'GET') {
+          res.writeHead(405, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ error: 'method not allowed: /v1/status requires GET' }))
+          return
+        }
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({
           status: 'running',
@@ -41,6 +46,11 @@ export async function startMockAaid({
 
       if (req.url === '/v1/models') {
         calls.push({ endpoint: '/v1/models', method: req.method, at: Date.now() })
+        if (req.method !== 'GET') {
+          res.writeHead(405, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ error: 'method not allowed: /v1/models requires GET' }))
+          return
+        }
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ models }))
         return
@@ -74,6 +84,18 @@ export async function startMockAaid({
           reply = '核心结论：本地优先 AI 副驾驶通过 [1] 零密钥本地回环与 [2] 邻域知识图谱实现可审查的无损改写。'
         } else {
           reply = '根据 [1] 主文档与 [2] 关联安全基线：全部修改建议须经行级 Diff 确认并通过单步事务应用，绝不直接覆写磁盘。'
+        }
+
+        if (userText.includes('__STRING_CONTENT__')) {
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({
+            model: body?.model || defaultModel,
+            content: 'Real auto-ai-daemon plain string reply [1]',
+            tool_calls: [],
+            stop_reason: 'end_turn',
+            usage: { input_tokens: 42, output_tokens: 18 },
+          }))
+          return
         }
 
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })

@@ -240,6 +240,28 @@ try {
   await page.waitForSelector('.jade-ai-dirty-guard', { timeout: 3000 })
   r.eq(readBytes(mainDocPath), origMainBytes, 'dirty-tab guard blocks Frontmatter tag patch with zero disk writes')
 
+  // 8b. F-03 regression: switch to clean neighbor doc after suggest_tags on main doc -> MUST refuse to mutate neighbor doc!
+  const origNeighborBytes = readBytes(neighborDocPath)
+  await page.evaluate((docName) => window.__autoJadeApp?.OpenLink?.(docName), neighborDocName)
+  await page.waitForFunction(
+    (name) => String(window.__autoJadeStore?.active_path?.value ?? window.__autoJadeStore?.active_path ?? '').endsWith(name),
+    neighborDocName,
+    { timeout: 4000 },
+  )
+  await page.click('.jade-ai-apply-tags-btn')
+  await page.waitForSelector('.jade-ai-dirty-guard', { timeout: 3000 })
+  const mismatchGuard = await page.textContent('.jade-ai-dirty-guard')
+  r.check(mismatchGuard && mismatchGuard.includes('不一致'), 'F-03: tab-switch doc_path mismatch blocks tag patch', mismatchGuard || '')
+  r.eq(readBytes(neighborDocPath), origNeighborBytes, 'F-03: unrelated clean doc untouched on disk (zero writes)')
+
+  // Switch back to main doc for clean lossless Frontmatter tag patch
+  await page.evaluate((docName) => window.__autoJadeApp?.OpenLink?.(docName), mainDocName)
+  await page.waitForFunction(
+    (name) => String(window.__autoJadeStore?.active_path?.value ?? window.__autoJadeStore?.active_path ?? '').endsWith(name),
+    mainDocName,
+    { timeout: 4000 },
+  )
+
   // 9. Discard manual edit so tab is clean -> lossless Frontmatter tag patch preserves BOM + CRLF + body!
   await page.evaluate(async () => {
     const st = window.__autoJadeStore

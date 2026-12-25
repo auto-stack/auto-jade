@@ -260,18 +260,18 @@ function computeLineDiff(beforeText: string, afterText: string): { lines: DiffLi
 
 function renderAnswerHtml(raw: string, sources: AiContextSource[]): string {
   const escaped = escapeHtml(raw)
-  // Convert [1], [2], ... citation tokens into clickable source jump chips
-  const withCites = escaped.replace(/\[(\d+)\]/g, (_m, numStr) => {
+  // Apply safe bold (**...**) & newline formatting BEFORE inserting HTML citation buttons
+  // so document titles containing `**...**` inside title="..." are never mutated.
+  const formatted = escaped
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\n/g, '<br>')
+  return formatted.replace(/\[(\d+)\]/g, (_m, numStr) => {
     const idx = Number(numStr)
     const src = sources.find((s) => s.index === idx)
     if (!src) return `[${numStr}]`
     const tip = escapeHtml(src.title || src.path)
     return `<button type="button" class="jade-ai-cite-btn" data-cite-path="${escapeHtml(src.path)}" title="跳转至 ${tip}">[${idx}]</button>`
   })
-  // Simple safe bold (**...**) and newline rendering
-  return withCites
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n/g, '<br>')
 }
 
 function ensureStyles(): void {
@@ -1187,8 +1187,14 @@ class AiCopilotController {
       return false
     }
 
-    // Guard 2: Strict Path + Revision Drift Gate
-    if (doc.path !== prop.doc_path || doc.rev !== prop.base_rev || doc.body !== prop.base_body) {
+    // Guard 2: Strict Path Binding + Revision Drift Gate
+    if (doc.path !== prop.doc_path) {
+      this.revGuardMsg = `当前活动文档（${doc.path || '无'}）与建议归属文档（${prop.doc_path}）不一致，已拦截覆写，请切回原文档或重新生成。`
+      this.toastMsg = ''
+      this.render()
+      return false
+    }
+    if (doc.rev !== prop.base_rev || doc.body !== prop.base_body) {
       this.revGuardMsg = `文档已变更（当前 rev ${doc.rev} ≠ 基准 rev ${prop.base_rev}），已拦截覆写，请重新生成或复制。`
       this.toastMsg = ''
       this.render()
@@ -1307,14 +1313,33 @@ class AiCopilotController {
     const tags = this.binding?.result.suggested_tags || []
     if (tags.length === 0) return false
     const doc = this.getActiveDocState()
-    const targetPath = doc.path || this.binding?.doc_path || ''
-    if (!targetPath) {
-      this.tagsGuardMsg = '请先打开一个已保存的工作区文档再追加标签。'
+    const boundPath = normSlash(this.binding?.doc_path || '')
+    if (!boundPath) {
+      this.tagsGuardMsg = '请先针对已保存的工作区文档生成推荐标签后再追加。'
+      this.toastMsg = ''
       this.render()
       return false
     }
 
-    // SAFETY GUARD: Refuse dirty open tabs FIRST — ZERO disk writes!
+    // SAFETY GUARD 1 (F-03): Active document MUST match bound suggestion doc_path (never mutate another doc!)
+    if (doc.path !== boundPath) {
+      this.tagsGuardMsg = `已阻止写回：当前活动文档（${doc.path || '无'}）与标签建议归属文档（${boundPath}）不一致，请切回「${boundPath}」或重新生成推荐标签（零写盘）。`
+      this.toastMsg = ''
+      this.render()
+      return false
+    }
+
+    // SAFETY GUARD 2 (F-03): Refuse read-only documents
+    if (doc.ro !== '') {
+      this.tagsGuardMsg = `已阻止写回：文档「${boundPath}」处于只读保护状态，无法修改 Frontmatter（零写盘）。`
+      this.toastMsg = ''
+      this.render()
+      return false
+    }
+
+    const targetPath = boundPath
+
+    // SAFETY GUARD 3: Refuse dirty open tabs FIRST — ZERO disk writes!
     if (this.isTabDirty(targetPath)) {
       this.tagsGuardMsg = `已阻止写回：文档「${targetPath}」存在未保存修改，请先保存（Ctrl+S）后再追加标签（零写盘）。`
       this.toastMsg = ''

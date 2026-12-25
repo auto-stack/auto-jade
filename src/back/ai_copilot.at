@@ -227,15 +227,32 @@ fn ai_json_str_field(raw str, key str, fallback str) str {
     return val
 }
 
-/// Tokio-safe HTTP GET helper with fallback when running inside axum async runtime.
-/// First tries `http.get(url)` (standard GET); if caught (e.g. nested-runtime panic in sync-in-async),
-/// falls back to `http.post_json` probe only when `post_fallback_url` is non-empty.
+/// Tokio-safe real HTTP GET via `a2r-std` shared async HTTP kernel (`http.transfer_download`),
+/// staging strictly into an isolated OS temp file (outside workspace) that is unconditionally deleted.
+/// Sends authentic HTTP GET with bounded timeout and ZERO Tokio nested-runtime panics.
 fn ai_http_get_text(url str) str {
+    var tmp_root str = Env.get("TMPDIR").trim()
+    if tmp_root == "" {
+        tmp_root = "/tmp"
+    }
+    tmp_root = ai_slash_norm(tmp_root)
+    var tmp_file str = tmp_root + "/jade-ai-probe-" + time.now_ms().str() + "-" + str.uuid() + ".json"
     var body str = ""
     try {
-        body = http.get(url).body()
+        var tr = http.transfer_download(url, tmp_file, "{\"timeout_ms\":2000,\"on_exists\":\"overwrite\"}")
+        var waited int = 0
+        while !tr.is_terminal() && waited < 2400 {
+            time.sleep_ms(10)
+            waited = waited + 10
+        }
+        if tr.is_terminal() && File.exists(tmp_file) {
+            body = File.read_text(tmp_file)
+        }
     } catch (e) {
         body = ""
+    }
+    if File.exists(tmp_file) {
+        fs.delete(tmp_file)
     }
     return body
 }
@@ -361,15 +378,11 @@ fn ai_parse_completion_text(raw str) str {
     return s
 }
 
-/// Probe `aaid` status & models.
+/// Probe `aaid` status & models via authentic `GET /v1/status` and `GET /v1/models`.
 /// Returns [avail("1"|"0"), default_model, models_json, reason].
 fn ai_probe_daemon(base_url str) List<str> {
     var out List<str> = []
     var status_raw str = ai_http_get_text(base_url + "/v1/status")
-    // Note: if sync `http.get` failed inside async runtime, fallback probe via Tokio-safe post_json
-    if status_raw == "" {
-        status_raw = ai_http_post_json(base_url + "/v1/status", "{}")
-    }
     var st_trim str = status_raw.trim()
     var reachable bool = false
     var def_model str = ""
@@ -399,9 +412,6 @@ fn ai_probe_daemon(base_url str) List<str> {
         return out
     }
     var models_raw str = ai_http_get_text(base_url + "/v1/models")
-    if models_raw == "" {
-        models_raw = ai_http_post_json(base_url + "/v1/models", "{}")
-    }
     var models List<str> = ai_parse_models_list(models_raw)
     if def_model == "" && models.len() > 0 {
         var m0 str = models[0]
@@ -624,28 +634,53 @@ fn ai_extract_wikilinks(body str) List<str> {
     return out
 }
 
-/// Canonical workspace boundary check for read-only neighbor loading.
-fn ai_read_verified_doc(rel str, ws_canon str) str {
+/// Canonical workspace boundary + UTF-8 check for read-only neighbor loading.
+/// Returns [ok_flag("1"|"0"), text]. Rejects symlinks escaping workspace, traversal, dirs, and non-UTF-8 files.
+fn ai_read_verified_doc(rel str, ws_canon str) List<str> {
+    var out List<str> = []
     var norm str = rel.replace("\\", "/").trim()
     if norm == "" || norm.starts_with("/") || norm.contains("..") {
-        return ""
+        out.push("0")
+        out.push("")
+        return out
     }
     if doc_ext_of(norm) == "" {
-        return ""
+        out.push("0")
+        out.push("")
+        return out
     }
     var full str = wsys.resolve_path(norm)
     if !File.exists(full) || File.is_dir(full) {
-        return ""
+        out.push("0")
+        out.push("")
+        return out
     }
     var fcanon str = ai_slash_norm(fs.canonical(full))
     if ws_canon == "" || fcanon == "" {
-        return ""
+        out.push("0")
+        out.push("")
+        return out
     }
     if fcanon != ws_canon + "/" + norm {
-        return ""
+        out.push("0")
+        out.push("")
+        return out
     }
+    if wsys.source_state_of(norm) != "ok" {
+        out.push("0")
+        out.push("")
+        return out
+    }
+    var sz int = File.size(full)
     var text str = File.read_text(full)
-    return text
+    if sz > 0 && text == "" {
+        out.push("0")
+        out.push("")
+        return out
+    }
+    out.push("1")
+    out.push(text)
+    return out
 }
 
 /// Safe line-based truncation to <= max_chars (never splits multi-byte CJK codepoints).
@@ -1141,29 +1176,37 @@ pub fn ai_assist_impl(action str, doc_path str, doc_rev int, source_text str, se
             var d = docs[di]
             var drel str = d.rel
             var dstem str = d.stem
+            var doc_ok bool = false
             var rtext str = ""
             if drel == dp && src != "" {
+                doc_ok = true
                 rtext = src
             } else {
-                rtext = ai_read_verified_doc(drel, ws_canon)
+                var vr List<str> = ai_read_verified_doc(drel, ws_canon)
+                if vr[0] == "1" {
+                    doc_ok = true
+                    rtext = vr[1]
+                }
             }
-            var sp List<str> = ai_split_fm_body(rtext)
-            var dfm str = sp[0]
-            var dbody str = sp[1]
-            var dals List<str> = ai_extract_fm_list(dfm, "aliases")
-            var dtags List<str> = ai_extract_fm_list(dfm, "tags")
-            var ti int = 0
-            while ti < dtags.len() {
-                var tg str = dtags[ti]
-                ws_tags = ai_list_push_unique_ci(ws_tags, tg)
-                ti = ti + 1
+            if doc_ok {
+                var sp List<str> = ai_split_fm_body(rtext)
+                var dfm str = sp[0]
+                var dbody str = sp[1]
+                var dals List<str> = ai_extract_fm_list(dfm, "aliases")
+                var dtags List<str> = ai_extract_fm_list(dfm, "tags")
+                var ti int = 0
+                while ti < dtags.len() {
+                    var tg str = dtags[ti]
+                    ws_tags = ai_list_push_unique_ci(ws_tags, tg)
+                    ti = ti + 1
+                }
+                rels.push(drel)
+                stems.push(dstem)
+                aliases_all.push(dals)
+                raw_texts.push(rtext)
+                body_texts.push(dbody)
+                titles_all.push(ai_doc_title_of(drel, rtext))
             }
-            rels.push(drel)
-            stems.push(dstem)
-            aliases_all.push(dals)
-            raw_texts.push(rtext)
-            body_texts.push(dbody)
-            titles_all.push(ai_doc_title_of(drel, rtext))
             di = di + 1
         }
 
@@ -1328,11 +1371,18 @@ pub fn ai_assist_impl(action str, doc_path str, doc_rev int, source_text str, se
                 eff_model = ai_json_str_field(comp_raw, "model", req_model)
                 reason = ""
                 if act == "polish" {
-                    proposed_text = reply_text
+                    var base_pol str = src
                     if sel != "" {
+                        base_pol = sel
                         target_scope = "selection"
                     } else {
                         target_scope = "replace_full"
+                    }
+                    proposed_text = reply_text
+                    if base_pol.ends_with("\r\n") && !proposed_text.ends_with("\n") {
+                        proposed_text = proposed_text + "\r\n"
+                    } else if base_pol.ends_with("\n") && !proposed_text.ends_with("\n") {
+                        proposed_text = proposed_text + "\n"
                     }
                     answer = "已通过 AutoAI（" + eff_model + "）生成润色建议，请在下方的行级 Diff 审查卡中确认后单步应用。"
                 } else if act == "summarize" {

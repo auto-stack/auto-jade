@@ -30,6 +30,7 @@ const mainDocContent = [
   '# 主方案设计',
   '',
   '本方案通过 [[安全基线]] 实现本地优先的 AI 副驾驶。   ',
+  '禁止纳入的异常引用：[[外链秘密]] 与 [[binary-bad]]。',
   '',
   '',
   '',
@@ -70,6 +71,11 @@ const inBacklinkContent = [
 fs.writeFileSync(path.join(ws, '主方案设计.ad'), mainDocContent, 'utf8')
 fs.writeFileSync(path.join(ws, '安全基线.ad'), outNeighborContent, 'utf8')
 fs.writeFileSync(path.join(ws, '架构评审纪要.ad'), inBacklinkContent, 'utf8')
+// F-02 regression fixtures: external symlink escape + invalid non-UTF-8 binary .ad file
+const externalSecretPath = path.join(tmpRoot, 'external-secret.ad')
+fs.writeFileSync(externalSecretPath, '# 外部秘密\n\nTOP_SECRET_LEAK_TOKEN_9999\n', 'utf8')
+fs.symlinkSync(externalSecretPath, path.join(ws, '外链秘密.ad'))
+fs.writeFileSync(path.join(ws, 'binary-bad.ad'), Buffer.from([0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28]))
 
 const wsSnapBefore = snapshotDir(ws)
 
@@ -116,6 +122,11 @@ try {
     r.eq(st.rejected_url, false, 'connected ai_status rejected_url=false')
     r.eq(st.default_model, 'auto-local-qwen-7b', 'connected default_model matches mock aaid')
     r.check(Array.isArray(st.models) && st.models.includes('auto-local-qwen-7b'), 'connected models includes auto-local-qwen-7b', JSON.stringify(st.models))
+    // F-01 regression: strictly GET /v1/status and GET /v1/models (zero POST probes, zero Tokio panics)
+    const statusCalls = mock.calls.filter((c) => c.endpoint === '/v1/status')
+    const modelsCalls = mock.calls.filter((c) => c.endpoint === '/v1/models')
+    r.check(statusCalls.length >= 1 && statusCalls.every((c) => c.method === 'GET'), 'probe uses authentic GET /v1/status', JSON.stringify(statusCalls))
+    r.check(modelsCalls.length >= 1 && modelsCalls.every((c) => c.method === 'GET'), 'probe uses authentic GET /v1/models', JSON.stringify(modelsCalls))
 
     // Test layout_prefs_set accepts right_tab="ai"
     const lp = await apiPost(bConn.baseUrl, '/api/layout_prefs_set', {
@@ -150,6 +161,9 @@ try {
     r.eq(ctxPaths[0], '主方案设计.ad', 'context_sources[0] is active doc')
     r.check(ctxPaths.includes('安全基线.ad'), '1-hop outgoing neighbor extracted', JSON.stringify(ctxPaths))
     r.check(ctxPaths.includes('架构评审纪要.ad'), '1-hop incoming backlink extracted', JSON.stringify(ctxPaths))
+    // F-02 regression: rejected external symlink & non-UTF-8 binary .ad must be completely excluded
+    r.check(!ctxPaths.includes('外链秘密.ad'), 'F-02: external symlink excluded from context_sources', JSON.stringify(ctxPaths))
+    r.check(!ctxPaths.includes('binary-bad.ad'), 'F-02: non-UTF-8 binary .ad excluded from context_sources', JSON.stringify(ctxPaths))
 
     // Verify authentic canonical `aaid` CompletionRequest wire body
     const compCalls = mock.calls.filter((c) => c.endpoint === '/v1/chat/completions')
@@ -158,8 +172,24 @@ try {
     r.eq(wireReq?.messages?.[0]?.role, 'user', 'canonical wire messages[0].role=user')
     r.eq(wireReq?.messages?.[0]?.content?.[0]?.type, 'text', 'canonical wire ContentBlock::Text tagged type=text')
     r.check(typeof wireReq?.messages?.[0]?.content?.[0]?.text === 'string' && wireReq.messages[0].content[0].text.includes('安全基线'), 'canonical wire text carries 1-hop context')
+    r.check(!String(wireReq?.messages?.[0]?.content?.[0]?.text || '').includes('TOP_SECRET_LEAK_TOKEN_9999'), 'F-02: external symlink content never leaked to prompt')
     r.eq(wireReq?.stream, false, 'canonical wire stream=false')
     r.check(Array.isArray(wireReq?.tools) && Array.isArray(wireReq?.model_chain), 'canonical wire tools & model_chain arrays present')
+
+    // F-01 regression: real auto-ai-daemon plain string `CompletionResponse.content` parsing
+    const strResp = await apiPost(bConn.baseUrl, '/api/ai_assist', {
+      action: 'ask',
+      doc_path: '主方案设计.ad',
+      doc_rev: 7,
+      source_text: mainDocContent,
+      selection_text: '',
+      question: '__STRING_CONTENT__ 验证纯字符串 content 解析',
+      include_neighbors: false,
+      model: '',
+      max_context_chars: 6000,
+    })
+    r.eq(strResp.mode, 'aaid', 'plain-string CompletionResponse.content mode=aaid')
+    r.eq(strResp.answer, 'Real auto-ai-daemon plain string reply [1]', 'plain-string CompletionResponse.content parsed cleanly')
 
     // Polish + suggest_tags via aaid
     const polRes = await apiPost(bConn.baseUrl, '/api/ai_assist', {
@@ -193,6 +223,9 @@ try {
       'aaid suggest_tags clean list without #',
       JSON.stringify(tagRes.suggested_tags),
     )
+    const backLogPath = path.join(path.dirname(new URL(import.meta.url).pathname), '.runtime', 'back-v01-conn.log')
+    const backLogText = fs.existsSync(backLogPath) ? fs.readFileSync(backLogPath, 'utf8') : ''
+    r.check(!backLogText.includes('Cannot start a runtime from within a runtime') && !backLogText.includes('panicked at'), 'F-01: zero Tokio panics in backend log', backLogText.slice(-300))
   } finally {
     await bConn.stop()
   }
