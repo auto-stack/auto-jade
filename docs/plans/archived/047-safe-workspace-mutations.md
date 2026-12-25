@@ -131,3 +131,8 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
   - 证据：评审方独立实跑 `node scripts/editor-check.mjs --plan 047` 4/4——60/60、82/82、68/68、38/38（本体最大 7678 ms，均 ≤10 s），另以 39 项探针复核 AC-01/AC-02/AC-03。
   - 交接：交给 048——十类文件操作入口在门判定后多一步影响面确认（store `LcImpact*`），新入口照此形态；`lc_commit_b` 对无参操作接受 `k|||basis`；恢复后的首个提交固定 stale。未验：真实跨卷迁移、原生 AV 轨、032 vm 臂矩阵与 probe/e2e 未重跑。
 
+- 2026-12-25 · `stage: merge` · PLAN-047 r2 · checkpoints `prepared` / `landed` / `canonical_verified` / `archived` / `cleaned` · `outcome: pass` · 关闭回执。
+  - **归档**：计划 `git mv` 至 `docs/plans/archived/047-safe-workspace-mutations.md`（提交 `1753af0`，同提交更新 `docs/ARCHITECTURE.md` PLAN-047 段、路线表 047 行为 `已归档交付 5/5` 与顶部当前项、`archived/045`、`048` 与评审文档里指向本计划的链接）；`status: archived`、`completion_kind: delivered`、5/5，T-01..T-05 全勾选。
+  - **落地核对**：auto-jade `main` = `1753af0`；受审实现 `18827d2` 相对主线在 `src/`、`tests/`、`docs/specs/` 零差异（其后三个提交仅文档）。依赖仓 auto-down、auto-ui、auto-lang 无改动。
+  - **清理**：工作树 `/home/zpm/.codex/worktrees/jade-047/auto-jade` 与已合并分支 `codex/jade-047-safe-workspace-mutations` 删除；同组只读工作树 auto-lang `cc0bf62a64`、auto-ui `313ec2cb`、auto-down `9805c15`、auto-web `f5ea253`、auto-parser `c72274c` 均干净，一并移除，组目录已空并删除（约 4.0G）。暂存范围 `/home/zpm/autostack/plan-artifacts/plan-047`（约 6.3G：环境与准备脚本、生成/构建日志、结果证据、主检出 WIP 备份）已删除；命令、身份、结果与哈希已折入本节与评审文档，无保留物、无挂起项，登记于 `plan-artifacts/.retention/policy.json` 的 `PLAN-047`。未推送。
+
