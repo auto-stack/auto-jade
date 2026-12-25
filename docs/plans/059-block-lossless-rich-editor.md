@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-059
-status: execution_done
+status: reviewed
 feature_name: 飞书 / Notion 风格块级无损富文本编辑器
 author: [codex]
 created_at: 2026-12-25T17:58:00Z
-updated_at: 2026-12-25T18:58:00Z
+updated_at: 2026-12-25T19:05:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-052, PLAN-058]
 affects: [auto-down, auto-jade, auto-ui]
@@ -102,13 +102,14 @@ touched_goals:
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-down 扩充 `lossless-rich-patch.ts` 块级字节建模与无损补丁函数（任务/列表/引用/Callout/代码块/表格/块增删移转/行内格式），补齐双格式与 CRLF/BOM Vitest 测试并重建 `dist/`。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-down `EngineEditor.vue` 与 auto-jade 接入块悬停 `+`/`⋮⋮` 手柄、块菜单与拖拽重排、`/` 斜杠命令面板、选区 Bubble Menu 与多类交互块渲染，打通跨模式单步撤销与 044 保存门。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-ui `lossless.rs` 同步原生块级补丁校验与 `plan059_` 单测；auto-jade 补齐 `tests/default-editor/059/`、截图证据与 SD-01/SD-02。
-- [ ] T-04（review · 依赖 T-03 · AC-04）独立终审，复跑 `--plan 059`、引擎测试与逐字节对抗探针，出具 `docs/reviews/PLAN-059-review.md`。
+- [x] T-04（review · 依赖 T-03 · AC-04）独立终审，复跑 `--plan 059`、引擎测试与逐字节对抗探针，出具 `docs/reviews/PLAN-059-review.md`。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-059`。
 
 ## 9. 复审记录
 
 - 2026-12-25 · `stage: new` · PLAN-059 r1 · `outcome: pass` · `next: work`。依据飞书/Notion 块级无损富文本路线编制，待 PLAN-058 合入后启动 T-01。
 - 2026-12-25 · `stage: work` · PLAN-059 r1 · `outcome: execution_done` · `next: review`。完成 T-01..T-03：`auto-down` 块级无损引擎与 Feishu/Notion UI 卡片/手柄/斜杠/Bubble Menu（Vitest 16/16 + `pnpm build` 四项门禁全绿）、`auto-ui` `lossless.rs` 原生校验（`plan059_` 6/6 + `lossless` 16/16）、`auto-jade` 宿主接入「块级富文本」舒适画布与单步撤销（`--plan 059` 3/3 案 83/83 断言，`wallMs <= 4293ms`；`--plan 052` 回归 4/4 案 223/223 断言），留存 5 张明暗主题与浮层视觉截图于 `/home/zpm/autostack/plan-artifacts/plan-059/`，补齐 SD-01（`editor-host-capabilities.md` §1.14）与 SD-02（`editor-safety.md` §11）。
+- 2026-12-25 · `stage: review` · PLAN-059 r1 · `review_scope: final` · `outcome: pass` · `next: merge`。独立终审绑定基线 `auto-down@ec81459`、`auto-ui@2fe93e53`（仅 `lossless.rs`）、`auto-jade@3ca9830`：复跑 `--plan 059` 3/3（83/83，`wallMs <= 4240 ms`）、`--plan 052` 4/4（223/223）、Vitest 16/16、`auto-ui-runtime` `plan059_`/`lossless` 16/16，独立通过 11 项引擎逐字节对抗探针与 6 项 Chromium 实机边界探针，核验 5 张视觉截图及 SD-01/SD-02 规范增量（零阻断发现，保留 3 项低风险观察 O-1..O-3）。详见 [PLAN-059 独立终审](../reviews/PLAN-059-review.md)。
 
 ## 10. 待澄清事项
 
