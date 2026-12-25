@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-065
-status: execution_done
+status: executing
 feature_name: 本地优先 AI 知识副驾驶（AutoAI aaid ACS 消费口 + 双栏 Diff 无损应用）
 author: [codex]
 created_at: 2026-12-26T00:55:00Z
-updated_at: 2026-12-26T01:22:00Z
+updated_at: 2026-12-26T01:40:00Z
 plan_revision: 1
-current_step: 3
+current_step: 1
 total_steps: 5
 depends_on: [PLAN-064]
 affects: [auto-jade]
@@ -65,9 +65,9 @@ touched_goals:
 - `065-v02-ai-copilot-diff-apply-vue`：无头 Chromium 验证 `Ctrl+Shift+I` / `Ctrl+Shift+P` / 右栏「AI 副驾驶」打开、连接 mock `aaid` 展示模型与 1 跳上下文引用点击跳源、润色生成行级 Diff 审查卡（红删绿增）、点击「应用到编辑区」后一次 `Ctrl+Z` 完整撤销、文档变更后修订门禁拒绝过期 Diff 应用、离线降级模式展示、一键另存为新笔记与明暗双主题截图。
 
 ## 5. 执行步骤
-- [x] T-01（work · V-01/AC-01）实现 `src/back/ai_copilot.at` + `src/back/api.at`（`ai_status`、`ai_assist`、`aaid` canonical 协议、回环校验、1 跳邻域上下文与本地离线回退）。
-- [x] T-02（work · V-02/AC-02）实现 `src/front/ai_panel.at` + `scripts/ai-copilot-client.ts` + `src/front/bricks/ai-copilot-ape-contrib.json`（右栏 AI 副驾驶、透明上下文条、行级 Diff 审查卡、修订门禁与单步撤销应用）。
-- [x] T-03（work）补齐 `tests/default-editor/065/`、明暗截图与 SD-01/SD-02，确认 `--plan 065` 与 `--plan 063`/`064` 零回归。
+- [ ] T-01（work · V-01/AC-01）实现 `src/back/ai_copilot.at` + `src/back/api.at`（`ai_status`、`ai_assist`、`aaid` canonical 协议、回环校验、1 跳邻域上下文与本地离线回退）。 *(reopened: F-01, F-02)*
+- [ ] T-02（work · V-02/AC-02）实现 `src/front/ai_panel.at` + `scripts/ai-copilot-client.ts` + `src/front/bricks/ai-copilot-ape-contrib.json`（右栏 AI 副驾驶、透明上下文条、行级 Diff 审查卡、修订门禁与单步撤销应用）。 *(reopened: F-03)*
+- [ ] T-03（work）补齐 `tests/default-editor/065/`、明暗截图与 SD-01/SD-02，确认 `--plan 065` 与 `--plan 063`/`064` 零回归。 *(reopened: strict GET-only mock aaid & F-01..F-03 regression assertions)*
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-065-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-065`。
 
@@ -82,3 +82,5 @@ touched_goals:
     - `node scripts/editor-check.mjs --plan 064` → **2/2 PASS**（`064-v01` 45/45 in `187 ms`；`064-v02` 37/37 in `5658 ms`）。
     - `node scripts/editor-check.mjs --plan 063` → **2/2 PASS**（`063-v01` 60/60 in `258 ms`；`063-v02` 28/28 in `5555 ms`）。
   - 视觉验收：人工核检 `/home/zpm/autostack/plan-artifacts/plan-065/v01-ai-copilot-diff-dark.png` 与 `v01-ai-copilot-diff-light.png`，明暗对比度清晰、状态胶囊优雅省略、Diff 审查卡红删绿增层次分明、无裁切溢出。
+- 2026-12-26 · `stage: review` · PLAN-065 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: 37aa66d` · `affected: T-01, T-02, T-03 (F-01..F-03)` · `next: work` → [PLAN-065-review.md](../reviews/PLAN-065-review.md)：
+  - 独立复跑 `--plan 065`（2/2 PASS，`933 ms` / `3904 ms`）、`--plan 064`（2/2 PASS）与 `--plan 063`（2/2 PASS）全绿，明暗截图目视合格；但独立对抗探针检出 3 项阻断缺陷：`F-01`（`ai_http_get_text` 在 Tokio async 线程调用阻塞 `http.get` 必 panic 并回退 `POST /v1/status` / `POST /v1/models`，无法连接真实 `GET`-only `auto-ai-daemon`，`mock-aaid.mjs` 未验 HTTP 方法掩盖该缺陷）、`F-02`（被拒软链与非 UTF-8 `.ad` 仍以 `chars: 0` 写入 `context_sources`）、`F-03`（`applySuggestedTags` 未校验 `doc.path === binding.doc_path` 与只读态，切页后点击追加标签会改写错误文档磁盘 Frontmatter）。已重开 `T-01..T-03` 待 `work` 修复后二次复审。
