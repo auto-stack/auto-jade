@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-062
-status: reviewed
+status: done
 feature_name: 可操作知识图谱（全局 + 局部星图）与双链网络分析
 author: [codex]
 created_at: 2026-12-25T22:25:00Z
 updated_at: 2026-12-25T23:05:00Z
 plan_revision: 1
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-061]
 affects: [auto-jade]
@@ -42,7 +42,7 @@ touched_goals:
 
 ### 界面设计图
 
-![PLAN-062 可操作知识图谱（全局图谱、右栏局部星图、聚类筛选与幽灵节点建页）设计图](attachments/designs/062-interactive-knowledge-graph.jpg)
+![PLAN-062 可操作知识图谱（全局图谱、右栏局部星图、聚类筛选与幽灵节点建页）设计图](../attachments/designs/062-interactive-knowledge-graph.jpg)
 
 ### 核心规格
 - **全局图谱（`.jade-graph-global`）**：按 `Ctrl+G` 或点击左侧 Ribbon「图谱」图标打开；顶部紧凑控制条提供：图内搜索框、聚类着色切换（`按目录` / `按标签` / `按格式`）、开关胶囊（`显示孤页`、`显示悬空节点`、`显示标签`）、统计摘要（`N 节点 · M 连接 · K 孤页 · G 悬空`）与 `居中复位` 按钮；悬停任意节点显示浮卡（标题、路径、入链/出链数、所属标签）并高亮直连边与邻域；点击已存在节点打开文档并退出/切回编辑区；点击虚线幽灵节点直接打开现有 `CreateConfirm` 安全建页确认（取消零写盘）。
@@ -62,7 +62,7 @@ touched_goals:
 - [x] T-02（work · V-02/AC-02）实现右栏局部星图（1/2 跳深度同步）与点击悬空幽灵节点安全建页链路。
 - [x] T-03（work · V-01..V-02）补齐 `tests/default-editor/062/`、明暗视觉截图与 SD-01/SD-02，确认 `--plan 062` 与 `--plan 060`/`061` 零回归。
 - [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-062-review.md`。
-- [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-062`。
+- [x] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-062`。
 
 ## 6. 复审记录
 - 2026-12-25 · `stage: new` · PLAN-062 r1 · `outcome: pass` · `next: work`。
@@ -76,3 +76,4 @@ touched_goals:
   - Specs updated: SD-01 (`docs/specs/editor-host-capabilities.md` §1.17) and SD-02 (`docs/specs/wiki-link-navigation.md` §9); zero edits to `vendor/themes` or `specs.json`.
   - Pending gates: `T-04` (`review`), `T-05` (`merge`). `next: review`。
 - 2026-12-25 · `stage: review` · PLAN-062 r1 · `review_scope: final` · `verdict: pass` · `outcome: reviewed` · `reviewed_commit`: `auto-jade@9822892`（base `3ca4664`；上游 `auto-ui@1940ef37` / `auto-down@ec81459` / `auto-lang@da56e1b784` / `auto-web@f5ea253` / `auto-parser@9413f74` 全部干净零改动） · 独立复跑 `--plan 062` **2/2 PASS**（61/61，`4060 ms` / `4064 ms`，200 节点布局 `16.8 ms`）、`--plan 060` **3/3 PASS**（71/71）、`--plan 061` **3/3 PASS**（119/119）、独立对抗探针 **17/17 PASS**，3 张明暗视觉截图与 SD-01/SD-02 核验一致（0 阻断发现）；详见 `docs/reviews/PLAN-062-review.md` · `next: merge`（T-05）。
+- 2026-12-25 · `stage: merge` · PLAN-062 r1 · `outcome: done` · fast-forward 合入 `auto-jade@main`（`efd16c5` / `26c69e8`），归档至 `docs/plans/archived/062-interactive-knowledge-graph.md`，已清理 `.wt/jade-062` 与 `plan-062-dev`。
