@@ -79,7 +79,7 @@
 | --- | --- | --- | --- |
 | <a id="plan-052"></a>[052 按原文范围开放受限富文本编辑](../plans/archived/052-lossless-rich-edits.md) | Wave 2 · 已归档交付 5/5（2026-12-25，[评审](../reviews/PLAN-052-review.md) pass） | auto-down、auto-ui | 两端已开放的富文本操作只修改指定范围，无法证明保真时安全返回源码。 |
 | <a id="plan-053"></a>[053 增加文档大纲、锚点定位与阅读模式](../plans/053-outline-anchors-and-reading.md) | Wave 3 · 049 | auto-jade、auto-down | 从大纲和链接能滚到正确段落，阅读后返回原编辑位置。 |
-| <a id="plan-054"></a>[054 支持相对图片预览、粘贴与附件管理](../plans/054-relative-assets-and-images.md) | Wave 3 · 047、050 | auto-jade、auto-ui | 相对图片可预览，插入附件不覆盖同名资源，失败不留下无效链接。 |
+| <a id="plan-054"></a>[054 支持相对图片预览、粘贴与附件管理](../plans/archived/054-relative-assets-and-images.md) | Wave 3 · 已归档交付 5/5（2026-12-25，[评审](../reviews/PLAN-054-review.md) pass） | auto-jade、auto-ui | 相对图片可预览，插入附件不覆盖同名资源，失败不留下无效链接。 |
 | <a id="plan-055"></a>[055 提供本地版本历史、差异比较与恢复副本](../plans/archived/055-local-version-history.md) | Wave 2 · 已归档交付 5/5（2026-12-25，[评审](../reviews/PLAN-055-review.md) pass） | auto-jade | 历史版本可以定位、比较和恢复，清理历史不影响任何待恢复草稿。 |
 | <a id="plan-056"></a>[056 整理写作工作区、窄窗和专注模式](../plans/056-writing-workspace-layout.md) | Wave 4 · 050、053、055 | auto-jade、auto-ui | 单文件可以专注写作，工作区导航与当前文档工具互不挤占，窄窗仍能操作。 |
 
