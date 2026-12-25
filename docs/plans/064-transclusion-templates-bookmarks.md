@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-064
-status: execution_done
+status: executing
 feature_name: 实时块级转嵌（![[...]]）、智能模板引擎与书签系统
 author: [codex]
 created_at: 2026-12-25T22:25:00Z
-updated_at: 2026-12-25T23:40:00Z
+updated_at: 2026-12-25T23:45:00Z
 plan_revision: 1
-current_step: 3
+current_step: 1
 total_steps: 5
 depends_on: [PLAN-063]
 affects: [auto-jade]
@@ -58,9 +58,9 @@ touched_goals:
 - `064-v02-transclusion-templates-bookmarks-vue`：无头 Chromium 验证 `![[Target#Heading]]` 与 `![[Target#^block]]` 实时转嵌、分屏编辑目标页内存脏同步联动、循环转嵌 `A→B→A` 安全阻断、点击 `↗` 跳源；验证 `Ctrl+Shift+P` 插入模板单步 `Ctrl+Z` 撤销、从模板排他新建文档；验证收藏/跳转/取消书签重启持久化及明暗截图。
 
 ## 5. 执行步骤
-- [x] T-01（work · V-01/AC-01）实现 `src/back/templates_bookmarks.at` 与 `/api/templates_list`、`/api/template_render`、`/api/bookmarks_{get,set}`，接入今日笔记模板。
-- [x] T-02（work · V-02/AC-02）实现实时 `![[...]]` 转嵌渲染卡片（含脏同步与环路检测）、模板选择弹层与左栏书签收藏夹。
-- [x] T-03（work）补齐 `tests/default-editor/064/`、明暗截图与 SD-01/SD-02，确认 `--plan 064` 与前序零回归。
+- [ ] T-01（work · V-01/AC-01）实现 `src/back/templates_bookmarks.at` 与 `/api/templates_list`、`/api/template_render`、`/api/bookmarks_{get,set}`，接入今日笔记模板。（因复审 F-01 重开：单遍无二次展开 `tb_expand_vars`）
+- [ ] T-02（work · V-02/AC-02）实现实时 `![[...]]` 转嵌渲染卡片（含脏同步与环路检测）、模板选择弹层与左栏书签收藏夹。（因复审 F-02/F-03 重开：补齐 `![[Target|Alias]]` 与嵌套行内代码屏蔽）
+- [ ] T-03（work）补齐 `tests/default-editor/064/`、明暗截图与 SD-01/SD-02，确认 `--plan 064` 与前序零回归。（因复审重开：增补 F-01/F-02/F-03 回归断言）
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-064-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-064`。
 
@@ -71,3 +71,4 @@ touched_goals:
   - 验证：`AUTO_JADE_064_PORT=9647 AUTO_JADE_064_FRONT_PORT=6481 node scripts/editor-check.mjs --plan 064` 2/2 PASS（`064-v01-templates-bookmarks-backend` 42/42 断言 `175 ms`；`064-v02-transclusion-templates-bookmarks-vue` 33/33 断言 `5694 ms`，全案 `wallMs <= 10000 ms`）；前序回归 `node scripts/editor-check.mjs --plan 063` 2/2 PASS（88/88 断言：`250 ms` / `5624 ms`）、`node scripts/editor-check.mjs --plan 062` 2/2 PASS（61/61 断言：`4246 ms` / `4055 ms`）。
   - 视觉截图验收（已人工逐张核验明暗对比度、布局与环路卡）：`/home/zpm/autostack/plan-artifacts/plan-064/{v01-transclusion-and-bookmarks-dark.png,v02-template-modal-dark.png,v02-template-modal-light.png}`。
   - 待后续门控：T-04（review）与 T-05（merge）。
+- 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-064 r1 · `outcome: needs_fix` · `reviewed_commit: 5721abc` · 复跑 `--plan 064` 2/2 PASS（75/75：`183 ms` / `5425 ms`）、`--plan 063` 2/2 PASS、`--plan 062` 2/2 PASS；独立对抗探针 18/24 PASS 检出 3 项阻断发现（F-01 `tb_expand_vars` 二次展开、F-02 `![[Target|Alias]]` 别名转嵌缺失、F-03 嵌套转嵌未屏蔽行内代码）→ 重开 T-01/T-02/T-03，详见 [PLAN-064-review.md](../reviews/PLAN-064-review.md) · `next: work`。
