@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-066
-status: execution_done
+status: reviewed
 feature_name: AutoCanvas 无限空间白板（兼容 JSON Canvas 标准与图谱一键入画布）
 author: [codex]
 created_at: 2026-12-26T00:55:00Z
-updated_at: 2026-12-26T02:26:00Z
+updated_at: 2026-12-26T02:32:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-065]
 affects: [auto-jade]
@@ -64,7 +64,7 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/canvas.at` + `src/back/api.at`（`canvas_list` / `canvas_read` / `canvas_save` 版本化原子存储）。
 - [x] T-02（work · V-02/AC-02）实现 `src/front/canvas_panel.at` + `scripts/autocanvas-client.ts`（无限画布、节点/连线/分组、图谱一键导入、卡片转笔记与撤销栈）。
 - [x] T-03（work）补齐 `tests/default-editor/066/`、明暗截图与 SD-01/SD-02，确认 `--plan 066` 与 `--plan 064`/`065` 零回归。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-066-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-066-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-066`。
 
 ## 6. 复审记录
@@ -73,3 +73,5 @@ touched_goals:
 - 2026-12-26 · `stage: review` · PLAN-066 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: 73c1a4c` · `affected: T-01, T-02, T-03 (F-01..F-04)` · `next: work` → [PLAN-066-review.md](../reviews/PLAN-066-review.md)：
   - 独立复跑 `--plan 066`（2/2 PASS，`185 ms` / `4186 ms`）、`--plan 065`（2/2 PASS，`1056 ms` / `4303 ms`）与 `--plan 064`（2/2 PASS，`174 ms` / `5729 ms`）全绿，明暗双主题截图高保真通过目视审查；但 18 项独立对抗探针（13 PASS / 5 FAIL）检出 4 项阻断缺陷：`F-01`（高危 XSS：节点几何字段 `x`/`y`/`width`/`height` 未数值化直接插入 `style="..."`，恶意 `.canvas` 实测执行 `window.__xss_geom=1`，且 `nodes`/`edges` 含 `null` 会导致渲染抛异常）、`F-02`（中危路径隔离：`promoteNodeToAd` 未拒绝点前缀段，实测可向 `.auto-jade/evil.ad` 与 `.hidden.ad` 写盘）、`F-03`（中危后端 JSON 编码：`cv_json_esc` 未转义 `0x00..0x1f` 控制字符，损坏文件含控制字符时击穿 `/api/canvas_read` 响应解析）、`F-04`（中危数据丢失：原地编辑直按 `Ctrl+S` 未提交编辑即保存并报绿，且空工作区先建卡再保存新建白板会清空刚建卡片）。已重开 `T-01..T-03` 待 `work` 修复后二次复审。
 - 2026-12-26 · `stage: work` · PLAN-066 r1 (Round 2 repair) · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-066/auto-jade` (`plan-066-dev`) · 闭环修复全部 4 项终审发现并补齐回归断言：`F-01`（`scripts/autocanvas-client.ts` 引入 `safeCoord`/`safeDim`/`sanitizeCanvasNode`/`sanitizeCanvasEdge` 在解析与渲染双端强制有限数值化与非对象/空条目容错，杜绝几何属性 XSS 与 `null` 崩溃）、`F-02`（`validateAdNoteRelPath` 按段拒绝空段、`.`、`..`、反斜杠、控制字符及 `.auto-jade`/`.trash`/`.hidden.ad` 等点前缀段，同步校准 SD-02）、`F-03`（`src/back/canvas.at::cv_json_esc` 改经 `json.encode` 执行完整 RFC 8259 控制字符转义）、`F-04`（`save()` 先提交活动原地编辑器与连线标签输入；未命名草稿白板保存走 `save-new` 模式完整保留当前 `this.doc` 节点与连线）。验证：`prepare-backend.mjs` + `regen-vue.mjs` 绿；`AUTO_JADE_066_PORT=9667 AUTO_JADE_066_FRONT_PORT=6681 node scripts/editor-check.mjs --plan 066` **2/2 PASS**（`066-v01`: 49/49, `181 ms`；`066-v02`: 48/48, `4548 ms`）；`--plan 065` **2/2 PASS**（57/57 `1056 ms` + 32/32 `4222 ms`）；待 T-04 Round 2 复审。
+- 2026-12-26 · `stage: review` · PLAN-066 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: 620a47e` · `affected: T-01, T-02, T-03, T-04 (F-01..F-04 closed)` · `next: merge` → [PLAN-066-review.md](../reviews/PLAN-066-review.md)：
+  - Round 2 独立复审通过：受审提交 `620a47e` 彻底闭环 `F-01..F-04`；独立复跑 `--plan 066`（2/2 PASS，97/97：`174 ms` / `4484 ms`）与 `--plan 065`（2/2 PASS，89/89：`1077 ms` / `4246 ms`）全绿（沿用首轮 `--plan 064` 2/2 PASS）；全量独立对抗探针 **18/18 PASS（0 FAIL）**；上游 5 仓、`vendor/themes` 与 `specs.json` 零改动；SD-01/SD-02 一致冻结；移交 T-05 归档合入。
