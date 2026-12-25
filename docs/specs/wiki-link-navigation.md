@@ -129,3 +129,19 @@ PLAN-062 将全库双链索引（`/api/link_index`）与标签索引（`/api/tag
 
 证据：`tests/default-editor/062/`（`062-v01-global-graph-and-filters-vue` 36/36 断言、`062-v02-local-graph-and-ghost-create-vue` 25/25 断言）。
 
+## 10. 实时块级转嵌（`![[...]]`）切片、内存脏同步与环路防护（PLAN-064 · SD-01）
+
+PLAN-064 在既有双链与锚点解析契约（§1/§5/§7）之上，将 `![[Target]]`、`![[Target#Heading]]` 与 `![[Target#^block]]` 扩展为**严格只读、实时联动、带环路防护**的块级转嵌卡片（`.jade-transclusion-card`）：
+
+| 面 | 规则 |
+| --- | --- |
+| 生效视图与非破坏挂载 | 在阅读模式、只读预览、左右分屏右侧阅读视图及块级富文本（Block Rich）模式下自动识别独立行与行内 `![[...]]`（忽略代码块与行内代码），渲染带靛蓝左边界、来源文件名、实时状态指示与 `↗` 跳源钮的只读转嵌卡片；块级富文本以非可编辑容器（`contenteditable="false"`）挂载，绝不触发 `rich-patch` 或误置脏标 |
+| 内存脏缓冲优先（类 Notion 同步块） | 解析目标文档内容时，**始终优先读取已打开标签页的内存正文缓冲**（`EditorStore.tabs[i].body`），其次回退只读 `POST /api/read_source`；当目标页处于未保存脏态时，转嵌卡片亮起靛紫 `实时同步` 指示点（`data-tc-live="true"`），在分屏或切页间随编辑即时刷新，全程零磁盘保存要求 |
+| 精确切片规则 | ① `![[Target]]`：剥离 UTF-8 BOM 与 YAML Frontmatter 后呈现正文；② `![[Target#Heading]]`：忽略围栏代码块内 `#`，匹配 ATX 标题（文本或显式 `{#id}`）并切片至下一个同级或更高级标题之前；③ `![[Target#^block]]`：忽略围栏代码块，精确提取带 `^block` 的段落/列表项/块并剥离末尾 `^block` 标记 |
+| 环路检测与深度上限 | 沿祖先链维护已访问规范路径集合并限制最大嵌套深度 `depth <= 3`；命中环路（如 `A → B → A` 或自嵌 `A → A`）或深度越界时立即阻断递归，渲染琥珀色警告卡（`.jade-transclusion-cycle`，展示环路链与「已阻断递归渲染」），绝不卡死或爆栈 |
+| 目标缺失与一键跳源 `↗` | 目标文档或 `#Heading`/`^block` 锚点不存在时渲染中性占位卡（`.jade-transclusion-missing`）；点击卡片右上角 `↗`（`.jade-transclusion-jump`）经 `OpenLink(targetPath)` 打开源文档并复用 `AnchorJumpActive` / `revealBlockId` 精确定位至对应章节或块锚点 |
+| 零回写红线 | 转嵌解析、渲染、脏同步联动与跳源全程 100% 只读，源文档与宿主文档磁盘字节绝不因转嵌被改写 |
+
+证据：`tests/default-editor/064/`（`064-v02-transclusion-templates-bookmarks-vue`）。
+
+

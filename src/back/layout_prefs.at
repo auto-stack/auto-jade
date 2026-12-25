@@ -84,6 +84,7 @@ fn lp_valid_left_tab(t str) bool {
     if t == "files" { return true }
     if t == "search" { return true }
     if t == "tags" { return true }
+    if t == "bookmarks" { return true }
     if t == "trash" { return true }
     return false
 }

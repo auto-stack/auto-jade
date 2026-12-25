@@ -35,6 +35,7 @@ use publish_panel: PublishPanel
 use jade_editor_brick: JadeEditorBrickBar
 use graph_panel: GraphGlobalOverlay, GraphLocalPanel
 use base_panel: BaseOverlay
+use template_bookmarks_panel: BookmarksPanel, TemplateModal
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1796,6 +1797,8 @@ widget App {
         ActGraphToggle, ActGraphOpen, ActGraphClose, ActGraphOpenDoc(str), ActGraphCreateGhost(str),
         // PLAN-063：AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊）。
         ActBaseToggle, ActBaseOpen, ActBaseClose, ActBaseOpenDoc(str),
+        // PLAN-064：智能模板弹层与书签收藏切换。
+        ActTplOpen(str), ActTplClose, ActBookmarkToggle,
     }
 
     model {
@@ -2149,6 +2152,7 @@ widget App {
         left_tab_files_cls => sidebar_tab_cls(.store.left_tab == "files")
         left_tab_search_cls => sidebar_tab_cls(.store.left_tab == "search")
         left_tab_tags_cls => sidebar_tab_cls(.store.left_tab == "tags")
+        left_tab_bookmarks_cls => "jade-sidebar-tab-bookmarks " + sidebar_tab_cls(.store.left_tab == "bookmarks")
         left_tab_trash_cls => sidebar_tab_cls(.store.left_tab == "trash")
         right_tab_outline_cls => sidebar_tab_cls(.store.right_tab == "outline")
         right_tab_backlinks_cls => sidebar_tab_cls(.store.right_tab == "backlinks")
@@ -2157,6 +2161,7 @@ widget App {
         ribbon_files_cls => ribbon_btn_cls("jade-ribbon-files", .store.left_open && .store.left_tab == "files")
         ribbon_search_cls => ribbon_btn_cls("jade-ribbon-search", .store.left_open && .store.left_tab == "search")
         ribbon_tags_cls => ribbon_btn_cls("jade-ribbon-tags", .store.left_open && .store.left_tab == "tags")
+        ribbon_bookmarks_cls => ribbon_btn_cls("jade-ribbon-bookmarks", .store.left_open && .store.left_tab == "bookmarks")
         ribbon_trash_cls => ribbon_btn_cls("jade-ribbon-trash", .store.left_open && .store.left_tab == "trash")
         ribbon_graph_cls => ribbon_btn_cls("jade-ribbon-graph", .store.graph_open)
         ribbon_base_cls => ribbon_btn_cls("jade-ribbon-base", .store.base_open)
@@ -2348,6 +2353,8 @@ widget App {
                             // 今日笔记（PLAN-015——直接动作零弹层；日期面在
                             // back 单点，幂等重入 = 打开同档）
                             menubar-item (title: "今日笔记", icon: "calendar", shortcut: "Ctrl+Alt+N") { onclick: .ActDaily }
+                            menubar-item (title: "插入模板…", icon: "file-code", shortcut: "Ctrl+Shift+T") { onclick: .ActTplOpen("insert") }
+                            menubar-item (title: "从模板新建文档…", icon: "file-plus") { onclick: .ActTplOpen("new") }
                             menubar-item (title: "保存", icon: "save", shortcut: "Ctrl+S", enabled: .store.tab_count > 0) { onclick: .ActSave }
                             menubar-item (title: "另存为…", icon: "save", shortcut: "Ctrl+Shift+S", enabled: .store.tab_count > 0) { onclick: .ActSaveAs }
                             menubar-item (title: "导入本地文件…", icon: "upload") { onclick: .ActWebImport }
@@ -2481,6 +2488,10 @@ widget App {
                             icon (name: "tag", style: "h-4 w-4") {}
                             onclick: .ActRibbonTab("tags")
                         }
+                        button (variant: "ghost", class: .ribbon_bookmarks_cls) {
+                            icon (name: "star", style: "h-4 w-4") {}
+                            onclick: .ActRibbonTab("bookmarks")
+                        }
                         button (variant: "ghost", class: .ribbon_trash_cls) {
                             icon (name: "trash-2", style: "h-4 w-4") {}
                             onclick: .ActRibbonTab("trash")
@@ -2561,6 +2572,9 @@ widget App {
                         }
                         button (text: "标签", variant: "ghost", class: .left_tab_tags_cls) {
                             onclick: .ActLeftTab("tags")
+                        }
+                        button (text: "★ 书签", variant: "ghost", class: .left_tab_bookmarks_cls) {
+                            onclick: .ActLeftTab("bookmarks")
                         }
                         button (text: "回收站", variant: "ghost", class: .left_tab_trash_cls) {
                             onclick: .ActLeftTab("trash")
@@ -2790,6 +2804,9 @@ widget App {
                                 }
                             }
                         }
+                        if .store.left_tab == "bookmarks" {
+                            BookmarksPanel {}
+                        }
                     }
                 }
                 }
@@ -2944,6 +2961,7 @@ widget App {
                                 text "版本历史" {}
                                 onclick: .ActHistory
                             }
+                            div (style: "jade-bookmark-star-slot inline-flex items-center shrink-0 ml-1") {}
                         }
                         }
                         // PLAN-053：只读阅读模式顶栏（对齐设计图 053-outline-and-reading-mode.jpg）
@@ -2972,6 +2990,7 @@ widget App {
                                                 onclick: .ActOutline
                                             }
                                         }
+                                        div (style: "jade-bookmark-star-slot inline-flex items-center shrink-0") {}
                                     }
                                 }
                                 row (style: "items-center gap-1.5 text-[12px] text-muted-foreground px-1") {
@@ -3522,6 +3541,8 @@ widget App {
                     GraphGlobalOverlay {}
                     // —— PLAN-063 AutoBase 本地可编辑多维数据库视图（Ctrl+Shift+K / Ribbon 数据库图标 / 命令面板）——
                     BaseOverlay {}
+                    // —— PLAN-064 智能模板选择弹层（Ctrl+Shift+T / 命令面板 / 文件菜单）——
+                    TemplateModal {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -9227,6 +9248,10 @@ widget App {
                 "mode.preview" -> { .ActModePreview() }
                 "file.new" -> { .ActNew() }
                 "file.daily" -> { .ActDaily() }
+                "template.insert" -> { .ActTplOpen("insert") }
+                "template.new" -> { .ActTplOpen("new") }
+                "bookmark.toggle" -> { .ActBookmarkToggle() }
+                "view.bookmarks" -> { .ActLeftTab("bookmarks") }
                 "view.quick-open" -> { .ActFindFiles() }
                 "view.typo" -> { .ActTypoToggle() }
                 "view.theme" -> { .ActToggleTheme(); store.FocusReturn() }
@@ -9625,6 +9650,23 @@ widget App {
                 store.BaseClose()
                 .OpenLink(path)
             }
+        }
+
+        // ---- PLAN-064: 智能模板选择弹层与书签切换 ----
+        .ActTplOpen(mode str) -> {
+            .ctx_open = false
+            .cmd_open = false
+            .ac_open = false
+            .hover_open = false
+            console_log("tpl-open: " + mode)
+        }
+
+        .ActTplClose -> {
+            store.TplClose()
+        }
+
+        .ActBookmarkToggle -> {
+            console_log("bm-toggle-active")
         }
     }
 }

@@ -946,6 +946,10 @@ store EditorStore {
         // —— PLAN-063: AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊） ——
         var base_open bool = false
         var base_refresh_seq int = 0
+        // —— PLAN-064: 智能模板选择弹层 ——
+        var tpl_open bool = false
+        var tpl_mode str = "insert"
+        var tpl_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1018,6 +1022,8 @@ store EditorStore {
         GraphStatsUpdate(str, str, str, int, str), GraphBumpRefresh,
         // PLAN-063: AutoBase local editable database views & clean-tab sync
         BaseOpen, BaseClose, BaseToggle, BaseBumpRefresh, BaseSyncCleanTab(str, str, str),
+        // PLAN-064: Smart Template Picker Modal
+        TplOpen(str), TplClose,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -5937,7 +5943,7 @@ store EditorStore {
 
         .LeftTabSelect(tname) -> {
             var next str = tname
-            if next != "files" && next != "search" && next != "tags" && next != "trash" {
+            if next != "files" && next != "search" && next != "tags" && next != "bookmarks" && next != "trash" {
                 next = "files"
             }
             .focus_mode = false
@@ -6243,7 +6249,7 @@ store EditorStore {
                 var fs int = clamp_typo_font_size(jget_int(raw, "font_size", 16))
                 var lh int = clamp_typo_line_height(jget_int(raw, "line_height_x100", 175))
                 var ff str = valid_typo_font_family(jget_str(raw, "font_family"))
-                if lt != "files" && lt != "search" && lt != "tags" && lt != "trash" {
+                if lt != "files" && lt != "search" && lt != "tags" && lt != "bookmarks" && lt != "trash" {
                     lt = "files"
                 }
                 if rt != "outline" && rt != "backlinks" && rt != "history" {
@@ -6619,6 +6625,21 @@ store EditorStore {
                     }
                 }
                 i = i + 1
+            }
+        }
+
+        // ---- PLAN-064: Smart Template Picker Modal ----
+
+        .TplOpen(mode str) -> {
+            .tpl_mode = if mode == "new" { "new" } else { "insert" }
+            .tpl_open = true
+            .tpl_refresh_seq = .tpl_refresh_seq + 1
+        }
+
+        .TplClose -> {
+            if .tpl_open {
+                .tpl_open = false
+                store.FocusReturn()
             }
         }
     }

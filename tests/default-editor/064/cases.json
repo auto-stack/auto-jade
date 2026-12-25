@@ -1,0 +1,31 @@
+{
+  "plan": "064",
+  "cases": [
+    {
+      "id": "064-v01-templates-bookmarks-backend",
+      "plan": "064",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: GET /api/templates_list (workspace templates/ + built-ins, symlink & non-UTF-8 rejection, zero disk writes), POST /api/template_render ({{date}}/{{time}}/{{title}}/{{folder}}, zero disk writes), GET/POST /api/bookmarks_{get,set} (missing zero-write, save & reload, traversal rejection, corrupt JSON safe fallback, zero workspace writes), and POST /api/daily_note auto-template (templates/daily.ad expansion + exclusive create never overwriting existing daily note)",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/064/v01-templates-bookmarks-backend.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/064/.results/064-v01-templates-bookmarks-backend.json"
+    },
+    {
+      "id": "064-v02-transclusion-templates-bookmarks-vue",
+      "plan": "064",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Live ![[Target#Heading]] & ![[Target#^block]] transclusion cards in Read/Preview/Block Rich modes, Split Pane live dirty-buffer sync without saving, cycle guard A->B->A amber card & missing target card, jump-to-source ↗ navigation, Ctrl+Shift+P Smart Template Picker insert + single Ctrl+Z undo & exclusive new doc creation + collision refusal, Bookmarks sidebar/topbar/outline anchor persistence across reload with zero document writes, and Dark/Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/064/v02-transclusion-templates-bookmarks-vue.test.mjs"],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/064/.results/064-v02-transclusion-templates-bookmarks-vue.json"
+    }
+  ]
+}

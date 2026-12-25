@@ -32,6 +32,7 @@ use assets: asset_read_impl, asset_inspect_target_impl, asset_insert_impl, asset
 use layout_prefs: layout_prefs_get_impl, layout_prefs_set_impl, typography_prefs_set_impl, layout_prefs_reset_impl
 use publishing: pub_status_impl, pub_export_impl, pub_handoff_impl
 use base: base_query_impl, base_patch_prop_impl, base_views_get_impl, base_views_set_impl
+use templates_bookmarks: templates_list_impl, template_render_impl, bookmarks_get_impl, bookmarks_set_impl, daily_note_with_template_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -437,7 +438,7 @@ pub fn move_dir(path str, new_parent str, merge bool, strategy str) str {
 /// POST /api/daily_note
 #[api(method = "POST", path = "/api/daily_note")]
 pub fn daily_note() str {
-    return daily_note_impl()
+    return daily_note_with_template_impl()
 }
 
 /// 回收站清单（PLAN-016 第十四切片；SD-1601）：.trash 内 .ad 条目裸
@@ -818,4 +819,34 @@ pub fn base_views_get() str {
 #[api(method = "POST", path = "/api/base_views_set")]
 pub fn base_views_set(view_mode str, folder str, status str, tag str, search str, sort_by str, sort_dir str) str {
     return base_views_set_impl(view_mode, folder, status, tag, search, sort_by, sort_dir)
+}
+
+// ---- 智能模板引擎与独立书签系统契约（PLAN-064；实现 src/back/templates_bookmarks.at） ----
+
+/// 只读扫描工作区 `templates/` 目录（.ad/.md，拒软链/越界/非 UTF-8）并合并内置模板清单（零写盘）。
+/// GET /api/templates_list
+#[api(method = "GET", path = "/api/templates_list")]
+pub fn templates_list() str {
+    return templates_list_impl()
+}
+
+/// 纯读展开模板变量（{{date}}/{{time}}/{{title}}/{{folder}}），支持按 template_id 或原文渲染（零写盘）。
+/// POST /api/template_render
+#[api(method = "POST", path = "/api/template_render")]
+pub fn template_render(template_id str, content str, title str, folder str, date_override str, time_override str) str {
+    return template_render_impl(template_id, content, title, folder, date_override, time_override)
+}
+
+/// 读取独立书签配置（`<user_data_dir>/bookmarks.json`，纯读零写盘，损坏自动安全回退空列表）。
+/// GET /api/bookmarks_get
+#[api(method = "GET", path = "/api/bookmarks_get")]
+pub fn bookmarks_get() str {
+    return bookmarks_get_impl()
+}
+
+/// 保存独立书签配置（严格校验路径防穿越，仅写 `<user_data_dir>/bookmarks.json`，零文档/工作区污染）。
+/// POST /api/bookmarks_set
+#[api(method = "POST", path = "/api/bookmarks_set")]
+pub fn bookmarks_set(items_json str) str {
+    return bookmarks_set_impl(items_json)
 }

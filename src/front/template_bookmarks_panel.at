@@ -1,0 +1,34 @@
+// template_bookmarks_panel.at — PLAN-064 Bookmarks Sidebar Panel & Smart Template Picker Modal.
+//
+// Mounts without unmounting the active editor so Escape returns focus cleanly to .cm-content.
+// Interactive template search/variable preview/insertion/exclusive creation and bookmarks list
+// persistence are driven by scripts/transclusion-templates-client.ts.
+
+use editor_store: EditorStore
+
+widget BookmarksPanel {
+    view {
+        col (style: "jade-bookmarks-panel flex-1 min-h-0 w-full flex flex-col gap-1") {
+            div (style: "jade-bookmarks-host flex-1 min-h-0 w-full flex flex-col") {}
+        }
+    }
+}
+
+widget TemplateModal {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.tpl_open {
+            div (style: "jade-template-modal-overlay fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4 bg-black/45 backdrop-blur-[1px]") {
+                mouse-area (onclick: .Close, style: "jade-template-modal-backdrop fixed inset-0") {}
+                div (style: "jade-template-modal-host relative z-10 w-full max-w-[460px]") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.TplClose() }
+    }
+}

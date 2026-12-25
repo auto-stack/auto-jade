@@ -1,0 +1,777 @@
+// back/templates_bookmarks.at — PLAN-064 Smart Template Engine, Daily Note Auto-Template & Independent Bookmarks.
+//
+// Invariants:
+//   - GET /api/templates_list is strictly read-only (zero disk writes): scans workspace `templates/`
+//     (.ad/.md only, rejecting symlinks, traversal, hidden dotdirs, and undecodable non-UTF-8 files)
+//     and appends built-in templates (会议纪要, 架构 RFC, 每日复盘).
+//   - POST /api/template_render is strictly read-only (zero disk writes): expands {{date}}, {{time}},
+//     {{title}}, {{folder}} on a built-in template, validated workspace template, or raw content.
+//   - POST /api/daily_note (daily_note_with_template_impl) exclusively creates today's Daily Note
+//     (NEVER overwrites an existing Daily Note); if workspace `templates/daily.ad` or
+//     `templates/daily.md` exists and passes boundary/UTF-8 checks, expands it as initial content.
+//   - GET/POST /api/bookmarks_{get,set} persist strictly into <user_data_dir>/bookmarks.json
+//     (zero workspace/document writes; missing -> empty items with zero writes; corrupt/truncated
+//     JSON -> safe fallback with corrupt:true & diagnostic; rejects path traversal on save).
+
+use wsys
+use util
+use document_catalog: DocPage, collect_documents_in_tree, doc_ext_of, doc_stem_of
+
+fn tb_bool_str(b bool) str {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+fn tb_json_esc(s str) str {
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return r
+}
+
+fn tb_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn tb_is_ws(ch str) bool {
+    if ch == " " { return true }
+    if ch == "\t" { return true }
+    if ch == "\n" { return true }
+    if ch == "\r" { return true }
+    return false
+}
+
+fn tb_parent_dir(p str) str {
+    var norm str = p.replace("\\", "/")
+    var segs = norm.split("/")
+    if segs.len() < 2 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        if i > 0 {
+            out = out + "/"
+        }
+        var seg str = segs[i]
+        out = out + seg
+        i = i + 1
+    }
+    return out
+}
+
+fn tb_local_time_hhmm() str {
+    var ts str = util.local_stamp()
+    if ts.len() >= 16 {
+        return ts.slice(11, 16)
+    }
+    return "09:00"
+}
+
+fn tb_local_day_safe() str {
+    var d str = util.local_day()
+    if d != "" {
+        return d
+    }
+    return "1970-01-01"
+}
+
+/// Validates a workspace-relative path (no traversal, no absolute path, no drive letter, no control chars).
+/// Returns normalized forward-slash path or "" if invalid.
+fn tb_validate_rel_path(raw str, require_doc_ext bool) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if t.contains("\n") || t.contains("\r") || t.contains("\t") {
+        return ""
+    }
+    var norm str = t.replace("\\", "/")
+    if norm.starts_with("/") {
+        return ""
+    }
+    if norm.len() > 1 {
+        if norm.slice(1, 2) == ":" {
+            return ""
+        }
+    }
+    var segs = norm.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." {
+            return ""
+        }
+        if i < segs.len() - 1 && seg.starts_with(".") {
+            return ""
+        }
+        i = i + 1
+    }
+    if require_doc_ext && doc_ext_of(norm) == "" {
+        return ""
+    }
+    return norm
+}
+
+/// Verifies that a relative path under `templates/` exists as a regular UTF-8 file inside the workspace
+/// with zero symlink escape.
+fn tb_verify_template_file(rel str) bool {
+    var norm str = tb_validate_rel_path(rel, true)
+    if norm == "" {
+        return false
+    }
+    if !norm.starts_with("templates/") {
+        return false
+    }
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) || File.is_dir(full) {
+        return false
+    }
+    var ws_canon str = tb_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = tb_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" {
+        return false
+    }
+    var expected str = ws_canon + "/" + norm
+    if file_canon != expected {
+        return false
+    }
+    if wsys.source_state_of(norm) != "ok" {
+        return false
+    }
+    return true
+}
+
+/// Extracts YAML frontmatter `title:` if present; otherwise returns "".
+fn tb_extract_fm_title(raw str) str {
+    var s str = raw
+    if s.starts_with("\uFEFF") {
+        var bp = util.split_once(s, "\uFEFF")
+        if bp.len() == 2 {
+            s = bp[1]
+        }
+    }
+    var rest str = ""
+    if s.starts_with("---\r\n") {
+        var p = util.split_once(s, "---\r\n")
+        if p.len() == 2 { rest = p[1] }
+    } else if s.starts_with("---\n") {
+        var p2 = util.split_once(s, "---\n")
+        if p2.len() == 2 { rest = p2[1] }
+    } else {
+        return ""
+    }
+    var lines = rest.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        if ln.ends_with("\r") {
+            ln = ln.slice(0, ln.len() - 1)
+        }
+        if ln == "---" {
+            break
+        }
+        if ln.starts_with("title:") {
+            var val str = ln.slice(6, ln.len()).trim()
+            if val.len() >= 2 && ((val.starts_with("\"") && val.ends_with("\"")) || (val.starts_with("'") && val.ends_with("'"))) {
+                val = val.slice(1, val.len() - 1)
+            }
+            return val.trim()
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn tb_detect_vars_json(content str) str {
+    var vars List<str> = []
+    if content.contains("{{date}}") || content.contains("{{ date }}") {
+        vars.push("date")
+    }
+    if content.contains("{{time}}") || content.contains("{{ time }}") {
+        vars.push("time")
+    }
+    if content.contains("{{title}}") || content.contains("{{ title }}") {
+        vars.push("title")
+    }
+    if content.contains("{{folder}}") || content.contains("{{ folder }}") {
+        vars.push("folder")
+    }
+    var out str = "["
+    var i int = 0
+    while i < vars.len() {
+        var v str = vars[i]
+        if i > 0 {
+            out = out + ","
+        }
+        out = out + "\"" + v + "\""
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn tb_builtin_content(tid str) str {
+    if tid == "builtin:meeting" {
+        return "---\ntitle: {{title}}\ndate: {{date}}\ntags:\n  - 会议纪要\n---\n\n# {{title}}\n\n- 日期：{{date}} {{time}}\n- 目录：{{folder}}\n- 参会人：\n\n## 议题与结论\n\n- \n\n## 行动项\n\n- [ ] \n"
+    }
+    if tid == "builtin:rfc" {
+        return "---\ntitle: {{title}}\ndate: {{date}}\nstatus: 评审中\ntags:\n  - RFC\n  - 架构\n---\n\n# {{title}}\n\n> 创建日期：{{date}} · 归属目录：{{folder}}\n\n## 1. 背景与目标\n\n\n## 2. 方案设计\n\n\n## 3. 风险与回滚策略\n\n"
+    }
+    if tid == "builtin:daily" {
+        return "---\ntitle: {{title}}\ndate: {{date}}\ntags:\n  - 每日复盘\n---\n\n# {{date}} 每日复盘\n\n记录时间：{{time}}\n\n## 今日重点\n\n- [ ] \n\n## 进展与思考\n\n- \n\n## 明日计划\n\n- [ ] \n"
+    }
+    return ""
+}
+
+fn tb_tpl_item_json(tid str, name str, source str, rel_path str, fmt str, content str) str {
+    var out str = "{\"id\":\"" + tb_json_esc(tid) + "\""
+    out = out + ",\"name\":\"" + tb_json_esc(name) + "\""
+    out = out + ",\"source\":\"" + tb_json_esc(source) + "\""
+    out = out + ",\"path\":\"" + tb_json_esc(rel_path) + "\""
+    out = out + ",\"fmt\":\"" + tb_json_esc(fmt) + "\""
+    out = out + ",\"content\":\"" + tb_json_esc(content) + "\""
+    out = out + ",\"variables\":" + tb_detect_vars_json(content) + "}"
+    return out
+}
+
+fn tb_expand_vars(raw str, title str, folder str, date_val str, time_val str) str {
+    var out str = raw.replace("{{date}}", date_val)
+    out = out.replace("{{ date }}", date_val)
+    out = out.replace("{{time}}", time_val)
+    out = out.replace("{{ time }}", time_val)
+    out = out.replace("{{title}}", title)
+    out = out.replace("{{ title }}", title)
+    out = out.replace("{{folder}}", folder)
+    out = out.replace("{{ folder }}", folder)
+    return out
+}
+
+/// GET /api/templates_list — strictly read-only scan of workspace `templates/` + built-in templates.
+pub fn templates_list_impl() str {
+    var items_json str = ""
+    var count int = 0
+    var ws_root str = wsys.root_dir()
+    var tpl_dir str = wsys.resolve_path("templates")
+    if File.exists(tpl_dir) && File.is_dir(tpl_dir) {
+        var ws_canon str = tb_slash_norm(fs.canonical(ws_root))
+        var tpl_canon str = tb_slash_norm(fs.canonical(tpl_dir))
+        if ws_canon != "" && tpl_canon == ws_canon + "/templates" {
+            var tree_raw str = fs.tree(tpl_dir, 4)
+            var docs List<DocPage> = collect_documents_in_tree(tree_raw)
+            var i int = 0
+            while i < docs.len() {
+                var d DocPage = docs[i]
+                var rel str = "templates/" + d.rel
+                if tb_verify_template_file(rel) {
+                    var content str = wsys.source_text(rel)
+                    var display str = tb_extract_fm_title(content)
+                    if display == "" {
+                        display = d.stem
+                    }
+                    if count > 0 {
+                        items_json = items_json + ","
+                    }
+                    items_json = items_json + tb_tpl_item_json("ws:" + rel, display, "workspace", rel, d.fmt, content)
+                    count = count + 1
+                }
+                i = i + 1
+            }
+        }
+    }
+
+    // Built-in templates (always available, zero disk writes)
+    var b_ids List<str> = ["builtin:meeting", "builtin:rfc", "builtin:daily"]
+    var b_names List<str> = ["会议纪要", "架构 RFC", "每日复盘"]
+    var bi int = 0
+    while bi < b_ids.len() {
+        var bid str = b_ids[bi]
+        var bname str = b_names[bi]
+        var bcontent str = tb_builtin_content(bid)
+        if count > 0 {
+            items_json = items_json + ","
+        }
+        items_json = items_json + tb_tpl_item_json(bid, bname, "builtin", "", "ad", bcontent)
+        count = count + 1
+        bi = bi + 1
+    }
+
+    return "{\"ok\":true,\"date\":\"" + tb_json_esc(tb_local_day_safe()) + "\",\"time\":\"" + tb_json_esc(tb_local_time_hhmm()) + "\",\"items\":[" + items_json + "]}"
+}
+
+/// POST /api/template_render — pure read-only variable expansion (zero disk writes).
+pub fn template_render_impl(template_id str, content str, title str, folder str, date_override str, time_override str) str {
+    var tid str = template_id.trim()
+    var src str = content
+    if src == "" && tid != "" {
+        if tid.starts_with("builtin:") {
+            src = tb_builtin_content(tid)
+            if src == "" {
+                return "{\"ok\":false,\"rendered\":\"\",\"error\":\"unknown-builtin-template\"}"
+            }
+        } else if tid.starts_with("ws:") {
+            var rel str = tid.slice(3, tid.len())
+            if !tb_verify_template_file(rel) {
+                return "{\"ok\":false,\"rendered\":\"\",\"error\":\"invalid-workspace-template\"}"
+            }
+            src = wsys.source_text(rel)
+        } else {
+            return "{\"ok\":false,\"rendered\":\"\",\"error\":\"invalid-template-id\"}"
+        }
+    }
+    var d_val str = date_override.trim()
+    if d_val == "" {
+        d_val = tb_local_day_safe()
+    }
+    var t_val str = time_override.trim()
+    if t_val == "" {
+        t_val = tb_local_time_hhmm()
+    }
+    var title_val str = title.trim()
+    var folder_val str = folder.trim().replace("\\", "/")
+    while folder_val.starts_with("/") {
+        folder_val = folder_val.slice(1, folder_val.len())
+    }
+    while folder_val.ends_with("/") {
+        folder_val = folder_val.slice(0, folder_val.len() - 1)
+    }
+    var rendered str = tb_expand_vars(src, title_val, folder_val, d_val, t_val)
+    var out str = "{\"ok\":true,\"rendered\":\"" + tb_json_esc(rendered) + "\""
+    out = out + ",\"date\":\"" + tb_json_esc(d_val) + "\""
+    out = out + ",\"time\":\"" + tb_json_esc(t_val) + "\""
+    out = out + ",\"title\":\"" + tb_json_esc(title_val) + "\""
+    out = out + ",\"folder\":\"" + tb_json_esc(folder_val) + "\""
+    out = out + ",\"error\":\"\"}"
+    return out
+}
+
+/// POST /api/daily_note with workspace `templates/daily.{ad,md}` auto-apply.
+/// Strictly exclusive create: if today's Daily Note already exists, returns its path with ZERO writes.
+pub fn daily_note_with_template_impl() str {
+    var stem str = util.local_day_stem()
+    if stem == "" {
+        return ""
+    }
+    var safe str = stem + ".ad"
+    var full str = wsys.resolve_path(safe)
+    if File.exists(full) {
+        return safe
+    }
+    var tpl_rel str = ""
+    if tb_verify_template_file("templates/daily.ad") {
+        tpl_rel = "templates/daily.ad"
+    } else if tb_verify_template_file("templates/daily.md") {
+        tpl_rel = "templates/daily.md"
+    }
+    if tpl_rel == "" {
+        return wsys.daily_note_impl()
+    }
+    var raw str = wsys.source_text(tpl_rel)
+    var day str = tb_local_day_safe()
+    var hhmm str = tb_local_time_hhmm()
+    var rendered str = tb_expand_vars(raw, day, "", day, hhmm)
+    File.write_text(full, rendered)
+    if File.exists(full) {
+        wsys.index_invalidate_path(safe)
+        return safe
+    }
+    return ""
+}
+
+// ===== Isolated Bookmarks Persistence (<user_data_dir>/bookmarks.json) =====
+
+fn bm_file_path() str {
+    var ov str = Env.get("AUTO_JADE_BOOKMARKS_PATH").trim()
+    if ov != "" {
+        return ov
+    }
+    var base str = wsys.user_data_dir()
+    if base == "" {
+        return ""
+    }
+    return base + "/bookmarks.json"
+}
+
+fn bm_validate_json_container(src str, open_ch str, close_ch str) bool {
+    var t str = src.trim()
+    if t.len() < 2 {
+        return false
+    }
+    if !t.starts_with(open_ch) || !t.ends_with(close_ch) {
+        return false
+    }
+    var slen int = t.len()
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var brace int = 0
+    var bracket int = 0
+    var closed_root bool = false
+    while i < slen {
+        var ch str = t.slice(i, i + 1)
+        if closed_root {
+            return false
+        }
+        if in_str {
+            if esc { esc = false }
+            else if ch == "\\" { esc = true }
+            else if ch == "\"" { in_str = false }
+        } else {
+            if ch == "\"" { in_str = true }
+            else if ch == "{" { brace = brace + 1 }
+            else if ch == "}" {
+                brace = brace - 1
+                if brace < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            }
+            else if ch == "[" { bracket = bracket + 1 }
+            else if ch == "]" {
+                bracket = bracket - 1
+                if bracket < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            }
+        }
+        i = i + 1
+    }
+    if in_str || brace != 0 || bracket != 0 {
+        return false
+    }
+    return true
+}
+
+fn bm_extract_raw_field(src str, key str) str {
+    var needle str = "\"" + key + "\""
+    var nlen int = needle.len()
+    var slen int = src.len()
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var depth int = 0
+    while i < slen {
+        var ch str = src.slice(i, i + 1)
+        if in_str {
+            if esc { esc = false }
+            else if ch == "\\" { esc = true }
+            else if ch == "\"" { in_str = false }
+            i = i + 1
+        } else {
+            if ch == "{" { depth = depth + 1; i = i + 1 }
+            else if ch == "}" { depth = depth - 1; i = i + 1 }
+            else if ch == "\"" {
+                if depth == 1 && i + nlen <= slen && src.slice(i, i + nlen) == needle {
+                    var j int = i + nlen
+                    while j < slen && tb_is_ws(src.slice(j, j + 1)) { j = j + 1 }
+                    if j < slen && src.slice(j, j + 1) == ":" {
+                        j = j + 1
+                        while j < slen && tb_is_ws(src.slice(j, j + 1)) { j = j + 1 }
+                        var vstart int = j
+                        var vin_str bool = false
+                        var vesc bool = false
+                        var vdepth int = 0
+                        while j < slen {
+                            var vc str = src.slice(j, j + 1)
+                            if vin_str {
+                                if vesc { vesc = false }
+                                else if vc == "\\" { vesc = true }
+                                else if vc == "\"" { vin_str = false }
+                                j = j + 1
+                            } else {
+                                if vc == "\"" { vin_str = true; j = j + 1 }
+                                else if vc == "{" || vc == "[" { vdepth = vdepth + 1; j = j + 1 }
+                                else if vc == "}" || vc == "]" {
+                                    if vdepth == 0 { break }
+                                    vdepth = vdepth - 1
+                                    j = j + 1
+                                } else if vc == "," && vdepth == 0 {
+                                    break
+                                } else {
+                                    j = j + 1
+                                }
+                            }
+                        }
+                        return src.slice(vstart, j).trim()
+                    }
+                }
+                in_str = true
+                i = i + 1
+            } else {
+                i = i + 1
+            }
+        }
+    }
+    return ""
+}
+
+fn bm_unquote(raw str) str {
+    var t str = raw.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+        var inner str = t.slice(1, t.len() - 1)
+        var out str = ""
+        var i int = 0
+        var n int = inner.len()
+        while i < n {
+            var ch str = inner.slice(i, i + 1)
+            if ch == "\\" && i + 1 < n {
+                var nx str = inner.slice(i + 1, i + 2)
+                if nx == "\"" { out = out + "\"" }
+                else if nx == "\\" { out = out + "\\" }
+                else if nx == "n" { out = out + "\n" }
+                else if nx == "r" { out = out + "\r" }
+                else if nx == "t" { out = out + "\t" }
+                else if nx == "/" { out = out + "/" }
+                else { out = out + nx }
+                i = i + 2
+            } else {
+                out = out + ch
+                i = i + 1
+            }
+        }
+        return out
+    }
+    return ""
+}
+
+/// Splits a validated JSON array of objects `[ {...}, {...} ]` into top-level object strings.
+/// Returns a list where element 0 is "ok" or "err", followed by object JSON strings.
+fn bm_split_json_objects(arr_src str) List<str> {
+    var out List<str> = []
+    var t str = arr_src.trim()
+    if !bm_validate_json_container(t, "[", "]") {
+        out.push("err")
+        return out
+    }
+    out.push("ok")
+    var inner str = t.slice(1, t.len() - 1).trim()
+    if inner == "" {
+        return out
+    }
+    var slen int = inner.len()
+    var i int = 0
+    while i < slen {
+        while i < slen && (tb_is_ws(inner.slice(i, i + 1)) || inner.slice(i, i + 1) == ",") {
+            i = i + 1
+        }
+        if i >= slen {
+            break
+        }
+        if inner.slice(i, i + 1) != "{" {
+            var bad List<str> = []
+            bad.push("err")
+            return bad
+        }
+        var start int = i
+        var in_str bool = false
+        var esc bool = false
+        var depth int = 0
+        while i < slen {
+            var ch str = inner.slice(i, i + 1)
+            if in_str {
+                if esc { esc = false }
+                else if ch == "\\" { esc = true }
+                else if ch == "\"" { in_str = false }
+            } else {
+                if ch == "\"" { in_str = true }
+                else if ch == "{" { depth = depth + 1 }
+                else if ch == "}" {
+                    depth = depth - 1
+                    if depth == 0 {
+                        i = i + 1
+                        break
+                    }
+                }
+            }
+            i = i + 1
+        }
+        if depth != 0 {
+            var bad2 List<str> = []
+            bad2.push("err")
+            return bad2
+        }
+        out.push(inner.slice(start, i))
+    }
+    return out
+}
+
+fn bm_basename(p str) str {
+    var segs = p.split("/")
+    if segs.len() == 0 {
+        return p
+    }
+    var last str = segs[segs.len() - 1]
+    return last
+}
+
+fn bm_list_has(items List<str>, k str) bool {
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if it == k {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn bm_item_json(id str, rel str, anchor str, title str, created_at str) str {
+    var out str = "{\"id\":\"" + tb_json_esc(id) + "\""
+    out = out + ",\"path\":\"" + tb_json_esc(rel) + "\""
+    out = out + ",\"anchor\":\"" + tb_json_esc(anchor) + "\""
+    out = out + ",\"title\":\"" + tb_json_esc(title) + "\""
+    out = out + ",\"created_at\":\"" + tb_json_esc(created_at) + "\"}"
+    return out
+}
+
+fn bm_response_json(ok bool, source str, corrupt bool, diag str, pf str, items_inner str, err str) str {
+    var out str = "{\"ok\":" + tb_bool_str(ok) + ",\"version\":1"
+    out = out + ",\"source\":\"" + tb_json_esc(source) + "\""
+    out = out + ",\"corrupt\":" + tb_bool_str(corrupt)
+    out = out + ",\"diagnostic\":\"" + tb_json_esc(diag) + "\""
+    out = out + ",\"path\":\"" + tb_json_esc(pf) + "\""
+    if err != "" {
+        out = out + ",\"error\":\"" + tb_json_esc(err) + "\""
+    }
+    out = out + ",\"items\":[" + items_inner + "]}"
+    return out
+}
+
+/// Parses & sanitizes a JSON array of bookmark objects.
+/// Returns [status("ok"|"err"|"invalid-path"), items_inner_json, pretty_items_json].
+fn bm_parse_and_sanitize_items(arr_src str, strict_path bool) List<str> {
+    var res List<str> = []
+    var objs = bm_split_json_objects(arr_src)
+    if objs.len() == 0 || objs[0] != "ok" {
+        res.push("err")
+        res.push("")
+        res.push("")
+        return res
+    }
+    var seen List<str> = []
+    var compact str = ""
+    var pretty str = ""
+    var count int = 0
+    var now_stamp str = util.local_stamp()
+    var i int = 1
+    while i < objs.len() {
+        var obj str = objs[i]
+        var raw_path str = bm_unquote(bm_extract_raw_field(obj, "path"))
+        var norm_path str = tb_validate_rel_path(raw_path, false)
+        if norm_path == "" {
+            if strict_path {
+                res.push("invalid-path")
+                res.push("")
+                res.push("")
+                return res
+            }
+            i = i + 1
+            continue
+        }
+        var anc str = bm_unquote(bm_extract_raw_field(obj, "anchor")).trim()
+        anc = anc.replace("\r", "").replace("\n", "")
+        if anc.starts_with("#") {
+            anc = anc.slice(1, anc.len()).trim()
+        }
+        var dedup_key str = norm_path + "\n" + anc
+        if bm_list_has(seen, dedup_key) {
+            i = i + 1
+            continue
+        }
+        seen.push(dedup_key)
+
+        var title str = bm_unquote(bm_extract_raw_field(obj, "title")).trim()
+        title = title.replace("\r", "").replace("\n", "")
+        if title == "" {
+            title = bm_basename(norm_path)
+            if anc != "" {
+                title = doc_stem_of(norm_path) + "#" + anc
+            }
+        }
+        var bid str = bm_unquote(bm_extract_raw_field(obj, "id")).trim()
+        if bid == "" {
+            if anc != "" {
+                bid = norm_path + "#" + anc
+            } else {
+                bid = norm_path
+            }
+        }
+        var created str = bm_unquote(bm_extract_raw_field(obj, "created_at")).trim()
+        if created == "" {
+            created = now_stamp
+        }
+        var item_j str = bm_item_json(bid, norm_path, anc, title, created)
+        if count > 0 {
+            compact = compact + ","
+            pretty = pretty + ",\n"
+        }
+        compact = compact + item_j
+        pretty = pretty + "    " + item_j
+        count = count + 1
+        i = i + 1
+    }
+    res.push("ok")
+    res.push(compact)
+    res.push(pretty)
+    return res
+}
+
+/// GET /api/bookmarks_get — strictly read-only load of isolated `<user_data_dir>/bookmarks.json`.
+pub fn bookmarks_get_impl() str {
+    var pf str = bm_file_path()
+    if pf == "" || !File.exists(pf) {
+        return bm_response_json(true, "default", false, "", pf, "", "")
+    }
+    var raw str = File.read_text(pf)
+    if !bm_validate_json_container(raw, "{", "}") {
+        return bm_response_json(true, "fallback-corrupt", true, "书签配置文件已损坏或截断，已安全回退为空列表（文档与工作区未受影响）", pf, "", "")
+    }
+    var ver_raw str = bm_extract_raw_field(raw, "version")
+    if ver_raw != "1" {
+        return bm_response_json(true, "fallback-corrupt", true, "书签配置版本不受支持，已安全回退为空列表（文档与工作区未受影响）", pf, "", "")
+    }
+    var items_raw str = bm_extract_raw_field(raw, "items")
+    if items_raw == "" {
+        return bm_response_json(true, "fallback-corrupt", true, "书签配置缺少 items 列表，已安全回退为空列表（文档与工作区未受影响）", pf, "", "")
+    }
+    var parsed = bm_parse_and_sanitize_items(items_raw, false)
+    if parsed[0] != "ok" {
+        return bm_response_json(true, "fallback-corrupt", true, "书签列表格式损坏，已安全回退为空列表（文档与工作区未受影响）", pf, "", "")
+    }
+    return bm_response_json(true, "disk", false, "", pf, parsed[1], "")
+}
+
+/// POST /api/bookmarks_set — validates & saves bookmarks strictly to `<user_data_dir>/bookmarks.json`.
+pub fn bookmarks_set_impl(items_json str) str {
+    var pf str = bm_file_path()
+    var parsed = bm_parse_and_sanitize_items(items_json, true)
+    if parsed[0] == "invalid-path" {
+        return bm_response_json(false, "error", false, "书签路径非法（拒绝路径穿越或绝对路径）", pf, "", "invalid-path")
+    }
+    if parsed[0] != "ok" {
+        return bm_response_json(false, "error", false, "书签列表 JSON 格式非法", pf, "", "invalid-json")
+    }
+    if pf == "" {
+        return bm_response_json(false, "error", false, "无法定位用户数据目录", "", "", "no-user-data-dir")
+    }
+    var parent str = tb_parent_dir(pf)
+    if parent != "" && !File.is_dir(parent) {
+        fs.mkdir_all(parent)
+    }
+    var disk_json str = "{\n  \"version\": 1,\n  \"items\": [\n"
+    if parsed[2] != "" {
+        disk_json = disk_json + parsed[2] + "\n"
+    }
+    disk_json = disk_json + "  ]\n}\n"
+    File.write_text(pf, disk_json)
+    if !File.exists(pf) {
+        return bm_response_json(false, "error", false, "写入书签配置文件失败", pf, "", "write-failed")
+    }
+    return bm_response_json(true, "saved", false, "", pf, parsed[1], "")
+}

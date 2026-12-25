@@ -284,6 +284,21 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的看板拖拽视图留待后续批次评估。
 
+### 1.19 智能模板引擎、今日笔记自动套用与独立书签系统（PLAN-064 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{templates_bookmarks,api,layout_prefs}.at`、`src/front/{template_bookmarks_panel,editor_store,pkm_util,app}.at`、`scripts/{transclusion-templates-client.ts,regen-vue.mjs}`。
+> 证据：`tests/default-editor/064/`（`node scripts/editor-check.mjs --plan 064`，2 案全通过且每案 `wallMs <= 10s`）及明暗视觉截图 `/home/zpm/autostack/plan-artifacts/plan-064/`。
+
+| 能力 | Vue 轨（`TemplateModal` / `BookmarksPanel` / `transclusion-templates.ts`） | 后端契约（`src/back/templates_bookmarks.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| 智能模板选择弹层（`.jade-template-modal`） | `Ctrl+Shift+P`（「插入模板…」「从模板新建文档…」）、`Ctrl+Shift+T` 与文件菜单唤起；支持即时搜索、键盘上下选择、工作区模板（`工作区` 徽章）与内置模板（`会议纪要`、`架构 RFC`、`每日复盘`）同表呈现、实时展示 `{{date}}`/`{{time}}`/`{{title}}`/`{{folder}}` 变量预览胶囊与渲染预览；`Escape` 关闭并归还 `.cm-content` 焦点 | `GET /api/templates_list` 纯只读扫描工作区 `templates/`（仅 `.ad`/`.md`，拒软链、路径穿越与非 UTF-8）并合并内置模板；`POST /api/template_render` 纯函数展开 `{{date}}`（`YYYY-MM-DD`）、`{{time}}`（`HH:mm`）、`{{title}}`、`{{folder}}` | 列表与渲染阶段严格零写盘 |
+| 单步撤销插入与排他新建文档 | 打开弹层前捕获编辑器选区/光标；「插入当前光标」在只读/预览态诚实拒绝并提示，源码态经 `codeEditorCompleteRange`（CM6 `isolateHistory.of('full')`）单笔插入，**一次 `Ctrl+Z` 整体撤销**；「从模板新建文档」调用 PLAN-044 `write_source_versioned(..., "create")` 排他建档，遇同名冲突拒绝覆盖并明示提示 | 复用 PLAN-044 `POST /api/write_source_versioned`（`mode = "create"`）原子排他建档 | 单步可撤销；绝不覆盖已有同名文档 |
+| 今日笔记自动套用模板 | 既有「今日笔记」（`Ctrl+Alt+N` / Ribbon / 菜单 / 命令面板）无感接入 | `POST /api/daily_note`（`daily_note_with_template_impl`）排他新建今日文档：若今日文档已存在则直接返回原路径零改写；若不存在且工作区 `templates/daily.ad` 或 `templates/daily.md` 有效存在，自动展开变量作为初始正文，否则沿用默认模板 | 严格排他新建，绝不覆写既有今日笔记 |
+| 独立书签系统（Bookmarks） | 左栏新增 `★ 书签` 页签（`.jade-sidebar-tab-bookmarks`）与 Ribbon 星标入口，编辑器顶栏提供 `.jade-bookmark-star` 一键收藏/取消当前文档，右栏大纲每条标题提供 `.jade-outline-bookmark-btn` 收藏 `#Heading` 章节锚点；点击书签即开页并定位到对应锚点，悬停 `×` 移除，刷新后完整恢复 | `GET/POST /api/bookmarks_{get,set}` 独占写入 `<user_data_dir>/bookmarks.json`；缺失纯读返空列表零建档；保存严格校验路径（拒绝 `..` 穿越与绝对路径）；JSON 损坏或截断安全回退空列表并附 `corrupt: true` 与诊断文案 | 与用户文档目录及 `.auto-jade/` 严格隔离，零文档写入与工作区污染 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的转嵌渲染卡片与模板弹层留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。
