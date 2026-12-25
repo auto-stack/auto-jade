@@ -63,9 +63,12 @@ const run = (cmd, args, opts = {}) => {
   }
 }
 
-// ① 生成（围栏：-r vue 显式覆盖——禁止裸 auto build；strict 裸产出，
-// PLAN-671 附b menubar 族 schema 吸收后零 S001 阻断——--lenient 已摘）
-run(AUTO_EXE, ['build', '-r', 'vue', '--gen-only'], { cwd: repoRoot })
+// ① 生成（围栏：优先使用 AUTO_UI_TOOL_BIN gen-vue，缺省走 AUTO_EXE build -r vue --gen-only）
+if (process.env.AUTO_UI_TOOL_BIN) {
+  run(process.env.AUTO_UI_TOOL_BIN, ['gen-vue', repoRoot], { cwd: repoRoot })
+} else {
+  run(AUTO_EXE, ['build', '-r', 'vue', '--gen-only'], { cwd: repoRoot })
+}
 
 // ② 标量契约断言（PLAN-001 换基后契约全标量，PLAN-081 时代四缺口
 // 补丁随旧契约退役；此断言守"生成器读了陈旧源"类回归——D-04）

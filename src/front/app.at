@@ -1577,6 +1577,25 @@ fn source_of(body str) str {
     return body
 }
 
+/// PLAN-048：编辑写命令（撤销/重做/剪切/粘贴）启用门——必须有打开页、处于源码态且非只读。
+fn can_write_edit_of(tab_count int, src_show bool, active_ro str) bool {
+    if tab_count <= 0 {
+        return false
+    }
+    if !src_show {
+        return false
+    }
+    return active_ro == ""
+}
+
+/// PLAN-048：编辑读命令（复制/全选）启用门——必须有打开页且处于源码态（只读源码仍允许复制与全选）。
+fn can_read_edit_of(tab_count int, src_show bool) bool {
+    if tab_count <= 0 {
+        return false
+    }
+    return src_show
+}
+
 /// PLAN-043：预览实例身份。
 fn preview_key_of(key str, rev int) str {
     return key + "#" + rev.str()
@@ -1874,6 +1893,9 @@ widget App {
         // 预览实例身份 = 文档 key + 修订：修订前进即换实例，旧实例的迟到
         // 渲染随实例卸载而作废。
         preview_key => preview_key_of(.store.preview_key, .store.preview_rev)
+        // PLAN-048：六编辑命令按焦点/模式/只读的启用门。
+        edit_can_write => can_write_edit_of(.store.tab_count, .store.src_show, .store.active_ro)
+        edit_can_read => can_read_edit_of(.store.tab_count, .store.src_show)
     }
 
     // —— actions 声明块（Plan 451 三源绑定：shortcut / toolbar 占位合成 /
@@ -1915,26 +1937,22 @@ widget App {
         // 指定，D-24③ 同判）。
         action (id: "file.movedir", handler: .ActMoveDir, title: "移动目录…")
         action (id: "file.quit",   handler: .ActQuit,   title: "退出",  shortcut: "Alt+F4")
-        // 编辑命令族（PLAN-035 C-2 收口；契约
-        // attachments/035-command-availability-contract.md §2）：六命令
-        // 当前无宿主执行桥（034 SD-01 在录）——不进 toolbar/menubar 消
-        // 费面，三 shortcut 删除（undo/redo/select-all 原 Ctrl+Z/Y/A——
-        // 空 handler 不再截获正文/输入框按键，编辑器与 input 自主管
-        // 辖）；ID/handler/title 保留 + title 后缀与 enabled_if 元数据
-        // 如实标不可用（T-01 实测良构），旧 ID 直派只得到 Store 守卫的
-        // 可见说明，零编辑。保留 ≠ 可执行。----
-        action (id: "edit.undo",   handler: .ActUndo,   title: "撤销（菜单暂不可用）", icon: "undo-2",
-                enabled_if: "false")
-        action (id: "edit.redo",   handler: .ActRedo,   title: "重做（菜单暂不可用）", icon: "redo-2",
-                enabled_if: "false")
-        action (id: "edit.cut",    handler: .ActCut,    title: "剪切（菜单暂不可用）", icon: "scissors",
-                enabled_if: "false")
-        action (id: "edit.copy",   handler: .ActCopy,   title: "复制（菜单暂不可用）", icon: "copy",
-                enabled_if: "false")
-        action (id: "edit.paste",  handler: .ActPaste,  title: "粘贴（菜单暂不可用）", icon: "clipboard",
-                enabled_if: "false")
-        action (id: "edit.select-all", handler: .ActSelectAll, title: "全选（菜单暂不可用）",
-                enabled_if: "false")
+        // 编辑命令族（PLAN-048 T-02）：六命令接入真实 code_editor_* 通道；
+        // 不在此注册全局 shortcut，避免与焦点内的 CodeEditor 及弹窗 <input>
+        // 发生双处理或焦点夺取——快捷键由当前焦点控件自主消费，菜单与工具栏
+        // 通过 action/menubar 路由到活动源码编辑器，非源码态/只读/无文档明确禁用。
+        action (id: "edit.undo",   handler: .ActUndo,   title: "撤销", icon: "undo-2",
+                enabled_if: ".edit_can_write")
+        action (id: "edit.redo",   handler: .ActRedo,   title: "重做", icon: "redo-2",
+                enabled_if: ".edit_can_write")
+        action (id: "edit.cut",    handler: .ActCut,    title: "剪切", icon: "scissors",
+                enabled_if: ".edit_can_write")
+        action (id: "edit.copy",   handler: .ActCopy,   title: "复制", icon: "copy",
+                enabled_if: ".edit_can_read")
+        action (id: "edit.paste",  handler: .ActPaste,  title: "粘贴", icon: "clipboard",
+                enabled_if: ".edit_can_write")
+        action (id: "edit.select-all", handler: .ActSelectAll, title: "全选",
+                enabled_if: ".edit_can_read")
         action (id: "view.console",    handler: .ActConsole,    title: "切换 Console", icon: "terminal", shortcut: "Ctrl+J",
                 checked_if: ".store.console_open")
         action (id: "view.backlinks",  handler: .ActBacklinks,  title: "切换反链", icon: "link-2", shortcut: "Ctrl+L",
@@ -1963,14 +1981,14 @@ widget App {
         toolbar {
             item (action: "file.new")
             item (action: "file.open")
+            item (action: "edit.undo")
+            item (action: "edit.redo")
             item (action: "file.save")
             item (action: "file.daily")
             // 快速打开工具栏入口（PLAN-038 T-03 第三入口——始终可见，
             // 不依赖右侧栏开态/hidden md:flex；Ctrl+P/菜单共口）
             item (action: "view.find-files")
             item (action: "view.reload")
-            // 编辑命令族不进 toolbar（PLAN-035——撤销/重做两失效钮移除；
-            // 其余保存/文件/重载入口保留）
         }
     }
 
@@ -2038,10 +2056,15 @@ widget App {
                     menubar-menu (value: "edit") {
                         menubar-trigger "编辑"
                         menubar-content {
-                            // 编辑命令说明（PLAN-035 C-2 收口——编辑菜单
-                            // 唯一有效入口；六执行项整体移除，不依赖
-                            // native menubar enabled 冻结缺口 D-24③）。
-                            menubar-item (title: "编辑命令说明…") { onclick: .EditorCommandsHelpOpen }
+                            // PLAN-048 T-02：六编辑命令真实化，按焦点/只读/预览态启用或禁用。
+                            menubar-item (title: "撤销", icon: "undo-2", shortcut: "Ctrl+Z", enabled: .edit_can_write) { onclick: .ActUndo }
+                            menubar-item (title: "重做", icon: "redo-2", shortcut: "Ctrl+Y", enabled: .edit_can_write) { onclick: .ActRedo }
+                            menubar-separator
+                            menubar-item (title: "剪切", icon: "scissors", shortcut: "Ctrl+X", enabled: .edit_can_write) { onclick: .ActCut }
+                            menubar-item (title: "复制", icon: "copy", shortcut: "Ctrl+C", enabled: .edit_can_read) { onclick: .ActCopy }
+                            menubar-item (title: "粘贴", icon: "clipboard", shortcut: "Ctrl+V", enabled: .edit_can_write) { onclick: .ActPaste }
+                            menubar-separator
+                            menubar-item (title: "全选", shortcut: "Ctrl+A", enabled: .edit_can_read) { onclick: .ActSelectAll }
                         }
                     }
                     menubar-menu (value: "view") {

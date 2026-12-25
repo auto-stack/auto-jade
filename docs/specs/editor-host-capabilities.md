@@ -107,6 +107,24 @@
 混合行尾文件中“合并行”的撤销恢复为相邻行尾而非被删除的那一个；原生 vi 模式下
 Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收。
 
+### 1.8 IME 生命周期、跨段选区、撤销粒度与源码列表续写（PLAN-048 · SD-02）
+
+> 状态：**已交付（源码模式 + 原生内核单元测试 + Vue 无头浏览器验证）**。
+> 证据：`tests/default-editor/048/`（`node scripts/editor-check.mjs --plan 048`，5 案 159/159 断言）。
+
+| 能力 | Vue 轨（`CodeEditor.vue` / `sourceEol.ts` / `editorBridge.ts`） | 原生内核（`code_editor/core` & `autodown_editor/core`） | 约束 |
+| --- | --- | --- | --- |
+| IME 预编辑与取消/失焦 | `compositionstart`/`compositionend` + `view.composing` 延迟发射 `update:modelValue`；取消或失焦未提交时 `SourceText.flush()` 返回 `null`，零 dirty、零修订、零草稿 | `ImePreedit` 仅更新预编辑态不改原文；`ImeClosed`/`FocusLost`/空 `ImeCommit("")` 清组合态，零修订零写 | 预编辑期不得改动原文、脏标或检查点；切页无串扰 |
+| IME 提交与撤销粒度 | 提交一次只发射一次全文回写，产生 1 次修订与 1 份检查点；单次 `Ctrl+Z` 恢复原文字节并结算草稿（`discarded`），`Ctrl+Y`/`Ctrl+Shift+Z` 完整重做 | `code_editor` 与 `autodown_editor` 均先删选区（含 `doc_selection`），再以 `finish_change()/start_change()/finish_change()` 包裹 `insert_string`，一次 `Ctrl+Z` 还原、一次 `Ctrl+Y` 重做 | 一次组合提交 = 一笔历史 |
+| 粘贴撤销粒度 | `editorBridge` `codeEditorPaste` 与浏览器粘贴均作为单个 `input.paste` 事务入历史栈 | `code_editor` `Ctrl+V` 与 `do_paste`、`autodown_editor` `Ctrl+V` 均包裹 `finish_change()/start_change()/finish_change()` | 一次粘贴 = 一笔历史，不与前序键入合并 |
+| 跨段选区与剪贴板失败安全 | `SourceText.slice` 按行保留真实行尾；`codeEditorCut` 仅在 `navigator.clipboard.writeText` resolve 后删除选区，reject 或不可用时保留原文 | `EditorClipboard::write(&mut self, text: &str) -> bool`；`code_editor`（`Ctrl+X`/`do_cut`）与 `autodown_editor`（`Ctrl+X`）在返回 `false` 时保留选区不删除 | 剪贴板写失败绝不删掉原文 |
+| 源码列表/引用 Enter 续写 | `sourceEol.ts::computeMarkdownEnter` + `markdownNewlineCommand`（与 `@autodown/engine` `computeSourceEnter` 同规则），禁用 `@codemirror/lang-markdown` 默认 `markdownKeymap` 并以 `Prec.high` 绑定 | `code_editor/core::compute_markdown_source_enter`（`lang` 为 `markdown`/`md`/`autodown`/`ad` 时生效），单个 `start_change..finish_change` 组 | 支持 `-`/`*`/`+`、`1.`/`1)`、`- [ ]`/`- [x]`→`- [ ]`、`>`/`> >`；空项退出；围栏代码（```` ``` ````/`~~~`）与分隔线不续写；单次 `Ctrl+Z` 撤销 |
+| 修饰键 `Shift` 保留 | `action_config.rs::normalize_shortcut` + Vue `__autoActionsKeydown`/`__autoBindKeydown` 保留 `Shift+`，且跳过 `e.defaultPrevented` | Iced `subscriptions.rs` 与 `ace_actions.rs` 统一保留 `Shift+` | `Ctrl+Shift+O/F/D/M/R/T/Z` 与无 Shift 键位互不冲突 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮验证覆盖原生 Rust 单元测试（`auto-ui-compiler` + `auto-ui-runtime --features autodown`）、`@autodown/engine` Vitest/dist 与无头 Chromium（CDP `Input.imeSetComposition`/`Input.insertText` + Playwright 剪贴板/真键）；真机 Linux 桌面输入法（fcitx/ibus）物理窗体交互与原生 AV 窗体菜单点击仍留待桌面手工/真机验收，不以无头证据外推。
+- 菜单/工具栏的「撤销」「重做」启用态当前由源码可写门（`.edit_can_write`）驱动，尚未从底层编辑器实时回传 `can_undo`/`can_redo` 栈深布尔值（遵循 §2 第 3 条不复制历史栈原则；空栈点击为安全 no-op）。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

@@ -1,10 +1,38 @@
-# editor-command-availability — 编辑命令入口真实化（PLAN-035 · R-03b1）
+# editor-command-availability — 编辑命令入口与按焦点路由（PLAN-035 → PLAN-048 刷新）
 
-> 状态：**入口与守卫规范**——记录六宿主编辑命令（undo/redo/cut/copy/paste/select-all）在「无执行桥」现状下的界面收口契约：失效入口移除、可见说明、旧 ID/msg 兼容守卫、宿主快捷键归还控件。
-> 本规范交付的是「不可用能力如实呈现、内部按键不被宿主空操作抢占」——**不宣称六命令可从菜单/快捷键执行**；实际命令桥仍按 [editor-host-capabilities](editor-host-capabilities.md) §3 逐仓解锁门推进。
-> 契约冻结件：[attachments/035-command-availability-contract.md](../plans/attachments/035-command-availability-contract.md)；证据：`tests/probe_command_availability.mjs`（原型+阴性对照+真实 Store 臂）+ `e2e/command-availability.spec.ts` + vm_matrix E 组。
+> 状态：**生效规范（PLAN-048 SD-01 刷新）**——源码模式下六宿主编辑命令（`edit.undo`/`edit.redo`/`edit.cut`/`edit.copy`/`edit.paste`/`edit.select-all`）已从 PLAN-035 的「无桥守卫」升级为逐项可执行、按焦点/模式/只读路由的真实命令。
+> 历史 035 收口契约（无桥期失效入口移除与可见说明）保留为退化/未接通宿主项的兼容基线；富文本模式命令桥归 PLAN-052。
+> 证据：`tests/default-editor/048/`（`node scripts/editor-check.mjs --plan 048`，5 案 159/159 断言）。
 
-## 1. 入口与兼容（SD-02）
+## 1. 入口、启用门与剪贴板安全（PLAN-048 SD-01）
+
+### 1.1 用户入口（toolbar / menu / dialog）
+
+| 面 | 契约 | 证据 |
+| --- | --- | --- |
+| toolbar | 呈现「撤销」（`edit.undo`）、「重做」（`edit.redo`）两执行钮，与保存/文件/重载并列；启用门 = `.edit_can_write`（有打开文档、处于源码态且非只读），无文档/只读/只读预览态明确禁用 | `048-v02-vue-commands`（无文档禁用、源码态可点击各执行一次、只读预览禁用） |
+| 编辑菜单 | 呈现六项真实命令：撤销（`Ctrl+Z`）、重做（`Ctrl+Y`）、分隔线、剪切（`Ctrl+X`）、复制（`Ctrl+C`）、粘贴（`Ctrl+V`）、分隔线、全选（`Ctrl+A`）。写命令（撤销/重做/剪切/粘贴）启用门 = `.edit_can_write`；读命令（复制/全选）启用门 = `.edit_can_read`（有打开文档且处于源码态，只读源码仍允许复制与全选） | `048-v02-vue-commands`（六项逐项存在、无文档全禁用、源码态逐项执行一次、只读预览全禁用） |
+| 剪贴板失败安全 | `EditorClipboard::write -> bool`（原生 `code_editor` / `autodown_editor`）与 `navigator.clipboard.writeText`（Vue `editorBridge`）：剪贴板写失败或权限拒绝时，**剪切绝不删除当前选区，逐字节保留原文** | `048-v01-native`（`plan048_failing_clipboard_cut_preserves_selection` / `plan048_autodown_cut_with_failing_clipboard_preserves_text`）+ `048-v02-vue-commands`（拒绝写剪贴板剪切保原文） |
+| 旧说明 dialog 兼容 | Store `editor_commands_help_open` 与 `EditorCommandsHelpOpen/Close` 保留，不再占据编辑菜单主入口 | `src/front/editor_store.at` / `src/front/app.at` |
+
+### 1.2 执行桥与防双重处理
+
+- 六 action ID（`edit.undo`..`edit.select-all`）与 `ActUndo..ActSelectAll` 经 `code_editor_undo` / `code_editor_redo` / `code_editor_cut` / `code_editor_copy` / `code_editor_paste` / `code_editor_select_all` 按 `.active_key` 路由到当前源码编辑器（Vue 经 `editorBridge.ts` → CodeMirror 6，原生 AV 经 `auto-ui-runtime` `code_editor` 注册表）。
+- 写命令在 Store handler 内二次守卫 `.tab_count > 0 && .src_show && .active_ro == "" && .active_key != ""`，读命令二次守卫 `.tab_count > 0 && .src_show && .active_key != ""`；非源码态或只读文档旁路直派一律拒绝（零编辑、记 `edit-refused:` 诊断日志）。
+- **零双重处理**：六编辑 action 不在 `actions {}` 注册全局 `shortcut:`（菜单上的 `Ctrl+Z/Y/X/C/V/A` 仅作显示标签），且生成器 `__autoActionsKeydown` 跳过 `e.defaultPrevented` 事件。快捷键由当前获得焦点的控件（CodeMirror / 原生 `CodeEditor` / 弹窗 `<input>`）直接消费且恰执行一次。
+
+## 2. 快捷键归属与修饰键保留（PLAN-048 SD-01）
+
+| 键 | 归属 | 证据 |
+| --- | --- | --- |
+| `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` | 宿主 `actions {}` 不全局截获；源码编辑器焦点内直接由控件历史栈执行（单步撤销/重做，含 IME 提交、粘贴、列表续写），弹窗 `<input>` 仅作用于该输入框 | `048-v01-vue-ime`、`048-v02-vue-commands`、`048-v01-native` |
+| `Ctrl+X` / `Ctrl+C` / `Ctrl+V` / `Ctrl+A` | 宿主 `actions {}` 不全局截获；源码编辑器内操作当前选区（跨段中文与 emoji 逐字保留），弹窗 `<input>`（如重命名框）内仅操作该输入框，不篡改正文 | `048-v02-vue-commands`（弹窗 `<input>` `Ctrl+A/C/X/V` 正文零改动）+ `048-v02-engine`（keymap 无六键劫持） |
+| `Ctrl+Shift+O/F/D/M/R/T/Z` 与 `Shift+Delete` | **PLAN-048 已修复 Shift 丢位**：`auto-ui-compiler/src/action_config.rs::normalize_shortcut`、Vue `__autoActionsKeydown`/`__autoBindKeydown` 与 Iced `subscriptions.rs` 均保留 `Shift+` 前缀，与无 Shift 组合键完全独立（`Ctrl+Shift+O` 开孤页清单 ≠ `Ctrl+O` 打开、`Ctrl+Shift+F` 开全文检索 ≠ `Ctrl+F`、`Ctrl+Shift+D` 开悬空清单 ≠ `Ctrl+D` 切页） | `048-v01-native`（`plan048_normalize_shortcut_preserves_shift_combos`）、`048-v02-engine`（`App.vue` 键表）、`048-v03-vue-continue-keys`（真键 `Ctrl+Shift+O/F/D`） |
+| `Ctrl+S` / `F5` / `Ctrl+P` / `Ctrl+E` | 既有声明保持不变 | `App.vue` `__autoActionsKeymap` / `__autoBindKeymap` |
+
+## 3. 历史（PLAN-035 守卫基线归档说明）
+
+以下保留 PLAN-035 交付时的无桥收口记录以供追溯：
 
 ### 1.1 用户入口（toolbar/menu/dialog）
 

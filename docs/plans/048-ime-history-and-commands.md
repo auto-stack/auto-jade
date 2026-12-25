@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-048
-status: drafting
+status: execution_done
 feature_name: 打通中文输入、跨段选择、撤销与剪贴板命令
 author: [codex]
 created_at: 2026-12-22T08:10:17Z
-updated_at: 2026-12-25T05:35:00Z
+updated_at: 2026-12-25T06:06:00Z
 plan_revision: 2
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-047]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -98,14 +98,32 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 
 拟用分支 `plan-048-dev`，按实际改动仓使用 `/home/zpm/autostack/.wt/jade-048/<repo>`（与 PLAN-050 第 1 批并行开发，串行合入主线）。开工登记真实基点、上游版本和工作树，评审复用同树。
 
-- [ ] T-01（work · 核对前置 · V-01/AC-01）auto-ui、auto-down 在输入处理路径复现并修复组合提交撤销，auto-jade 核对修订数量。
-- [ ] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-jade 将六命令接到当前控件，验证跨段与剪贴板故障。
-- [ ] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down 补续写规则，auto-lang、auto-jade 核对生成键表及两端真键。
+- [x] T-01（work · 核对前置 · V-01/AC-01）auto-ui、auto-down 在输入处理路径复现并修复组合提交撤销，auto-jade 核对修订数量。
+- [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-jade 将六命令接到当前控件，验证跨段与剪贴板故障。
+- [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-down 补续写规则，auto-lang、auto-jade 核对生成键表及两端真键。
 - [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: work` · PLAN-048 r2（T-01..T-03）· `outcome: execution_done` · `next: review`。
+  - 工作树与候选提交（分支 `plan-048-dev`，`/home/zpm/autostack/.wt/jade-048/`）：
+    - `auto-ui`: `298ed8fb`（base `a1e4b3e9`）— `autodown_editor/core.rs` `ImeCommit` 删 `doc_selection` + `finish_change/start_change/finish_change` 单步撤销、`Ctrl+V` 单步撤销、`EditorClipboard::write -> bool` 及 `code_editor`/`autodown_editor` 剪贴板写失败不删选区、`code_editor` `do_paste` 单步撤销与 Markdown/AutoDown 源码列表/引用 Enter 续写、`action_config.rs`/`vue/script.rs`/`iced/subscriptions.rs` 保留 `Shift+`、`auto-ui-tools/vue.rs` `CodeEditor.vue` IME 预编辑延迟发射与 `Prec.high` Enter 续写（关闭 `@codemirror/lang-markdown` 默认 `markdownKeymap`）、`editorBridge.ts` 失败安全 Cut/Copy/Paste 与 `natives.ts` 按需 B 层绑定。
+    - `auto-down`: `3e3cfd2`（base `9805c15`）— 新增 `autodown/packages/engine/src/editor/engine/source-list-continue.ts` 与 Vitest 单测（9/9 通过），导出 `computeSourceEnter`/`applySourceEnter`/`isInsideFencedCodeBlock` 并重建 `@autodown/engine` `dist/`（含 `assert-parser-pure` / `assert-no-tiptap` / `assert-editor-gen` / `write-dist-stamp`）。
+    - `auto-jade`: 本提交（base `e564c8a`）— `src/front/app.at` & `editor_store.at` 接入六编辑命令（编辑菜单 + 工具栏撤销/重做 + 按焦点/模式/只读禁用门，不全局劫持 `Ctrl+Z/Y/X/C/V/A`）、`scripts/regen-vue.mjs` 支持 `AUTO_UI_TOOL_BIN`、新增 `tests/default-editor/048/` 清单与 5 案、更新规范 SD-01（`docs/specs/editor-command-availability.md`）与 SD-02（`docs/specs/editor-host-capabilities.md`）。
+    - `auto-lang`: 只读未改动（`68335d28d1`，六 `code_editor_*` 内建已存在）。
+  - 验证命令与实测结果（证据归档 `/home/zpm/autostack/plan-artifacts/plan-048/`）：
+    - `cargo test -p auto-ui-compiler --lib action_config`: 7/7 passed（含 `plan048_normalize_shortcut_preserves_shift_combos`）。
+    - `cargo test -p auto-ui-runtime --features autodown --lib -- plan048_ ime_commit_undoes_and_redoes_as_one_edit`: 9/9 passed（0.68s）。
+    - `pnpm --filter @autodown/engine exec vitest run src/editor/engine/__tests__/source-list-continue.test.ts && pnpm --filter @autodown/engine build`: 9/9 passed，dist 新鲜度卫兵通过。
+    - `AUTO_UI_TOOL_BIN=.../target/debug/auto-ui-tool node scripts/regen-vue.mjs`: `vue-tsc` 0 错、`vite build` 通过（6.69s）。
+    - `node scripts/editor-check.mjs --plan 048`（5/5 headless 全绿，159/159 断言，每案本体均 ≤10s）：
+      - `048-v01-native`: 30/30 assertions (`wallMs: 803`)
+      - `048-v02-engine`: 53/53 assertions (`wallMs: 4`)
+      - `048-v01-vue-ime`: 23/23 assertions (`wallMs: 1645`)
+      - `048-v02-vue-commands`: 39/39 assertions (`wallMs: 4902`)
+      - `048-v03-vue-continue-keys`: 14/14 assertions (`wallMs: 1750`)
+  - 已知限制（如实保留）：未执行真机 Linux X11/Wayland 物理中文输入法（fcitx/ibus）与原生 AV 窗体桌面实操（本轮覆盖原生 Rust 内核单测 + 无头 Chromium CDP IME 与真实剪贴板/键鼠）；菜单/工具栏撤销重做启用态由源码可写门驱动，尚未读取底层编辑器实时栈深（空栈点击为安全 no-op）。
 - 2026-12-25 · `stage: new` · PLAN-048 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，补齐上游精确代码定位（`autodown_editor/core.rs`、`EditorClipboard::write`、`action_config.rs` Shift 丢位），补充界面设计图 `attachments/designs/048-edit-commands-and-ime.jpg`，纳入 Wave 1 与 PLAN-050 并行实施队列。
 - 2026-12-22 · `stage: new` · PLAN-048 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [047](archived/047-safe-workspace-mutations.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 

@@ -2501,40 +2501,63 @@ store EditorStore {
             .console = console_lines()
         }
 
-        // ---- 编辑命令族守卫（PLAN-035；契约 §2/§3——034 C-2 收口）：
-        // 六宿主编辑命令当前无执行桥（editor-host-capabilities §1.2 在
-        // 录），handler 同步置位说明开态——旁路触发（旧 ID 直派/兼容消
-        // 息）只能得到可见说明，零编辑器读写、零磁盘/草稿/save_note 副
-        // 作用。console 行仅诊断留痕，非唯一反馈（替代旧 no-op 降级——
-        // 不再以日志冒充反馈）。保留 ID ≠ 可执行。----
+        // ---- 编辑命令族（PLAN-048 T-02）：六命令经 code_editor_* 按当前
+        // active_key 路由到真实源码编辑器（Vue 经 editorBridge/CodeMirror，
+        // 原生 AV 经 code_editor 注册表）。只读文档、无打开页或只读预览态
+        // 明确拒绝写命令，绝不从只读预览或弹窗篡改原文。编辑器拥有历史栈与
+        // 选区，宿主不复制历史栈。----
         .ActUndo -> {
-            .editor_commands_help_open = true
-            console_log("editor-command-unavailable: undo（菜单暂不可用——见编辑命令说明）")
+            if .tab_count > 0 && .src_show && .active_ro == "" && .active_key != "" {
+                code_editor_undo(.active_key)
+                console_log("edit: undo " + .active_key)
+            } else {
+                console_log("edit-refused: undo")
+            }
             .console = console_lines()
         }
         .ActRedo -> {
-            .editor_commands_help_open = true
-            console_log("editor-command-unavailable: redo（菜单暂不可用——见编辑命令说明）")
+            if .tab_count > 0 && .src_show && .active_ro == "" && .active_key != "" {
+                code_editor_redo(.active_key)
+                console_log("edit: redo " + .active_key)
+            } else {
+                console_log("edit-refused: redo")
+            }
             .console = console_lines()
         }
         .ActCut -> {
-            .editor_commands_help_open = true
-            console_log("editor-command-unavailable: cut（菜单暂不可用——见编辑命令说明）")
+            if .tab_count > 0 && .src_show && .active_ro == "" && .active_key != "" {
+                code_editor_cut(.active_key)
+                console_log("edit: cut " + .active_key)
+            } else {
+                console_log("edit-refused: cut")
+            }
             .console = console_lines()
         }
         .ActCopy -> {
-            .editor_commands_help_open = true
-            console_log("editor-command-unavailable: copy（菜单暂不可用——见编辑命令说明）")
+            if .tab_count > 0 && .src_show && .active_key != "" {
+                code_editor_copy(.active_key)
+                console_log("edit: copy " + .active_key)
+            } else {
+                console_log("edit-refused: copy")
+            }
             .console = console_lines()
         }
         .ActPaste -> {
-            .editor_commands_help_open = true
-            console_log("editor-command-unavailable: paste（菜单暂不可用——见编辑命令说明）")
+            if .tab_count > 0 && .src_show && .active_ro == "" && .active_key != "" {
+                code_editor_paste(.active_key)
+                console_log("edit: paste " + .active_key)
+            } else {
+                console_log("edit-refused: paste")
+            }
             .console = console_lines()
         }
         .ActSelectAll -> {
-            .editor_commands_help_open = true
-            console_log("editor-command-unavailable: select-all（菜单暂不可用——见编辑命令说明）")
+            if .tab_count > 0 && .src_show && .active_key != "" {
+                code_editor_select_all(.active_key)
+                console_log("edit: select-all " + .active_key)
+            } else {
+                console_log("edit-refused: select-all")
+            }
             .console = console_lines()
         }
         // 说明开关（PLAN-035）：Open = 菜单入口共口（六守卫 handler 同

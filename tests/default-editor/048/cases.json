@@ -1,0 +1,70 @@
+{
+  "plan": "048",
+  "cases": [
+    {
+      "id": "048-v01-native",
+      "plan": "048",
+      "repo": "auto-ui",
+      "case": "V-01/V-02/V-03 (native core): action_config Shift normalization; autodown_editor & code_editor IME single-step undo/redo, cancel/focus-lost zero-write, doc_selection replacement, failing-clipboard Cut preservation, paste single-step undo, Markdown list/quote Enter continuation & fenced code block rules",
+      "track": "native core (auto-ui-compiler + auto-ui-runtime unit tests)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/048/v01-native.test.mjs"],
+      "expected_assertions": 20,
+      "result_file": "tests/default-editor/048/.results/048-v01-native.json"
+    },
+    {
+      "id": "048-v02-engine",
+      "plan": "048",
+      "repo": "auto-down",
+      "case": "V-01/V-03 (engine + Vue shell): @autodown/engine dist source-list-continue, generated sourceEol IME defer-emit/cancel/commit & CM6 markdownNewlineCommand one-step undo, generated App.vue Shift keymap preservation without global edit-key hijacking",
+      "track": "engine dist + generated Vue shell (headless Node)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/048/v02-engine.test.mjs"],
+      "expected_assertions": 40,
+      "result_file": "tests/default-editor/048/.results/048-v02-engine.json"
+    },
+    {
+      "id": "048-v01-vue-ime",
+      "plan": "048",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01 (Vue): real CDP IME composition preedit/cancel/focus-lost zero-write, single commit + 1 checkpoint, single Ctrl+Z restores exact bytes & settles draft, Ctrl+Y redoes, no cross-tab leak",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/048/v01-vue-ime.test.mjs"],
+      "expected_assertions": 18,
+      "result_file": "tests/default-editor/048/.results/048-v01-vue-ime.json"
+    },
+    {
+      "id": "048-v02-vue-commands",
+      "plan": "048",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02 (Vue): Edit menu 6 commands + toolbar Undo/Redo enabled/disabled states, cross-paragraph Chinese+emoji Copy/Cut/Paste/SelectAll/Undo/Redo once each, clipboard-write-denied Cut preserves original text, read-only preview disabling, modal input focus isolation",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/048/v02-vue-commands.test.mjs"],
+      "expected_assertions": 35,
+      "result_file": "tests/default-editor/048/.results/048-v02-vue-commands.json"
+    },
+    {
+      "id": "048-v03-vue-continue-keys",
+      "plan": "048",
+      "repo": "auto-jade",
+      "case": "V-03/AC-03 (Vue): real Enter continuation & empty-item exit for unordered/ordered/task lists and blockquotes, fenced code block non-continuation, one-step Ctrl+Z undo, and Ctrl+Shift+O/F/D distinct from unshifted Ctrl shortcuts",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/048/v03-vue-continue-keys.test.mjs"],
+      "expected_assertions": 12,
+      "result_file": "tests/default-editor/048/.results/048-v03-vue-continue-keys.json"
+    }
+  ]
+}
