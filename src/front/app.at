@@ -36,6 +36,7 @@ use jade_editor_brick: JadeEditorBrickBar
 use graph_panel: GraphGlobalOverlay, GraphLocalPanel
 use base_panel: BaseOverlay
 use template_bookmarks_panel: BookmarksPanel, TemplateModal
+use ai_panel: AiCopilotPanel
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1798,7 +1799,7 @@ widget App {
         // PLAN-063：AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊）。
         ActBaseToggle, ActBaseOpen, ActBaseClose, ActBaseOpenDoc(str),
         // PLAN-064：智能模板弹层与书签收藏切换。
-        ActTplOpen(str), ActTplClose, ActBookmarkToggle,
+        ActTplOpen(str), ActTplClose, ActBookmarkToggle, ActAiToggle,
     }
 
     model {
@@ -2158,6 +2159,7 @@ widget App {
         right_tab_backlinks_cls => sidebar_tab_cls(.store.right_tab == "backlinks")
         right_tab_history_cls => sidebar_tab_cls(.store.right_tab == "history")
         right_tab_graph_cls => sidebar_tab_cls(.store.right_tab == "graph")
+        right_tab_ai_cls => "jade-right-tab-ai " + sidebar_tab_cls(.store.right_tab == "ai")
         ribbon_files_cls => ribbon_btn_cls("jade-ribbon-files", .store.left_open && .store.left_tab == "files")
         ribbon_search_cls => ribbon_btn_cls("jade-ribbon-search", .store.left_open && .store.left_tab == "search")
         ribbon_tags_cls => ribbon_btn_cls("jade-ribbon-tags", .store.left_open && .store.left_tab == "tags")
@@ -2165,6 +2167,7 @@ widget App {
         ribbon_trash_cls => ribbon_btn_cls("jade-ribbon-trash", .store.left_open && .store.left_tab == "trash")
         ribbon_graph_cls => ribbon_btn_cls("jade-ribbon-graph", .store.graph_open)
         ribbon_base_cls => ribbon_btn_cls("jade-ribbon-base", .store.base_open)
+        ribbon_ai_cls => ribbon_btn_cls("jade-ribbon-ai", .store.ai_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -2264,6 +2267,7 @@ widget App {
                 checked_if: ".store.graph_open")
         action (id: "view.base",       handler: .ActBaseToggle,  title: "AutoBase 数据库", icon: "database", shortcut: "Ctrl+Shift+K",
                 checked_if: ".store.base_open")
+        action (id: "view.ai-copilot", handler: .ActAiToggle,    title: "AI 知识副驾驶", icon: "sparkles", shortcut: "Ctrl+Shift+I", checked_if: ".store.ai_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -2396,6 +2400,7 @@ widget App {
                             menubar-item (title: "命令面板", icon: "terminal", shortcut: "Ctrl+Shift+P") { onclick: .CmdPaletteOpen }
                             menubar-checkbox-item (title: "知识图谱", icon: "share-2", checked: .store.graph_open, shortcut: "Ctrl+G") { onclick: .ActGraphToggle }
                             menubar-checkbox-item (title: "AutoBase 数据库", icon: "database", checked: .store.base_open, shortcut: "Ctrl+Shift+K") { onclick: .ActBaseToggle }
+                            menubar-checkbox-item (title: "AI 知识副驾驶", icon: "sparkles", checked: .store.ai_open, shortcut: "Ctrl+Shift+I") { onclick: .ActAiToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2519,6 +2524,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_base_cls) {
                             icon (name: "database", style: "h-4 w-4") {}
                             onclick: .ActBaseToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_ai_cls) {
+                            icon (name: "sparkles", style: "h-4 w-4") {}
+                            onclick: .ActAiToggle
                         }
                         col (style: "mt-auto items-center gap-1 w-full") {
                             button (variant: "ghost") {
@@ -3584,6 +3593,9 @@ widget App {
                             button (text: "图谱", variant: "ghost", class: .right_tab_graph_cls) {
                                 onclick: .ActRightTab("graph")
                             }
+                            button (text: "AI", variant: "ghost", class: .right_tab_ai_cls) {
+                                onclick: .ActRightTab("ai")
+                            }
                             if !.is_narrow {
                                 button (variant: "ghost") {
                                     icon (name: "x", style: "h-3.5 w-3.5 text-muted-foreground") {}
@@ -3760,6 +3772,9 @@ widget App {
                         // —— 右栏局部星图（PLAN-062 T-02：自动跟随当前活动文档，1 跳 / 2 跳深度切换）——
                         if .store.right_tab == "graph" {
                             GraphLocalPanel {}
+                        }
+                        if .store.right_tab == "ai" {
+                            AiCopilotPanel {}
                         }
                         }
                     }
@@ -9239,6 +9254,7 @@ widget App {
                 "view.publish-handoff" -> { .ActPublishHandoff() }
                 "view.graph" -> { .ActGraphOpen() }
                 "view.local-graph" -> { .ActRightTab("graph") }
+                "view.ai-copilot" -> { .ActRightTab("ai") }
                 "view.base" -> { .ActBaseOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
@@ -9668,5 +9684,6 @@ widget App {
         .ActBookmarkToggle -> {
             console_log("bm-toggle-active")
         }
+        .ActAiToggle -> { store.AiToggle() }
     }
 }

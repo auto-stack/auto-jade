@@ -1,0 +1,16 @@
+// ai_panel.at — PLAN-065 Local-First AI Knowledge Copilot Right Sidebar Panel.
+//
+// Consumes AutoAI `aaid` via /api/ai_status + /api/ai_assist with transparent 1-hop context,
+// offline deterministic fallback, LCS line-level Diff review card, base_rev drift gate,
+// single-step undo CM6 application, lossless Frontmatter tag patching, and exclusive save-as-new.
+// Interactive panel DOM & API client live in scripts/ai-copilot-client.ts so app.at stays lean.
+
+use editor_store: EditorStore
+
+widget AiCopilotPanel {
+    view {
+        col (style: "jade-ai-panel flex-1 min-h-0 w-full flex flex-col overflow-hidden") {
+            div (style: "jade-ai-host flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+        }
+    }
+}

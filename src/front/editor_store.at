@@ -950,6 +950,8 @@ store EditorStore {
         var tpl_open bool = false
         var tpl_mode str = "insert"
         var tpl_refresh_seq int = 0
+        // —— PLAN-065: 本地优先 AI 知识副驾驶 ——
+        var ai_open bool = false
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1024,6 +1026,8 @@ store EditorStore {
         BaseOpen, BaseClose, BaseToggle, BaseBumpRefresh, BaseSyncCleanTab(str, str, str),
         // PLAN-064: Smart Template Picker Modal
         TplOpen(str), TplClose,
+        // PLAN-065: Local AI Knowledge Copilot
+        AiToggle,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -5981,6 +5985,7 @@ store EditorStore {
                     .backlinks_open = (.right_tab == "backlinks")
                     .history_open = (.right_tab == "history")
                     .graph_tab_open = (.right_tab == "graph")
+                    .ai_open = (.right_tab == "ai")
                 }
             } else {
                 if .right_open && !.focus_mode {
@@ -5989,6 +5994,7 @@ store EditorStore {
                     .backlinks_open = false
                     .history_open = false
                     .graph_tab_open = false
+                    .ai_open = false
                     store.LayoutPrefsSave()
                     store.FocusReturn()
                 } else {
@@ -5998,6 +6004,7 @@ store EditorStore {
                     .backlinks_open = (.right_tab == "backlinks")
                     .history_open = (.right_tab == "history")
                     .graph_tab_open = (.right_tab == "graph")
+                    .ai_open = (.right_tab == "ai")
                     store.LayoutPrefsSave()
                 }
             }
@@ -6012,6 +6019,7 @@ store EditorStore {
                 .backlinks_open = false
                 .history_open = false
                 .graph_tab_open = false
+                .ai_open = false
                 store.LayoutPrefsSave()
             }
             store.FocusReturn()
@@ -6019,7 +6027,7 @@ store EditorStore {
 
         .RightTabSelect(tname) -> {
             var next str = tname
-            if next != "outline" && next != "backlinks" && next != "history" && next != "graph" {
+            if next != "outline" && next != "backlinks" && next != "history" && next != "graph" && next != "ai" {
                 next = "outline"
             }
             .focus_mode = false
@@ -6029,6 +6037,7 @@ store EditorStore {
             .backlinks_open = (next == "backlinks")
             .history_open = (next == "history")
             .graph_tab_open = (next == "graph")
+            .ai_open = (next == "ai")
             if .layout_bp == "narrow" {
                 .narrow_drawer = "right"
             } else if next != "graph" {
@@ -6076,6 +6085,7 @@ store EditorStore {
                     .backlinks_open = (.right_tab == "backlinks")
                     .history_open = (.right_tab == "history")
                     .graph_tab_open = (.right_tab == "graph")
+                    .ai_open = (.right_tab == "ai")
                 }
             }
         }
@@ -6252,7 +6262,7 @@ store EditorStore {
                 if lt != "files" && lt != "search" && lt != "tags" && lt != "bookmarks" && lt != "trash" {
                     lt = "files"
                 }
-                if rt != "outline" && rt != "backlinks" && rt != "history" {
+                if rt != "outline" && rt != "backlinks" && rt != "history" && rt != "ai" {
                     rt = "outline"
                 }
                 .layout_pref_source = src
@@ -6278,6 +6288,7 @@ store EditorStore {
                 .outline_open = ro && rt == "outline"
                 .backlinks_open = ro && rt == "backlinks"
                 .history_open = ro && rt == "history"
+                .ai_open = ro && rt == "ai"
                 .tags_open = .left_open && lt == "tags"
                 if .left_open && lt == "search" {
                     .find_open = true
@@ -6325,6 +6336,7 @@ store EditorStore {
             .history_open = false
             .graph_tab_open = false
             .graph_open = false
+            .ai_open = false
             .tags_open = false
             .find_open = false
             .typo_readable_width = true
@@ -6640,6 +6652,29 @@ store EditorStore {
             if .tpl_open {
                 .tpl_open = false
                 store.FocusReturn()
+            }
+        }
+
+        // ---- PLAN-065: Local AI Knowledge Copilot ----
+
+        .AiToggle -> {
+            if .layout_bp == "narrow" {
+                if .narrow_drawer == "right" && .right_tab == "ai" {
+                    .narrow_drawer = ""
+                    .ai_open = false
+                    store.FocusReturn()
+                } else {
+                    store.RightTabSelect("ai")
+                }
+            } else {
+                if .right_open && .right_tab == "ai" && !.focus_mode {
+                    .right_open = false
+                    .ai_open = false
+                    store.LayoutPrefsSave()
+                    store.FocusReturn()
+                } else {
+                    store.RightTabSelect("ai")
+                }
             }
         }
     }

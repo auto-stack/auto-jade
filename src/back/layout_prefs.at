@@ -93,6 +93,7 @@ fn lp_valid_right_tab(t str) bool {
     if t == "outline" { return true }
     if t == "backlinks" { return true }
     if t == "history" { return true }
+    if t == "ai" { return true }
     return false
 }
 

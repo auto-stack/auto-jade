@@ -357,3 +357,22 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - 若目标文档已打开且 `dirty === false`（干净态），属性写回成功后立即经 `store.BaseSyncCleanTab(path, content, new_version)` 同步更新内存正文、`original_body`、`disk_version` 与挂载 key，确保标签保持 `dirty === false` 且后续保存不触发陈旧版本冲突。
 5. **视图配置与用户文档目录严格隔离**：
    - AutoBase 视图偏好仅落 `<user_data_dir>/base-views.json`（`GET /api/base_views_get` 缺失时纯读返默认零建档；JSON 损坏或截断时安全回退默认视图并附 `corrupt: true` 诊断），绝不向工作区或文档目录写入任何配置文件。
+
+## 13. AI 副驾驶零自动覆写、回环地址 SSRF 防护、行级 Diff 修订门禁与单步撤销应用契约（PLAN-065 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/ai_copilot.at`、`src/front/bricks/ai-copilot-ape-contrib.json`、`scripts/ai-copilot-client.ts`。验证：`tests/default-editor/065/`（`065-v01` 与 `065-v02`）。
+
+1. **严格回环 SSRF 防护与零密钥托管**：
+   - `auto-jade` 绝不持久化或直接透传任何第三方 LLM API Key，仅通过本地 `auto-ai-daemon`（`aaid`）消费 AI 能力。
+   - `ai_validate_loopback_url` 对 `AUTO_JADE_AI_URL` 执行白名单强校验：仅允许 `none`/`disabled`（显式关闭，零出网）或精确形态 `http://127.0.0.1:<port>` / `http://localhost:<port>`（纯数字端口 `1..65535`，至多允许一个尾随 `/`，严禁 `@` 凭据段、非回环主机、`https://`、路径/查询/片段）。任何违规地址均在发包前直接以 `rejected_url: true` 拦截并降级至离线本地模式（零出网请求）。
+2. **只读零写盘与 1 跳邻域边界校验**：
+   - `GET /api/ai_status` 与 `POST /api/ai_assist` 全程严格零磁盘写入（不触发 `.auto-jade/index.cache` 写盘，不修改工作区任何文档或目录）。
+   - 1 跳出链/反链上下文扫描强制执行 `fs.canonical` 工作区根规范路径恒等校验，拒绝软链接逃逸、目录穿越与非 UTF-8 二进制文件。
+3. **零自动覆写、行级 Diff 修订门禁与单步可撤销应用**：
+   - 所有 AI 改写建议绝不自动写入编辑区或磁盘，必须经 `.jade-ai-diff-card` 行级 LCS Diff 审查卡（标明 `-` 删除行、`+` 新增行与 `base_rev`）由用户显式点击「应用到编辑区」确认。
+   - 应用前双门校验：(a) 必须处于可编辑源码态（只读、阅读、预览、块级富文本或无活动文档一律拦截）；(b) 活动文档路径、修订号 `active_rev === proposal.base_rev` 且正文快照未发生漂移——任一不匹配均拦截覆写并展示琥珀色 `.jade-ai-rev-guard` 提示（零编辑改动）。
+   - 通过门禁后经 CM6 单笔隔离事务（`codeEditorCompleteRange(..., true)` / `isolateHistory.of('full')`）写入，确保**一次 `Ctrl+Z` 逐字节完整还原**；回答文本渲染全程经 HTML 转义杜绝 XSS。
+4. **推荐标签无损 Frontmatter 写回与排他新建笔记**：
+   - 点击「`+ 追加标签（无损 FM）`」前优先检查活动标签脏态：若 `dirty === true`，直接拦截并展示 `.jade-ai-dirty-guard`（零写盘）；仅干净标签可携带最新 `expected_version` 调用 PLAN-063 `POST /api/base_patch_prop` 修补 `[0, fmEnd)` Frontmatter（保证 UTF-8 BOM、CRLF/LF、YAML 注释与正文 100% 逐字节恒等），随后经 `BaseSyncCleanTab` 保持打开标签干净态。
+   - 点击「另存为新笔记」严格调用 PLAN-044 `POST /api/write_source_versioned(..., "create")` 排他新建，绝不覆写既有同名文档。
+

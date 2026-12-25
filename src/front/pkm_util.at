@@ -90,6 +90,7 @@ pub fn cmd_catalog() List {
         { id: "view.publish-handoff", title: "在 AutoPub 中深入精排", shortcut: "", keywords: "autopub handoff layout 精排 出版 交接" },
         { id: "view.graph", title: "打开知识图谱", shortcut: "Ctrl+G", keywords: "graph knowledge network star 图谱 知识图谱 星图 双链 网络" },
         { id: "view.local-graph", title: "打开局部星图（右栏）", shortcut: "", keywords: "local graph sidebar 局部 图谱 星图" },
+        { id: "view.ai-copilot", title: "打开 AI 知识副驾驶", shortcut: "Ctrl+Shift+I", keywords: "ai copilot assistant aaid diff summarize polish tags 副驾驶 助手 摘要 润色 标签" },
         { id: "view.base", title: "打开 AutoBase 数据库", shortcut: "Ctrl+Shift+K", keywords: "base autobase database table kanban gallery 数据库 表格 看板 画廊 多维" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },

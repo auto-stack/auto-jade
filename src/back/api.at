@@ -33,6 +33,7 @@ use layout_prefs: layout_prefs_get_impl, layout_prefs_set_impl, typography_prefs
 use publishing: pub_status_impl, pub_export_impl, pub_handoff_impl
 use base: base_query_impl, base_patch_prop_impl, base_views_get_impl, base_views_set_impl
 use templates_bookmarks: templates_list_impl, template_render_impl, bookmarks_get_impl, bookmarks_set_impl, daily_note_with_template_impl
+use ai_copilot: ai_status_impl, ai_assist_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -849,4 +850,20 @@ pub fn bookmarks_get() str {
 #[api(method = "POST", path = "/api/bookmarks_set")]
 pub fn bookmarks_set(items_json str) str {
     return bookmarks_set_impl(items_json)
+}
+
+// ---- 本地优先 AI 知识副驾驶契约（PLAN-065；实现 src/back/ai_copilot.at） ----
+
+/// 纯读探测 AutoAI `aaid` 本地服务状态与可用模型（零写盘、不入冷启动、回环 SSRF 强校验）。
+/// GET /api/ai_status
+#[api(method = "GET", path = "/api/ai_status")]
+pub fn ai_status() str {
+    return ai_status_impl()
+}
+
+/// 纯读 AI 辅助分析与改写建议（透明 1 跳邻域上下文 + canonical aaid 协议 + 离线本地回退，严格零写盘）。
+/// POST /api/ai_assist
+#[api(method = "POST", path = "/api/ai_assist")]
+pub fn ai_assist(action str, doc_path str, doc_rev int, source_text str, selection_text str, question str, include_neighbors bool, model str, max_context_chars int) str {
+    return ai_assist_impl(action, doc_path, doc_rev, source_text, selection_text, question, include_neighbors, model, max_context_chars)
 }

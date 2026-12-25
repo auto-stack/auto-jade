@@ -1,0 +1,37 @@
+{
+  "schema_version": "autoos.acs.ape-contrib/1",
+  "id": "auto-ai.copilot-contrib",
+  "name": "AutoAI Local Knowledge Copilot Contribution",
+  "version": "1.0.0",
+  "optional": true,
+  "capability": "ai",
+  "protocol": "auto-ai.aaid/1",
+  "contributes": {
+    "commands": [
+      {
+        "id": "view.ai-copilot",
+        "title": "打开 AI 知识副驾驶",
+        "menu": "view",
+        "shortcut": "Ctrl+Shift+I",
+        "palette": true
+      }
+    ],
+    "panels": [
+      {
+        "id": "ai-copilot-panel",
+        "brick": "auto-jade.ai-copilot",
+        "presentation": "right-sidebar"
+      }
+    ]
+  },
+  "permissions": [
+    "document.read-snapshot",
+    "ai.complete"
+  ],
+  "forbidden_permissions": [
+    "document.write-direct",
+    "bypass.diff-review-gate",
+    "bypass.save-gate-044",
+    "network.non-loopback"
+  ]
+}

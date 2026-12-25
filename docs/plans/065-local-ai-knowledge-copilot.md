@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-065
-status: drafting
+status: execution_done
 feature_name: 本地优先 AI 知识副驾驶（AutoAI aaid ACS 消费口 + 双栏 Diff 无损应用）
 author: [codex]
 created_at: 2026-12-26T00:55:00Z
-updated_at: 2026-12-26T00:55:00Z
+updated_at: 2026-12-26T01:22:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-064]
 affects: [auto-jade]
@@ -65,11 +65,20 @@ touched_goals:
 - `065-v02-ai-copilot-diff-apply-vue`：无头 Chromium 验证 `Ctrl+Shift+I` / `Ctrl+Shift+P` / 右栏「AI 副驾驶」打开、连接 mock `aaid` 展示模型与 1 跳上下文引用点击跳源、润色生成行级 Diff 审查卡（红删绿增）、点击「应用到编辑区」后一次 `Ctrl+Z` 完整撤销、文档变更后修订门禁拒绝过期 Diff 应用、离线降级模式展示、一键另存为新笔记与明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/ai_copilot.at` + `src/back/api.at`（`ai_status`、`ai_assist`、`aaid` canonical 协议、回环校验、1 跳邻域上下文与本地离线回退）。
-- [ ] T-02（work · V-02/AC-02）实现 `src/front/ai_panel.at` + `scripts/ai-copilot-client.ts` + `src/front/bricks/ai-copilot-ape-contrib.json`（右栏 AI 副驾驶、透明上下文条、行级 Diff 审查卡、修订门禁与单步撤销应用）。
-- [ ] T-03（work）补齐 `tests/default-editor/065/`、明暗截图与 SD-01/SD-02，确认 `--plan 065` 与 `--plan 063`/`064` 零回归。
+- [x] T-01（work · V-01/AC-01）实现 `src/back/ai_copilot.at` + `src/back/api.at`（`ai_status`、`ai_assist`、`aaid` canonical 协议、回环校验、1 跳邻域上下文与本地离线回退）。
+- [x] T-02（work · V-02/AC-02）实现 `src/front/ai_panel.at` + `scripts/ai-copilot-client.ts` + `src/front/bricks/ai-copilot-ape-contrib.json`（右栏 AI 副驾驶、透明上下文条、行级 Diff 审查卡、修订门禁与单步撤销应用）。
+- [x] T-03（work）补齐 `tests/default-editor/065/`、明暗截图与 SD-01/SD-02，确认 `--plan 065` 与 `--plan 063`/`064` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-065-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-065`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-065 r1 · `outcome: pass` · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-065 r1 · `outcome: execution_done` · `worktree: /home/zpm/autostack/.wt/jade-065/auto-jade` (`plan-065-dev`, base `c7b365b`) · `tasks: T-01..T-03 done` · `pending: T-04 review, T-05 merge`：
+  - 后端实现：`src/back/ai_copilot.at`、`src/back/api.at`、`src/back/layout_prefs.at`（`GET /api/ai_status`、`POST /api/ai_assist`、严格回环 SSRF 防护、canonical `aaid` `ContentBlock::Text` 协议、纯读 1 跳出链+反链透明上下文提取、5 动作确定性离线本地回退、严格零写盘）。
+  - 前端实现：`src/front/ai_panel.at`、`scripts/ai-copilot-client.ts`、`src/front/bricks/ai-copilot-ape-contrib.json`、`src/front/{app,editor_store,pkm_util}.at`（`app.at` 9689 行 `< 9700`）、`scripts/regen-vue.mjs`（右栏第五页签 `AI` + `Ctrl+Shift+I` / Ribbon / View 菜单 / `Ctrl+Shift+P`、状态胶囊、透明上下文跳源、LCS 行级 Diff 审查卡、`base_rev` 修订漂移门禁、CM6 单步隔离事务撤销、推荐标签无损 Frontmatter 写回与脏标签拒绝、排他新建笔记、`Escape` 归还 `.cm-content` 焦点）。
+  - 规范更新：SD-01 `docs/specs/editor-host-capabilities.md` §1.20、SD-02 `docs/specs/editor-safety.md` §13（未触碰 `specs.json`、`vendor/themes` 与上游兄弟仓）。
+  - 验证证据：
+    - `AUTO_JADE_065_PORT=9657 AUTO_JADE_065_FRONT_PORT=6581 node scripts/editor-check.mjs --plan 065` → **2/2 PASS**（`065-v01` 49/49 in `948 ms`；`065-v02` 30/30 in `4037 ms`）。
+    - `node scripts/editor-check.mjs --plan 064` → **2/2 PASS**（`064-v01` 45/45 in `187 ms`；`064-v02` 37/37 in `5658 ms`）。
+    - `node scripts/editor-check.mjs --plan 063` → **2/2 PASS**（`063-v01` 60/60 in `258 ms`；`063-v02` 28/28 in `5555 ms`）。
+  - 视觉验收：人工核检 `/home/zpm/autostack/plan-artifacts/plan-065/v01-ai-copilot-diff-dark.png` 与 `v01-ai-copilot-diff-light.png`，明暗对比度清晰、状态胶囊优雅省略、Diff 审查卡红删绿增层次分明、无裁切溢出。

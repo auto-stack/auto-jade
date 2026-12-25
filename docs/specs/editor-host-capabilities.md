@@ -299,6 +299,21 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的转嵌渲染卡片与模板弹层留待后续批次评估。
 
+### 1.20 本地优先 AI 知识副驾驶、`auto-ai` `aaid` ACS 消费口、1 跳邻域透明上下文与离线回退（PLAN-065 · SD-01）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{ai_copilot,api,layout_prefs}.at`、`src/front/{ai_panel,editor_store,pkm_util,app}.at`、`src/front/bricks/ai-copilot-ape-contrib.json`、`scripts/{ai-copilot-client.ts,regen-vue.mjs}`。
+> 证据：`tests/default-editor/065/`（`node scripts/editor-check.mjs --plan 065`，2 案全通过且每案 `wallMs <= 10s`）、PLAN-063/064 回归及明暗双主题视觉截图 `/home/zpm/autostack/plan-artifacts/plan-065/`。
+
+| 能力 | Vue 轨（`AiCopilotPanel` / `ai-copilot.ts`） | 后端契约（`src/back/ai_copilot.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| AutoAI `aaid` ACS 消费口与按需惰性发现 | 右栏新增第五页签 `AI`（`.jade-right-tab-ai`），支持 `Ctrl+Shift+I`、左侧 Ribbon 图标（`.jade-ribbon-ai`）、视图菜单与 `Ctrl+Shift+P`「打开 AI 知识副驾驶」唤起；顶部展示 `AutoAI 已连接 · <model>` / `离线本地模式` 状态胶囊与手动刷新钮；冷启动绝不探测 `/api/ai_status` | `GET /api/ai_status` 纯读校验 `AUTO_JADE_AI_URL`（支持 `none`/`disabled` 显式关闭，默认 `http://127.0.0.1:17654`），严格限定回环地址后探测 `/v1/status` 与 `/v1/models`；`src/front/bricks/ai-copilot-ape-contrib.json` 声明最小权限 `document.read-snapshot` + `ai.complete`（禁止直写源） | 零 API Key 托管、冷启动零探测、非回环 URL 零出网拦截、全程零写盘 |
+| 1 跳邻域透明上下文与引用跳源 | 顶部提供「当前文档」/「`+1跳邻域`」显式切换与字符预算统计；`.jade-ai-context-sources` 与回答卡 `.jade-ai-answer-card` 展示可点击 `[1]` / `[2]` 来源徽章，点击直接调用 `OpenLink` 跳转至对应文档 | `POST /api/ai_assist` 纯只读经 `collect_documents_in_tree` + `fs.canonical` 工作区边界校验提取当前文档 `[1]` 与至多 4 篇 1 跳出链/反链邻域 `[2..5]`，按预算截断后返回完整 `context_sources` 清单 | 零 `.auto-jade/index.cache` 写盘，跳过越界/软链/非 UTF-8 文件 |
+| Canonical `aaid` 协议与离线本地确定性回退 | 快捷动作胶囊（`摘要`、`润色`、`行动项`、`推荐标签`）+ 问答输入框（`Enter` 发送、`Escape` 归还 `.cm-content` 焦点）；断连或禁用时清晰标注离线本地模式且全部动作继续可用 | `aaid` 可达时向 `POST <base>/v1/chat/completions` 发送标准 `CompletionRequest`（`messages[0].content[0] = {"type":"text","text":"..."}`，`stream: false`），兼容解析块数组与纯串 `content`；不可达/禁用/拦截时走纯本地确定性分析器覆盖 5 类动作 | 全程严格零磁盘写入，离线零外网请求 |
+| 行级 LCS Diff 审查、单步撤销应用与无损 FM 标签 | 凡返回 `proposed_text` 均以 LCS 行级 Diff 渲染 `.jade-ai-diff-card`（红删 `.jade-ai-diff-del` / 绿增 `.jade-ai-diff-add` + `基准 rev N`）；提供「应用到编辑区（单步撤销）」（CM6 `completeRange(..., true)` 隔离事务，一次 `Ctrl+Z` 完整还原）、「另存为新笔记」（PLAN-044 排他新建）、「复制」与「`+ 追加标签（无损 FM）`」（复用 PLAN-063 `/api/base_patch_prop` + `BaseSyncCleanTab`） | 复用 PLAN-044 `/api/write_source_versioned(..., "create")` 与 PLAN-063 `/api/base_patch_prop`（带 `expected_version`） | 绝不自动覆写正文或磁盘；修订漂移/只读态/脏标签均显式拒绝并告警 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端、本地 mock `aaid` 守护进程与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AI 副驾驶右栏面板留待后续批次评估；SSE 流式逐字输出与真实多模型链路切换留待后续扩展。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

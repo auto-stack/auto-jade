@@ -1,0 +1,1416 @@
+// back/ai_copilot.at — PLAN-065 Local-First AI Knowledge Copilot (`auto-ai.aaid/1`).
+//
+// Invariants (SD-01 §1.20 / SD-02 §13):
+//   1. Strictly ZERO disk writes across both `GET /api/ai_status` and `POST /api/ai_assist`.
+//      Never invokes `idx_load_and_sync` or writes `.auto-jade/index.cache`; scans workspace
+//      exclusively via `wsys.collect_documents_readonly` + canonical boundary check.
+//   2. Strict Loopback SSRF Guard (`ai_validate_loopback_url`):
+//      - `AUTO_JADE_AI_URL` == "none" | "disabled" (case-insensitive) -> disabled, zero network.
+//      - Empty/unset -> defaults to `http://127.0.0.1:17654`.
+//      - Any other value MUST match `http://127.0.0.1:<port>` or `http://localhost:<port>`
+//        (1..65535 pure digits, optional single trailing `/`, NO `@`, NO path/query/fragment,
+//        NO https/remote host). Invalid URLs are rejected with `rejected_url: true` and ZERO
+//        outbound network attempts.
+//   3. Canonical `auto-ai-daemon` (`aaid`) protocol:
+//      - Probes `GET <base>/v1/status` and `GET <base>/v1/models` on demand (never on cold start).
+//      - Sends canonical `CompletionRequest` JSON with `ContentBlock::Text` tagged
+//        `{"type":"text","text":"..."}` to `POST <base>/v1/chat/completions`.
+//      - Parses both `CompletionResponse.content` block array `[{"type":"text","text":"..."}]`
+//        and plain string `content` (real `auto-ai-daemon` Rust wire).
+//   4. Transparent 1-Hop Neighborhood Context & Deterministic Offline Fallback:
+//      - Always lists active doc as `[1]` and optional 1-hop outlink/backlink neighbors as `[2..5]`.
+//      - When `aaid` is disabled, rejected, or unreachable, executes pure local zero-network
+//        deterministic analysis for all 5 actions (`ask`, `summarize`, `polish`, `outline`,
+//        `suggest_tags`).
+
+use wsys
+use util
+use document_catalog: DocPage, collect_documents_in_tree, doc_ext_of, doc_stem_of, resolve_candidates
+
+fn ai_bool_str(b bool) str {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+fn ai_json_esc(s str) str {
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return r
+}
+
+fn ai_json_str(s str) str {
+    return "\"" + ai_json_esc(s) + "\""
+}
+
+fn ai_json_str_arr(items List<str>) str {
+    var out str = "["
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if i > 0 {
+            out = out + ","
+        }
+        out = out + ai_json_str(it)
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn ai_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn ai_list_contains(items List<str>, target str) bool {
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if it == target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn ai_list_contains_ci(items List<str>, target str) bool {
+    var tl str = target.lower()
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if it.lower() == tl {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn ai_list_push_unique(items List<str>, val str) List<str> {
+    var v str = val.trim()
+    if v != "" && !ai_list_contains(items, v) {
+        items.push(v)
+    }
+    return items
+}
+
+fn ai_list_push_unique_ci(items List<str>, val str) List<str> {
+    var v str = val.trim()
+    if v != "" && !ai_list_contains_ci(items, v) {
+        items.push(v)
+    }
+    return items
+}
+
+fn ai_is_digit(ch str) bool {
+    if ch == "0" { return true }
+    if ch == "1" { return true }
+    if ch == "2" { return true }
+    if ch == "3" { return true }
+    if ch == "4" { return true }
+    if ch == "5" { return true }
+    if ch == "6" { return true }
+    if ch == "7" { return true }
+    if ch == "8" { return true }
+    if ch == "9" { return true }
+    return false
+}
+
+/// Strict Loopback SSRF Guard for `AUTO_JADE_AI_URL`.
+/// Returns 4-element List<str>: [state("valid"|"disabled"|"rejected"), normalized_url, reason, raw_cfg]
+pub fn ai_validate_loopback_url() List<str> {
+    var out List<str> = []
+    var raw str = Env.get("AUTO_JADE_AI_URL").trim()
+    if raw == "" {
+        out.push("valid")
+        out.push("http://127.0.0.1:17654")
+        out.push("")
+        out.push("")
+        return out
+    }
+    var low str = raw.lower()
+    if low == "none" || low == "disabled" {
+        out.push("disabled")
+        out.push("")
+        out.push("AI 副驾驶已通过 AUTO_JADE_AI_URL=" + raw + " 显式禁用（零出网），当前运行于离线本地辅助模式")
+        out.push(raw)
+        return out
+    }
+    // Reject credentials, query, fragment, whitespace, backslashes immediately.
+    if raw.contains("@") || raw.contains("?") || raw.contains("#") || raw.contains(" ") || raw.contains("\t") || raw.contains("\n") || raw.contains("\r") || raw.contains("\\") {
+        out.push("rejected")
+        out.push("")
+        out.push("已拦截非法或含凭据/路径片段的 AUTO_JADE_AI_URL（仅允许 http://127.0.0.1:<port> 或 http://localhost:<port>），零出网请求")
+        out.push(raw)
+        return out
+    }
+    // Allow at most ONE optional trailing '/'.
+    var cleaned str = raw
+    if cleaned.ends_with("/") {
+        cleaned = cleaned.slice(0, cleaned.len() - 1)
+    }
+    var clow str = cleaned.lower()
+    var host str = ""
+    var port_str str = ""
+    if clow.starts_with("http://127.0.0.1:") {
+        host = "127.0.0.1"
+        port_str = cleaned.slice(17, cleaned.len())
+    } else if clow.starts_with("http://localhost:") {
+        host = "localhost"
+        port_str = cleaned.slice(17, cleaned.len())
+    } else {
+        out.push("rejected")
+        out.push("")
+        out.push("已拦截非回环 AUTO_JADE_AI_URL（仅允许 http://127.0.0.1:<port> 或 http://localhost:<port>），零出网请求")
+        out.push(raw)
+        return out
+    }
+    if port_str == "" || port_str.len() > 5 || port_str.starts_with("0") {
+        out.push("rejected")
+        out.push("")
+        out.push("已拦截非法端口的 AUTO_JADE_AI_URL（端口须为 1..65535 纯数字且无路径），零出网请求")
+        out.push(raw)
+        return out
+    }
+    var i int = 0
+    while i < port_str.len() {
+        var ch str = port_str.slice(i, i + 1)
+        if !ai_is_digit(ch) {
+            out.push("rejected")
+            out.push("")
+            out.push("已拦截含非数字端口或附加路径的 AUTO_JADE_AI_URL，零出网请求")
+            out.push(raw)
+            return out
+        }
+        i = i + 1
+    }
+    var port_num int = util.parse_int(port_str)
+    if port_num < 1 || port_num > 65535 {
+        out.push("rejected")
+        out.push("")
+        out.push("已拦截越界端口的 AUTO_JADE_AI_URL（须在 1..65535 范围内），零出网请求")
+        out.push(raw)
+        return out
+    }
+    out.push("valid")
+    out.push("http://" + host + ":" + port_str)
+    out.push("")
+    out.push(raw)
+    return out
+}
+
+fn ai_json_str_field(raw str, key str, fallback str) str {
+    var r0 str = raw
+    var k0 str = key
+    var fb str = fallback
+    var val str = ""
+    try {
+        var frag str = json.get(r0, k0)
+        if frag != "" && frag != "null" {
+            var parsed = json.parse(frag)
+            val = json.as_string(parsed)
+        }
+    } catch (e) {
+        val = ""
+    }
+    if val == "" {
+        return fb
+    }
+    return val
+}
+
+/// Tokio-safe HTTP GET helper with fallback when running inside axum async runtime.
+/// First tries `http.get(url)` (standard GET); if caught (e.g. nested-runtime panic in sync-in-async),
+/// falls back to `http.post_json` probe only when `post_fallback_url` is non-empty.
+fn ai_http_get_text(url str) str {
+    var body str = ""
+    try {
+        body = http.get(url).body()
+    } catch (e) {
+        body = ""
+    }
+    return body
+}
+
+fn ai_http_post_json(url str, payload str) str {
+    var body str = ""
+    try {
+        body = http.post_json(url, payload)
+    } catch (e) {
+        body = ""
+    }
+    return body
+}
+
+/// Extract model IDs from `GET /v1/models` JSON response.
+/// Supports both `{"models":[{"provider":"...","model":"id"}, ...]}` and `{"models":["id1", ...]}`.
+fn ai_parse_models_list(raw str) List<str> {
+    var out List<str> = []
+    var t str = raw.trim()
+    if t == "" {
+        return out
+    }
+    var arr_frag str = ""
+    try {
+        arr_frag = json.get(t, "models")
+    } catch (e) {
+        arr_frag = ""
+    }
+    if arr_frag == "" || !arr_frag.starts_with("[") {
+        return out
+    }
+    var parsed = json.parse(arr_frag)
+    var n int = json.len(parsed)
+    var i int = 0
+    while i < n && i < 64 {
+        var elem = json.get_at(parsed, i)
+        var as_s str = ""
+        try {
+            as_s = json.as_string(elem)
+        } catch (e) {
+            as_s = ""
+        }
+        if as_s != "" {
+            out = ai_list_push_unique(out, as_s)
+        } else {
+            var mid str = ""
+            try {
+                var mf = json.get(elem, "model")
+                mid = json.as_string(mf)
+            } catch (e) {
+                mid = ""
+            }
+            if mid == "" {
+                try {
+                    var idf = json.get(elem, "id")
+                    mid = json.as_string(idf)
+                } catch (e) {
+                    mid = ""
+                }
+            }
+            if mid != "" {
+                out = ai_list_push_unique(out, mid)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// Parse text reply from canonical `aaid` CompletionResponse.
+/// Supports BOTH:
+///   - `{"content":[{"type":"text","text":"..."}]}` (Anthropic / ContentBlock array)
+///   - `{"content":"..."}` (auto-ai-daemon Rust CompletionResponse string)
+fn ai_parse_completion_text(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    var cfrag str = ""
+    try {
+        cfrag = json.get(t, "content")
+    } catch (e) {
+        cfrag = ""
+    }
+    if cfrag == "" || cfrag == "null" {
+        return ""
+    }
+    var cf_trim str = cfrag.trim()
+    if cf_trim.starts_with("[") {
+        var arr = json.parse(cf_trim)
+        var n int = json.len(arr)
+        var acc str = ""
+        var i int = 0
+        while i < n {
+            var blk = json.get_at(arr, i)
+            var btype str = ""
+            var btext str = ""
+            try {
+                btype = json.as_string(json.get(blk, "type"))
+            } catch (e) {
+                btype = ""
+            }
+            if btype == "" || btype == "text" {
+                try {
+                    btext = json.as_string(json.get(blk, "text"))
+                } catch (e) {
+                    btext = ""
+                }
+                if btext != "" {
+                    acc = acc + btext
+                }
+            }
+            i = i + 1
+        }
+        return acc
+    }
+    var s str = ""
+    try {
+        s = json.as_string(json.parse(cf_trim))
+    } catch (e) {
+        s = ""
+    }
+    return s
+}
+
+/// Probe `aaid` status & models.
+/// Returns [avail("1"|"0"), default_model, models_json, reason].
+fn ai_probe_daemon(base_url str) List<str> {
+    var out List<str> = []
+    var status_raw str = ai_http_get_text(base_url + "/v1/status")
+    // Note: if sync `http.get` failed inside async runtime, fallback probe via Tokio-safe post_json
+    if status_raw == "" {
+        status_raw = ai_http_post_json(base_url + "/v1/status", "{}")
+    }
+    var st_trim str = status_raw.trim()
+    var reachable bool = false
+    var def_model str = ""
+    if st_trim.starts_with("{") {
+        var st_val str = ai_json_str_field(st_trim, "status", "")
+        var cur_m str = ai_json_str_field(st_trim, "current_model", "")
+        var dm str = ai_json_str_field(st_trim, "default_model", "")
+        var ok_frag str = ""
+        try {
+            ok_frag = json.get(st_trim, "ok")
+        } catch (e) {
+            ok_frag = ""
+        }
+        if st_val == "running" || st_val == "ok" || ok_frag == "true" || cur_m != "" || dm != "" {
+            reachable = true
+            def_model = cur_m
+            if def_model == "" {
+                def_model = dm
+            }
+        }
+    }
+    if !reachable {
+        out.push("0")
+        out.push("")
+        out.push("[]")
+        out.push("未检测到运行中的本地 AutoAI 守护进程（" + base_url + "），已自动启用离线本地辅助模式")
+        return out
+    }
+    var models_raw str = ai_http_get_text(base_url + "/v1/models")
+    if models_raw == "" {
+        models_raw = ai_http_post_json(base_url + "/v1/models", "{}")
+    }
+    var models List<str> = ai_parse_models_list(models_raw)
+    if def_model == "" && models.len() > 0 {
+        var m0 str = models[0]
+        def_model = m0
+    }
+    if def_model != "" && !ai_list_contains(models, def_model) {
+        models.push(def_model)
+    }
+    if def_model == "" {
+        def_model = "tier:mid"
+    }
+    out.push("1")
+    out.push(def_model)
+    out.push(ai_json_str_arr(models))
+    out.push("")
+    return out
+}
+
+/// GET /api/ai_status — pure read-only capability probe (zero disk writes, never called on cold start).
+pub fn ai_status_impl() str {
+    var cfg List<str> = ai_validate_loopback_url()
+    var state str = cfg[0]
+    var base_url str = cfg[1]
+    var reason str = cfg[2]
+    if state == "disabled" {
+        return "{\"ok\":true,\"capability\":\"ai\",\"protocol\":\"auto-ai.aaid/1\",\"available\":false,\"disabled\":true,\"rejected_url\":false,\"offline_fallback\":true,\"provider_url\":\"\",\"default_model\":\"\",\"models\":[],\"reason\":" + ai_json_str(reason) + "}"
+    }
+    if state == "rejected" {
+        return "{\"ok\":true,\"capability\":\"ai\",\"protocol\":\"auto-ai.aaid/1\",\"available\":false,\"disabled\":false,\"rejected_url\":true,\"offline_fallback\":true,\"provider_url\":\"\",\"default_model\":\"\",\"models\":[],\"reason\":" + ai_json_str(reason) + "}"
+    }
+    var probe List<str> = ai_probe_daemon(base_url)
+    var avail bool = (probe[0] == "1")
+    var def_model str = probe[1]
+    var models_json str = probe[2]
+    var probe_reason str = probe[3]
+    return "{\"ok\":true,\"capability\":\"ai\",\"protocol\":\"auto-ai.aaid/1\",\"available\":" + ai_bool_str(avail) + ",\"disabled\":false,\"rejected_url\":false,\"offline_fallback\":true,\"provider_url\":" + ai_json_str(base_url) + ",\"default_model\":" + ai_json_str(def_model) + ",\"models\":" + models_json + ",\"reason\":" + ai_json_str(probe_reason) + "}"
+}
+
+// ============================================================================
+// Pure Read-Only Document & 1-Hop Neighborhood Extraction (ZERO disk writes)
+// ============================================================================
+
+fn ai_strip_bom(s str) str {
+    if s.starts_with("\uFEFF") {
+        var p = util.split_once(s, "\uFEFF")
+        if p.len() == 2 {
+            return p[1]
+        }
+    }
+    return s
+}
+
+/// Split optional YAML frontmatter from body. Returns [fm_inner, body].
+fn ai_split_fm_body(raw str) List<str> {
+    var out List<str> = []
+    var rest str = ai_strip_bom(raw)
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        var p = util.split_once(rest, "---\r\n")
+        if p.len() == 2 { after = p[1] }
+    } else if rest.starts_with("---\n") {
+        var p2 = util.split_once(rest, "---\n")
+        if p2.len() == 2 { after = p2[1] }
+    } else {
+        out.push("")
+        out.push(rest)
+        return out
+    }
+    var m1 = util.split_once(after, "\n---\n")
+    var m2 = util.split_once(after, "\n---\r\n")
+    if m1.len() == 2 && m2.len() == 2 {
+        var b1 str = m1[0]
+        var b2 str = m2[0]
+        if b1.len() <= b2.len() {
+            out.push(b1)
+            out.push(m1[1])
+            return out
+        }
+        out.push(b2)
+        out.push(m2[1])
+        return out
+    }
+    if m1.len() == 2 {
+        out.push(m1[0])
+        out.push(m1[1])
+        return out
+    }
+    if m2.len() == 2 {
+        out.push(m2[0])
+        out.push(m2[1])
+        return out
+    }
+    out.push("")
+    out.push(rest)
+    return out
+}
+
+fn ai_unquote_yaml(raw str) str {
+    var t str = raw.trim()
+    if t.len() >= 2 {
+        if (t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("'") && t.ends_with("'")) {
+            return t.slice(1, t.len() - 1).trim()
+        }
+    }
+    return t
+}
+
+fn ai_extract_fm_title(fm str) str {
+    if fm == "" { return "" }
+    var lines List<str> = fm.replace("\r\n", "\n").split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i].trim()
+        if ln.starts_with("title:") {
+            return ai_unquote_yaml(ln.slice(6, ln.len()))
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn ai_extract_fm_list(fm str, key str) List<str> {
+    var out List<str> = []
+    if fm == "" { return out }
+    var prefix str = key + ":"
+    var lines List<str> = fm.replace("\r\n", "\n").split("\n")
+    var i int = 0
+    var in_block bool = false
+    while i < lines.len() {
+        var raw_ln str = lines[i]
+        var ln str = raw_ln.trim()
+        if in_block {
+            if ln.starts_with("- ") {
+                var item str = ai_unquote_yaml(ln.slice(2, ln.len()))
+                if item.starts_with("#") {
+                    item = item.slice(1, item.len()).trim()
+                }
+                out = ai_list_push_unique_ci(out, item)
+                i = i + 1
+            } else if ln == "" || ln.starts_with("#") {
+                i = i + 1
+            } else {
+                in_block = false
+            }
+        }
+        if !in_block && i < lines.len() {
+            var ln2 str = lines[i].trim()
+            if ln2.starts_with(prefix) {
+                var rhs str = ln2.slice(prefix.len(), ln2.len()).trim()
+                if rhs == "" {
+                    in_block = true
+                } else {
+                    if rhs.starts_with("[") && rhs.ends_with("]") {
+                        rhs = rhs.slice(1, rhs.len() - 1)
+                    }
+                    var parts List<str> = rhs.split(",")
+                    var j int = 0
+                    while j < parts.len() {
+                        var pv str = ai_unquote_yaml(parts[j])
+                        if pv.starts_with("#") {
+                            pv = pv.slice(1, pv.len()).trim()
+                        }
+                        out = ai_list_push_unique_ci(out, pv)
+                        j = j + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+    return out
+}
+
+fn ai_doc_title_of(path str, raw str) str {
+    var parts List<str> = ai_split_fm_body(raw)
+    var fm str = parts[0]
+    var body str = parts[1]
+    var ft str = ai_extract_fm_title(fm)
+    if ft != "" {
+        return ft
+    }
+    var lines List<str> = body.replace("\r\n", "\n").split("\n")
+    var i int = 0
+    while i < lines.len() && i < 20 {
+        var ln str = lines[i].trim()
+        if ln.starts_with("# ") {
+            var h str = ln.slice(2, ln.len()).trim()
+            if h != "" { return h }
+        }
+        i = i + 1
+    }
+    if path != "" {
+        return doc_stem_of(path)
+    }
+    return "未命名文档"
+}
+
+/// Extract clean `[[target]]` link targets from body text (stripping `#anchor` and `|alias`).
+fn ai_extract_wikilinks(body str) List<str> {
+    var out List<str> = []
+    var segs List<str> = body.split("[[")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        var p = util.split_once(seg, "]]")
+        if p.len() == 2 {
+            var inner str = p[0].trim()
+            if inner != "" && !inner.contains("\n") && !inner.contains("\r") {
+                var p_alias = util.split_once(inner, "|")
+                var before_alias str = p_alias[0].trim()
+                var p_anc = util.split_once(before_alias, "#")
+                var target str = p_anc[0].trim()
+                if target != "" {
+                    out = ai_list_push_unique(out, target)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// Canonical workspace boundary check for read-only neighbor loading.
+fn ai_read_verified_doc(rel str, ws_canon str) str {
+    var norm str = rel.replace("\\", "/").trim()
+    if norm == "" || norm.starts_with("/") || norm.contains("..") {
+        return ""
+    }
+    if doc_ext_of(norm) == "" {
+        return ""
+    }
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) || File.is_dir(full) {
+        return ""
+    }
+    var fcanon str = ai_slash_norm(fs.canonical(full))
+    if ws_canon == "" || fcanon == "" {
+        return ""
+    }
+    if fcanon != ws_canon + "/" + norm {
+        return ""
+    }
+    var text str = File.read_text(full)
+    return text
+}
+
+/// Safe line-based truncation to <= max_chars (never splits multi-byte CJK codepoints).
+fn ai_truncate_lines(text str, max_chars int) str {
+    if text.len() <= max_chars {
+        return text
+    }
+    var lines List<str> = text.replace("\r\n", "\n").split("\n")
+    var acc str = ""
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        var next_len int = acc.len() + ln.len() + 1
+        if next_len > max_chars && acc != "" {
+            return acc
+        }
+        if acc != "" {
+            acc = acc + "\n"
+        }
+        acc = acc + ln
+        if acc.len() >= max_chars {
+            return acc
+        }
+        i = i + 1
+    }
+    return acc
+}
+
+// ============================================================================
+// Deterministic Offline Local Analyzer (ZERO network, ZERO disk writes)
+// ============================================================================
+
+fn ai_offline_summarize(active_title str, source_text str, neighbor_titles List<str>) List<str> {
+    var parts List<str> = ai_split_fm_body(source_text)
+    var body str = parts[1].replace("\r\n", "\n")
+    var lines List<str> = body.split("\n")
+    var headings List<str> = []
+    var bullets List<str> = []
+    var in_code bool = false
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i].trim()
+        if ln.starts_with("```") {
+            in_code = !in_code
+            i = i + 1
+        } else {
+            if !in_code && ln != "" {
+                if ln.starts_with("#") {
+                    var h str = ln
+                    while h.starts_with("#") {
+                        h = h.slice(1, h.len())
+                    }
+                    h = h.trim()
+                    if h != "" && headings.len() < 6 {
+                        headings.push(h)
+                    }
+                } else if !ln.starts_with("---") && !ln.starts_with(">") && bullets.len() < 5 {
+                    var clean str = ln
+                    if clean.starts_with("- [ ] ") { clean = clean.slice(6, clean.len()).trim() }
+                    else if clean.starts_with("- [x] ") { clean = clean.slice(6, clean.len()).trim() }
+                    else if clean.starts_with("- ") { clean = clean.slice(2, clean.len()).trim() }
+                    else if clean.starts_with("* ") { clean = clean.slice(2, clean.len()).trim() }
+                    if clean != "" {
+                        bullets.push(clean)
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+    var summary str = "基于 [1] 《" + active_title + "》的离线结构化摘要："
+    if headings.len() > 0 {
+        summary = summary + "\n\n**核心章节**："
+        var hi int = 0
+        while hi < headings.len() {
+            var hd str = headings[hi]
+            summary = summary + "\n- " + hd
+            hi = hi + 1
+        }
+    }
+    if bullets.len() > 0 {
+        summary = summary + "\n\n**关键要点**："
+        var bi int = 0
+        while bi < bullets.len() {
+            var bl str = bullets[bi]
+            summary = summary + "\n- " + bl + " [1]"
+            bi = bi + 1
+        }
+    } else {
+        summary = summary + "\n\n- 当前文档正文较短，尚未包含可提炼的段落要点 [1]。"
+    }
+    if neighbor_titles.len() > 0 {
+        summary = summary + "\n\n**已纳入的 1 跳关联邻域**："
+        var ni int = 0
+        while ni < neighbor_titles.len() {
+            var nt str = neighbor_titles[ni]
+            var idx int = ni + 2
+            summary = summary + "\n- [" + idx.str() + "] " + nt
+            ni = ni + 1
+        }
+    }
+    var proposed str = "\n\n## AI 摘要\n\n" + summary + "\n"
+    var res List<str> = []
+    res.push(summary)
+    res.push(proposed)
+    return res
+}
+
+fn ai_trim_right_spaces(line str) str {
+    var r str = line
+    while r.ends_with(" ") || r.ends_with("\t") {
+        r = r.slice(0, r.len() - 1)
+    }
+    return r
+}
+
+fn ai_offline_polish(target_text str) str {
+    var has_crlf bool = target_text.contains("\r\n")
+    var eol str = "\n"
+    if has_crlf {
+        eol = "\r\n"
+    }
+    var norm str = target_text.replace("\r\n", "\n")
+    var lines List<str> = norm.split("\n")
+    var out_lines List<str> = []
+    var in_code bool = false
+    var in_fm bool = false
+    var blank_run int = 0
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        if i == 0 && ln == "---" {
+            in_fm = true
+            out_lines.push(ln)
+            i = i + 1
+        } else if in_fm {
+            out_lines.push(ln)
+            if ln == "---" {
+                in_fm = false
+            }
+            i = i + 1
+        } else {
+            var trimmed str = ln.trim()
+            if trimmed.starts_with("```") {
+                in_code = !in_code
+                out_lines.push(ai_trim_right_spaces(ln))
+                blank_run = 0
+                i = i + 1
+            } else if in_code {
+                out_lines.push(ln)
+                blank_run = 0
+                i = i + 1
+            } else {
+                var clean str = ai_trim_right_spaces(ln)
+                if clean == "" {
+                    blank_run = blank_run + 1
+                    if blank_run <= 1 {
+                        out_lines.push("")
+                    }
+                } else {
+                    blank_run = 0
+                    // Normalize `* ` or `+ ` unordered bullet to `- `
+                    if clean.starts_with("* ") {
+                        clean = "- " + clean.slice(2, clean.len())
+                    } else if clean.starts_with("+ ") {
+                        clean = "- " + clean.slice(2, clean.len())
+                    }
+                    // Normalize missing space after `#` heading markers (e.g. `##标题` -> `## 标题`)
+                    if clean.starts_with("#") {
+                        var hcnt int = 0
+                        while hcnt < clean.len() && hcnt < 6 && clean.slice(hcnt, hcnt + 1) == "#" {
+                            hcnt = hcnt + 1
+                        }
+                        if hcnt > 0 && hcnt < clean.len() {
+                            var after_h str = clean.slice(hcnt, clean.len())
+                            if !after_h.starts_with(" ") && !after_h.starts_with("#") {
+                                clean = clean.slice(0, hcnt) + " " + after_h
+                            }
+                        }
+                    }
+                    out_lines.push(clean)
+                }
+                i = i + 1
+            }
+        }
+    }
+    var joined str = ""
+    var j int = 0
+    while j < out_lines.len() {
+        var ol str = out_lines[j]
+        if j > 0 {
+            joined = joined + eol
+        }
+        joined = joined + ol
+        j = j + 1
+    }
+    return joined
+}
+
+fn ai_offline_outline(active_title str, source_text str) List<str> {
+    var parts List<str> = ai_split_fm_body(source_text)
+    var body str = parts[1].replace("\r\n", "\n")
+    var lines List<str> = body.split("\n")
+    var tasks List<str> = []
+    var in_code bool = false
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i].trim()
+        if ln.starts_with("```") {
+            in_code = !in_code
+            i = i + 1
+        } else {
+            if !in_code && ln != "" {
+                var low str = ln.lower()
+                if ln.starts_with("- [ ] ") {
+                    tasks = ai_list_push_unique(tasks, ln)
+                } else if low.contains("todo") || low.contains("fixme") || ln.contains("待办") || ln.contains("计划") || ln.contains("需要") || ln.contains("后续") {
+                    var cleaned str = ln
+                    if cleaned.starts_with("- ") || cleaned.starts_with("* ") {
+                        cleaned = cleaned.slice(2, cleaned.len()).trim()
+                    }
+                    tasks = ai_list_push_unique(tasks, "- [ ] " + cleaned)
+                }
+            }
+            i = i + 1
+        }
+    }
+    if tasks.len() == 0 {
+        var k int = 0
+        while k < lines.len() && tasks.len() < 6 {
+            var ln2 str = lines[k].trim()
+            if ln2.starts_with("## ") || ln2.starts_with("### ") {
+                var h str = ln2
+                while h.starts_with("#") { h = h.slice(1, h.len()) }
+                h = h.trim()
+                if h != "" {
+                    tasks = ai_list_push_unique(tasks, "- [ ] 跟进章节「" + h + "」的落地与验收")
+                }
+            }
+            k = k + 1
+        }
+    }
+    if tasks.len() == 0 {
+        tasks.push("- [ ] 补充《" + active_title + "》的下一步行动项与里程碑")
+    }
+    var acc str = ""
+    var t int = 0
+    while t < tasks.len() && t < 10 {
+        var tk str = tasks[t]
+        if t > 0 { acc = acc + "\n" }
+        acc = acc + tk
+        t = t + 1
+    }
+    var answer str = "从 [1] 《" + active_title + "》提炼的行动项：\n\n" + acc
+    var proposed str = "\n\n## 行动项\n\n" + acc + "\n"
+    var res List<str> = []
+    res.push(answer)
+    res.push(proposed)
+    return res
+}
+
+fn ai_offline_suggest_tags(source_text str, existing_fm_tags List<str>, ws_tags List<str>) List<str> {
+    var out List<str> = []
+    var low_src str = source_text.lower()
+    // 1. Match existing workspace tags appearing in this document (prefer workspace vocabulary)
+    var i int = 0
+    while i < ws_tags.len() && out.len() < 6 {
+        var wt str = ws_tags[i].trim()
+        if wt != "" && !ai_list_contains_ci(existing_fm_tags, wt) {
+            if low_src.contains(wt.lower()) {
+                out = ai_list_push_unique_ci(out, wt)
+            }
+        }
+        i = i + 1
+    }
+    // 2. Match curated domain keywords actually present in text
+    var cands List<str> = [
+        "架构", "设计", "计划", "总结", "会议", "知识库", "笔记", "指南",
+        "规范", "测试", "研发", "产品", "复盘", "模板", "图谱", "数据库",
+        "AI", "Rust", "Vue", "TypeScript", "Markdown", "AutoDown", "PKM", "RFC"
+    ]
+    var c int = 0
+    while c < cands.len() && out.len() < 6 {
+        var kw str = cands[c]
+        if !ai_list_contains_ci(existing_fm_tags, kw) {
+            if low_src.contains(kw.lower()) {
+                out = ai_list_push_unique_ci(out, kw)
+            }
+        }
+        c = c + 1
+    }
+    // 3. Fallback from heading / stem keywords if fewer than 2 tags matched
+    if out.len() < 2 {
+        var fallbacks List<str> = ["笔记", "知识库", "待整理"]
+        var f int = 0
+        while f < fallbacks.len() && out.len() < 3 {
+            var fb str = fallbacks[f]
+            if !ai_list_contains_ci(existing_fm_tags, fb) {
+                out = ai_list_push_unique_ci(out, fb)
+            }
+            f = f + 1
+        }
+    }
+    return out
+}
+
+/// Tokenize a question into searchable lowercase terms (ASCII words + CJK segments).
+fn ai_question_terms(q str) List<str> {
+    var out List<str> = []
+    var cleaned str = q.trim()
+    cleaned = cleaned.replace("？", " ").replace("?", " ").replace("，", " ").replace(",", " ")
+    cleaned = cleaned.replace("。", " ").replace(".", " ").replace("、", " ").replace("：", " ")
+    cleaned = cleaned.replace(":", " ").replace("（", " ").replace("）", " ").replace("(", " ").replace(")", " ")
+    cleaned = cleaned.replace("的", " ").replace("了", " ").replace("吗", " ").replace("是", " ").replace("什么", " ").replace("哪些", " ").replace("如何", " ").replace("怎么", " ")
+    var parts List<str> = cleaned.split(" ")
+    var i int = 0
+    while i < parts.len() {
+        var p str = parts[i].trim()
+        if p.len() >= 2 {
+            out = ai_list_push_unique_ci(out, p)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn ai_offline_ask(question str, src_titles List<str>, src_bodies List<str>) str {
+    var terms List<str> = ai_question_terms(question)
+    var hits List<str> = []
+    var s int = 0
+    while s < src_bodies.len() && hits.len() < 6 {
+        var body str = src_bodies[s].replace("\r\n", "\n")
+        var idx int = s + 1
+        var lines List<str> = body.split("\n")
+        var best_line str = ""
+        var best_score int = 0
+        var i int = 0
+        while i < lines.len() {
+            var ln str = lines[i].trim()
+            if ln != "" && !ln.starts_with("---") && !ln.starts_with("```") {
+                var llow str = ln.lower()
+                var sc int = 0
+                var t int = 0
+                while t < terms.len() {
+                    var tm str = terms[t].lower()
+                    if tm != "" && llow.contains(tm) {
+                        sc = sc + 2
+                    }
+                    t = t + 1
+                }
+                if sc > best_score {
+                    best_score = sc
+                    best_line = ln
+                }
+            }
+            i = i + 1
+        }
+        if best_score > 0 && best_line != "" {
+            hits.push("- [" + idx.str() + "] " + best_line)
+        }
+        s = s + 1
+    }
+    if hits.len() == 0 {
+        // Fallback: return top representative lines from active doc + first neighbor
+        var s2 int = 0
+        while s2 < src_bodies.len() && hits.len() < 3 {
+            var body2 str = src_bodies[s2].replace("\r\n", "\n")
+            var idx2 int = s2 + 1
+            var title2 str = src_titles[s2]
+            var lines2 List<str> = body2.split("\n")
+            var first_ln str = ""
+            var li int = 0
+            while li < lines2.len() && first_ln == "" {
+                var ln2 str = lines2[li].trim()
+                if ln2 != "" && !ln2.starts_with("---") && !ln2.starts_with("```") && !ln2.starts_with("#") {
+                    first_ln = ln2
+                }
+                li = li + 1
+            }
+            if first_ln != "" {
+                hits.push("- [" + idx2.str() + "] 《" + title2 + "》：" + first_ln)
+            } else {
+                hits.push("- [" + idx2.str() + "] 《" + title2 + "》已纳入上下文。")
+            }
+            s2 = s2 + 1
+        }
+    }
+    var out str = "离线本地检索回答（基于当前透明上下文，零出网）：\n\n"
+    var h int = 0
+    while h < hits.len() {
+        var hl str = hits[h]
+        if h > 0 { out = out + "\n" }
+        out = out + hl
+        h = h + 1
+    }
+    return out
+}
+
+/// Extract clean tag list from LLM text reply (comma / newline / hash separated).
+fn ai_parse_suggested_tags_from_reply(reply_txt str, existing_fm_tags List<str>) List<str> {
+    var out List<str> = []
+    var norm str = reply_txt.replace("\r\n", "\n").replace("，", ",").replace("、", ",").replace(";", ",")
+    var lines List<str> = norm.split("\n")
+    var i int = 0
+    while i < lines.len() && out.len() < 8 {
+        var ln str = lines[i].trim()
+        if ln.starts_with("- ") || ln.starts_with("* ") {
+            ln = ln.slice(2, ln.len()).trim()
+        }
+        var parts List<str> = ln.split(",")
+        var j int = 0
+        while j < parts.len() && out.len() < 8 {
+            var tok str = parts[j].trim()
+            if tok.starts_with("#") {
+                tok = tok.slice(1, tok.len()).trim()
+            }
+            tok = ai_unquote_yaml(tok)
+            if tok != "" && tok.len() <= 32 && !tok.contains(" ") && !tok.contains(":") && !ai_list_contains_ci(existing_fm_tags, tok) {
+                out = ai_list_push_unique_ci(out, tok)
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// POST /api/ai_assist — transparent 1-hop context + canonical `aaid` completion + offline fallback.
+/// STRICTLY ZERO DISK WRITES.
+pub fn ai_assist_impl(action str, doc_path str, doc_rev int, source_text str, selection_text str, question str, include_neighbors bool, model str, max_context_chars int) str {
+    var act str = action.trim().lower()
+    if act != "ask" && act != "summarize" && act != "polish" && act != "outline" && act != "suggest_tags" {
+        act = "ask"
+    }
+    var dp str = doc_path.trim().replace("\\", "/")
+    var src str = source_text
+    var sel str = selection_text
+    var q str = question.trim()
+    var budget int = max_context_chars
+    if budget <= 0 {
+        budget = 6000
+    }
+    if budget < 500 {
+        budget = 500
+    }
+    if budget > 16000 {
+        budget = 16000
+    }
+
+    // 1. Parse active doc metadata & build transparent context_sources[0]
+    var active_parts List<str> = ai_split_fm_body(src)
+    var active_fm str = active_parts[0]
+    var active_body str = active_parts[1]
+    var active_title str = ai_doc_title_of(dp, src)
+    var active_fm_tags List<str> = ai_extract_fm_list(active_fm, "tags")
+    var active_aliases List<str> = ai_extract_fm_list(active_fm, "aliases")
+    var active_budget int = budget
+    if include_neighbors {
+        active_budget = (budget * 6) / 10
+        if active_budget < 400 { active_budget = 400 }
+    }
+    var active_excerpt str = ai_truncate_lines(active_body, active_budget)
+
+    var ctx_paths List<str> = []
+    var ctx_titles List<str> = []
+    var ctx_roles List<str> = []
+    var ctx_chars List<int> = []
+    var ctx_bodies List<str> = []
+    ctx_paths.push(dp)
+    ctx_titles.push(active_title)
+    ctx_roles.push("active")
+    ctx_chars.push(active_excerpt.len())
+    ctx_bodies.push(active_excerpt)
+
+    var neighbor_titles List<str> = []
+    var ws_tags List<str> = []
+
+    // 2. Pure read-only 1-hop neighborhood & workspace tag scan (ZERO disk writes)
+    var ws_root str = wsys.root_dir()
+    var can_scan_ws bool = !wsys.is_standalone_env() && ws_root != "" && (include_neighbors || act == "suggest_tags")
+    if can_scan_ws {
+        var ws_canon str = ai_slash_norm(fs.canonical(ws_root))
+        var docs List<DocPage> = collect_documents_in_tree(fs.tree(ws_root, 8))
+        var rels List<str> = []
+        var stems List<str> = []
+        var aliases_all List<List<str>> = []
+        var raw_texts List<str> = []
+        var body_texts List<str> = []
+        var titles_all List<str> = []
+
+        var di int = 0
+        while di < docs.len() && di < 120 {
+            var d = docs[di]
+            var drel str = d.rel
+            var dstem str = d.stem
+            var rtext str = ""
+            if drel == dp && src != "" {
+                rtext = src
+            } else {
+                rtext = ai_read_verified_doc(drel, ws_canon)
+            }
+            var sp List<str> = ai_split_fm_body(rtext)
+            var dfm str = sp[0]
+            var dbody str = sp[1]
+            var dals List<str> = ai_extract_fm_list(dfm, "aliases")
+            var dtags List<str> = ai_extract_fm_list(dfm, "tags")
+            var ti int = 0
+            while ti < dtags.len() {
+                var tg str = dtags[ti]
+                ws_tags = ai_list_push_unique_ci(ws_tags, tg)
+                ti = ti + 1
+            }
+            rels.push(drel)
+            stems.push(dstem)
+            aliases_all.push(dals)
+            raw_texts.push(rtext)
+            body_texts.push(dbody)
+            titles_all.push(ai_doc_title_of(drel, rtext))
+            di = di + 1
+        }
+
+        if include_neighbors && rels.len() > 0 {
+            var neighbor_rels List<str> = []
+            // 2a. Outgoing 1-hop links from active doc's source_text
+            var out_links List<str> = ai_extract_wikilinks(active_body)
+            var oi int = 0
+            while oi < out_links.len() && neighbor_rels.len() < 4 {
+                var target str = out_links[oi]
+                var cands List<str> = resolve_candidates(stems, aliases_all, rels, target)
+                if cands.len() == 1 {
+                    var crel str = cands[0]
+                    if crel != dp {
+                        neighbor_rels = ai_list_push_unique(neighbor_rels, crel)
+                    }
+                }
+                oi = oi + 1
+            }
+            // 2b. Incoming 1-hop backlinks to active doc
+            var active_stem str = doc_stem_of(dp)
+            var bi int = 0
+            while bi < rels.len() && neighbor_rels.len() < 4 {
+                var brel str = rels[bi]
+                if brel != dp && !ai_list_contains(neighbor_rels, brel) {
+                    var bbody str = body_texts[bi]
+                    var blinks List<str> = ai_extract_wikilinks(bbody)
+                    var hit bool = false
+                    var li int = 0
+                    while li < blinks.len() && !hit {
+                        var bt str = blinks[li]
+                        var bcands List<str> = resolve_candidates(stems, aliases_all, rels, bt)
+                        if bcands.len() == 1 && bcands[0] == dp {
+                            hit = true
+                        } else if active_stem != "" && bt.lower() == active_stem.lower() {
+                            hit = true
+                        } else if ai_list_contains_ci(active_aliases, bt) {
+                            hit = true
+                        }
+                        li = li + 1
+                    }
+                    if hit {
+                        neighbor_rels = ai_list_push_unique(neighbor_rels, brel)
+                    }
+                }
+                bi = bi + 1
+            }
+
+            var rem_budget int = budget - active_excerpt.len()
+            if rem_budget < 400 { rem_budget = 400 }
+            var per_neighbor int = 1200
+            if neighbor_rels.len() > 0 {
+                per_neighbor = rem_budget / neighbor_rels.len()
+                if per_neighbor > 1400 { per_neighbor = 1400 }
+                if per_neighbor < 200 { per_neighbor = 200 }
+            }
+            var ni int = 0
+            while ni < neighbor_rels.len() && ni < 4 {
+                var nrel str = neighbor_rels[ni]
+                var ri int = 0
+                while ri < rels.len() {
+                    if rels[ri] == nrel {
+                        var ntitle str = titles_all[ri]
+                        var nbody str = ai_truncate_lines(body_texts[ri], per_neighbor)
+                        ctx_paths.push(nrel)
+                        ctx_titles.push(ntitle)
+                        ctx_roles.push("neighbor")
+                        ctx_chars.push(nbody.len())
+                        ctx_bodies.push(nbody)
+                        neighbor_titles.push(ntitle)
+                        ri = rels.len()
+                    } else {
+                        ri = ri + 1
+                    }
+                }
+                ni = ni + 1
+            }
+        }
+    }
+
+    // Build context_sources JSON array
+    var ctx_json str = "["
+    var ci int = 0
+    while ci < ctx_paths.len() {
+        var idx int = ci + 1
+        var cp str = ctx_paths[ci]
+        var ct str = ctx_titles[ci]
+        var cr str = ctx_roles[ci]
+        var cc int = ctx_chars[ci]
+        if ci > 0 { ctx_json = ctx_json + "," }
+        ctx_json = ctx_json + "{\"index\":" + idx.str() + ",\"path\":" + ai_json_str(cp) + ",\"title\":" + ai_json_str(ct) + ",\"role\":" + ai_json_str(cr) + ",\"chars\":" + cc.str() + "}"
+        ci = ci + 1
+    }
+    ctx_json = ctx_json + "]"
+
+    // 3. Check loopback SSRF guard & `aaid` reachability
+    var cfg List<str> = ai_validate_loopback_url()
+    var cfg_state str = cfg[0]
+    var base_url str = cfg[1]
+    var reason str = cfg[2]
+
+    var mode str = "offline"
+    var eff_model str = "offline-local"
+    var answer str = ""
+    var proposed_text str = ""
+    var target_scope str = "none"
+    var suggested_tags List<str> = []
+
+    if cfg_state == "valid" {
+        var probe List<str> = ai_probe_daemon(base_url)
+        if probe[0] == "1" {
+            var req_model str = model.trim()
+            if req_model == "" {
+                req_model = probe[1]
+            }
+            if req_model == "" {
+                req_model = "tier:mid"
+            }
+            var sys_prompt str = "你是 AutoJade 本地优先知识库副驾驶。请严格基于提供的编号上下文 [1]、[2]… 作答，忠实引用来源编号，不编造事实。"
+            var ctx_block str = ""
+            var si int = 0
+            while si < ctx_paths.len() {
+                var sidx int = si + 1
+                var stitle str = ctx_titles[si]
+                var spath str = ctx_paths[si]
+                var sbody str = ctx_bodies[si]
+                ctx_block = ctx_block + "[" + sidx.str() + "] " + stitle + " (" + spath + ")\n" + sbody + "\n\n"
+                si = si + 1
+            }
+            var user_prompt str = ""
+            if act == "polish" {
+                var ptarget str = src
+                if sel != "" { ptarget = sel }
+                user_prompt = "请润色并规范以下文本的表达与排版，仅输出润色后的完整文本，不要添加额外解释：\n\n" + ptarget
+            } else if act == "summarize" {
+                user_prompt = "请基于以下上下文生成简洁清晰的 Markdown 摘要，并保留 [1]/[2] 引用编号：\n\n" + ctx_block
+            } else if act == "outline" {
+                user_prompt = "请从以下文档上下文提炼可执行的 Markdown 待办行动项清单（- [ ] 格式）：\n\n" + ctx_block
+            } else if act == "suggest_tags" {
+                user_prompt = "请根据以下文档内容推荐 3-5 个简洁的标签（不含 #，用逗号分隔）：\n\n" + ctx_block
+            } else {
+                var q_eff str = q
+                if q_eff == "" { q_eff = "请概述当前文档与关联知识的核心内容。" }
+                user_prompt = "上下文：\n" + ctx_block + "用户问题：" + q_eff
+            }
+
+            // Build canonical `auto-ai-daemon` CompletionRequest JSON with ContentBlock::Text
+            var req_json str = "{"
+            req_json = req_json + "\"model\":" + ai_json_str(req_model) + ","
+            req_json = req_json + "\"system_prompt\":" + ai_json_str(sys_prompt) + ","
+            req_json = req_json + "\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":" + ai_json_str(user_prompt) + "}]}],"
+            req_json = req_json + "\"max_tokens\":1024,"
+            req_json = req_json + "\"stream\":false,"
+            req_json = req_json + "\"tools\":[],"
+            req_json = req_json + "\"model_chain\":[]"
+            req_json = req_json + "}"
+
+            var comp_raw str = ai_http_post_json(base_url + "/v1/chat/completions", req_json)
+            var reply_text str = ai_parse_completion_text(comp_raw).trim()
+            if reply_text != "" {
+                mode = "aaid"
+                eff_model = ai_json_str_field(comp_raw, "model", req_model)
+                reason = ""
+                if act == "polish" {
+                    proposed_text = reply_text
+                    if sel != "" {
+                        target_scope = "selection"
+                    } else {
+                        target_scope = "replace_full"
+                    }
+                    answer = "已通过 AutoAI（" + eff_model + "）生成润色建议，请在下方的行级 Diff 审查卡中确认后单步应用。"
+                } else if act == "summarize" {
+                    answer = reply_text
+                    proposed_text = "\n\n## AI 摘要\n\n" + reply_text + "\n"
+                    target_scope = "append"
+                } else if act == "outline" {
+                    answer = reply_text
+                    proposed_text = "\n\n## 行动项\n\n" + reply_text + "\n"
+                    target_scope = "append"
+                } else if act == "suggest_tags" {
+                    suggested_tags = ai_parse_suggested_tags_from_reply(reply_text, active_fm_tags)
+                    if suggested_tags.len() == 0 {
+                        suggested_tags = ai_offline_suggest_tags(src, active_fm_tags, ws_tags)
+                    }
+                    target_scope = "frontmatter_tags"
+                    answer = "已为《" + active_title + "》生成标签建议（点击下方「追加标签」可无损写入 YAML Frontmatter）。"
+                } else {
+                    answer = reply_text
+                    proposed_text = ""
+                    target_scope = "none"
+                }
+            } else {
+                reason = "AutoAI 完成请求返回空响应或上游异常，已自动回退离线本地辅助模式"
+            }
+        } else {
+            reason = probe[3]
+        }
+    }
+
+    // 4. Deterministic Offline Local Fallback when `mode != "aaid"`
+    if mode != "aaid" {
+        mode = "offline"
+        eff_model = "offline-local"
+        if act == "summarize" {
+            var sres List<str> = ai_offline_summarize(active_title, src, neighbor_titles)
+            answer = sres[0]
+            proposed_text = sres[1]
+            target_scope = "append"
+        } else if act == "polish" {
+            var psrc str = src
+            if sel != "" {
+                psrc = sel
+                target_scope = "selection"
+            } else {
+                target_scope = "replace_full"
+            }
+            proposed_text = ai_offline_polish(psrc)
+            answer = "离线本地规范化润色已完成（清理行尾空格、统一无序列表与标题空格、折叠多余空行），请在下方行级 Diff 审查确认后应用。"
+        } else if act == "outline" {
+            var ores List<str> = ai_offline_outline(active_title, src)
+            answer = ores[0]
+            proposed_text = ores[1]
+            target_scope = "append"
+        } else if act == "suggest_tags" {
+            suggested_tags = ai_offline_suggest_tags(src, active_fm_tags, ws_tags)
+            target_scope = "frontmatter_tags"
+            answer = "离线本地模式已基于文档正文与工作区词表匹配推荐标签（无损写入 Frontmatter，零联网）。"
+        } else {
+            answer = ai_offline_ask(q, ctx_titles, ctx_bodies)
+            proposed_text = ""
+            target_scope = "none"
+        }
+    }
+
+    var out str = "{"
+    out = out + "\"ok\":true,"
+    out = out + "\"mode\":" + ai_json_str(mode) + ","
+    out = out + "\"model\":" + ai_json_str(eff_model) + ","
+    out = out + "\"action\":" + ai_json_str(act) + ","
+    out = out + "\"doc_path\":" + ai_json_str(dp) + ","
+    out = out + "\"base_rev\":" + doc_rev.str() + ","
+    out = out + "\"answer\":" + ai_json_str(answer) + ","
+    out = out + "\"proposed_text\":" + ai_json_str(proposed_text) + ","
+    out = out + "\"target_scope\":" + ai_json_str(target_scope) + ","
+    out = out + "\"suggested_tags\":" + ai_json_str_arr(suggested_tags) + ","
+    out = out + "\"context_sources\":" + ctx_json + ","
+    out = out + "\"reason\":" + ai_json_str(reason)
+    out = out + "}"
+    return out
+}
