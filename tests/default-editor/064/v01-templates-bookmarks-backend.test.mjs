@@ -137,6 +137,37 @@ try {
   })
   r.eq(renderRaw.parsed?.rendered, 'Raw 2026-01-02 08:05 标题A sub', 'template_render raw content works')
 
+  // F-01 regression: single-pass expansion (substituted values must NEVER undergo secondary expansion)
+  const renderNoCross = await apiJson(sess.baseUrl, '/api/template_render', {
+    template_id: '',
+    content: 'T={{title}} F={{folder}}',
+    title: 'Literal {{folder}}',
+    folder: 'docs/arch',
+    date_override: '2026-12-25',
+    time_override: '10:00',
+  })
+  r.eq(renderNoCross.parsed?.rendered, 'T=Literal {{folder}} F=docs/arch', 'F-01: title containing {{folder}} is NOT re-expanded')
+
+  const renderNoSelfSpace = await apiJson(sess.baseUrl, '/api/template_render', {
+    template_id: '',
+    content: 'T={{title}}',
+    title: 'Hi {{ title }}',
+    folder: '',
+    date_override: '2026-12-25',
+    time_override: '10:00',
+  })
+  r.eq(renderNoSelfSpace.parsed?.rendered, 'T=Hi {{ title }}', 'F-01: title containing {{ title }} is NOT self-expanded')
+
+  const renderNoDateCross = await apiJson(sess.baseUrl, '/api/template_render', {
+    template_id: '',
+    content: 'D={{date}} T={{title}}',
+    title: 'RealTitle',
+    folder: '',
+    date_override: '{{title}}',
+    time_override: '10:00',
+  })
+  r.eq(renderNoDateCross.parsed?.rendered, 'D={{title}} T=RealTitle', 'F-01: date_override containing {{title}} is NOT re-expanded')
+
   const renderBad = await apiJson(sess.baseUrl, '/api/template_render', {
     template_id: 'ws:../outside-secret.ad',
     content: '',

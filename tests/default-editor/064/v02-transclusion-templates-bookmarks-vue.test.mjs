@@ -53,6 +53,14 @@ fs.writeFileSync(
     '',
     '![[不存在的文档#无此节]]',
     '',
+    '## 别名与嵌套行内代码测试',
+    '',
+    '![[核心规范|规范别名]]',
+    '',
+    '![[核心规范#数据安全基线|安全别名]]',
+    '',
+    '![[嵌套代码说明]]',
+    '',
   ].join('\n'),
   'utf8',
 )
@@ -85,6 +93,11 @@ fs.writeFileSync(
 
 fs.writeFileSync(cycleAPath, '# 循环A\n\n![[循环B]]\n', 'utf8')
 fs.writeFileSync(cycleBPath, '# 循环B\n\n![[循环A]]\n', 'utf8')
+fs.writeFileSync(
+  path.join(ws, '嵌套代码说明.ad'),
+  '# 嵌套代码说明\n\n行内代码语法示例：`![[草稿箱]]` 与 ``![[核心规范]]`` 不应被展开。\n',
+  'utf8',
+)
 fs.writeFileSync(scratchDocPath, '# 草稿箱\n\n初始正文。\n', 'utf8')
 fs.writeFileSync(
   path.join(ws, 'templates', '项目周报.ad'),
@@ -139,15 +152,19 @@ try {
     const cards = Array.from(root?.querySelectorAll('.jade-transclusion-card') || []).map((el) => ({
       path: el.getAttribute('data-tc-path'),
       anchor: el.getAttribute('data-tc-anchor'),
+      alias: el.getAttribute('data-tc-alias'),
+      raw: el.getAttribute('data-tc-raw'),
       live: el.getAttribute('data-tc-live'),
+      nestedCardCount: el.querySelectorAll('.jade-transclusion-card').length,
+      inlineCodeTexts: Array.from(el.querySelectorAll('.jade-transclusion-body code')).map((c) => c.textContent || ''),
       text: el.textContent || '',
     }))
     const cycleText = root?.querySelector('.jade-transclusion-cycle')?.textContent || ''
-    const missingText = root?.querySelector('.jade-transclusion-missing')?.textContent || ''
-    return { cards, cycleText, missingText }
+    const missingTexts = Array.from(root?.querySelectorAll('.jade-transclusion-missing') || []).map((el) => el.textContent || '')
+    return { cards, cycleText, missingText: missingTexts.join(' | '), missingCount: missingTexts.length }
   })
 
-  const headingCard = readSummary.cards.find((c) => c.anchor === '数据安全基线')
+  const headingCard = readSummary.cards.find((c) => c.raw === '核心规范#数据安全基线')
   r.check(Boolean(headingCard), 'Read mode renders ![[核心规范#数据安全基线]] card')
   r.check(
     Boolean(headingCard && headingCard.text.includes('本地索引与块级缓存均采用端到端加密存储')),
@@ -177,6 +194,41 @@ try {
     'Missing target/anchor renders placeholder card',
     readSummary.missingText,
   )
+  r.eq(readSummary.missingCount, 1, 'Only the genuinely missing target renders .jade-transclusion-missing (alias cards do not)')
+
+  // F-02 regression: ![[Target|Alias]] and ![[Target#Heading|Alias]] resolve cleanly
+  const aliasDocCard = readSummary.cards.find((c) => c.raw === '核心规范|规范别名')
+  r.check(
+    Boolean(aliasDocCard && aliasDocCard.path === '核心规范.ad' && aliasDocCard.alias === '规范别名' && aliasDocCard.text.includes('数据安全基线')),
+    'F-02: ![[核心规范|规范别名]] resolves cleanly with alias',
+    JSON.stringify(aliasDocCard),
+  )
+  const aliasHeadingCard = readSummary.cards.find((c) => c.raw === '核心规范#数据安全基线|安全别名')
+  r.check(
+    Boolean(
+      aliasHeadingCard &&
+        aliasHeadingCard.path === '核心规范.ad' &&
+        aliasHeadingCard.anchor === '数据安全基线' &&
+        aliasHeadingCard.alias === '安全别名' &&
+        aliasHeadingCard.text.includes('本地索引与块级缓存均采用端到端加密存储') &&
+        !aliasHeadingCard.text.includes('这段内容绝不应出现在数据安全基线转嵌切片中'),
+    ),
+    'F-02: ![[核心规范#数据安全基线|安全别名]] slices heading cleanly with alias',
+    JSON.stringify(aliasHeadingCard),
+  )
+
+  // F-03 regression: inline code `![[...]]` inside a transcluded doc stays literal <code> and spawns NO nested card
+  const nestedCodeCard = readSummary.cards.find((c) => c.raw === '嵌套代码说明')
+  r.check(
+    Boolean(
+      nestedCodeCard &&
+        nestedCodeCard.nestedCardCount === 0 &&
+        nestedCodeCard.inlineCodeTexts.includes('![[草稿箱]]') &&
+        nestedCodeCard.inlineCodeTexts.includes('![[核心规范]]'),
+    ),
+    'F-03: inline code `![[...]]` inside transcluded doc stays literal <code> without nested card expansion',
+    JSON.stringify(nestedCodeCard),
+  )
 
   // 2. Bookmarks: bookmark active doc via topbar star + bookmark a #heading anchor via Outline + verify Left Sidebar ★ 书签 tab
   await page.click('.jade-bookmark-star')
@@ -196,13 +248,13 @@ try {
   const bmCountInitial = await page.locator('.jade-bookmark-item').count()
   r.check(bmCountInitial >= 2, 'Left Sidebar 书签 tab shows both doc & heading anchor bookmarks', `count=${bmCountInitial}`)
 
-  // Collapse Properties card and scroll so transclusion cards & amber cycle guard card are all visible in screenshot
+  // Collapse Properties card and scroll so transclusion cards & full amber cycle guard card (including subline) are visible
   await page.mouse.move(720, 40)
   await page.evaluate(() => {
     const app = window.__autoJadeApp
     if (app.props_expanded?.value) app.PropsToggle?.()
     const sc = document.querySelector('.jade-editor-stage .jade-read-scroller')
-    if (sc) sc.scrollTop = 310
+    if (sc) sc.scrollTop = 365
   })
   await page.waitForTimeout(80)
 

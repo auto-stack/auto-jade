@@ -243,15 +243,54 @@ fn tb_tpl_item_json(tid str, name str, source str, rel_path str, fmt str, conten
     return out
 }
 
+/// Single-pass left-to-right {{var}} expander (F-01: substituted values are never re-scanned).
 fn tb_expand_vars(raw str, title str, folder str, date_val str, time_val str) str {
-    var out str = raw.replace("{{date}}", date_val)
-    out = out.replace("{{ date }}", date_val)
-    out = out.replace("{{time}}", time_val)
-    out = out.replace("{{ time }}", time_val)
-    out = out.replace("{{title}}", title)
-    out = out.replace("{{ title }}", title)
-    out = out.replace("{{folder}}", folder)
-    out = out.replace("{{ folder }}", folder)
+    var out str = ""
+    var n int = raw.len()
+    var i int = 0
+    while i < n {
+        if i + 1 < n && raw.slice(i, i + 2) == "{{" {
+            var j int = i + 2
+            var found_end int = -1
+            while j + 1 < n {
+                var two str = raw.slice(j, j + 2)
+                if two == "}}" {
+                    found_end = j
+                    break
+                }
+                if two == "{{" {
+                    break
+                }
+                var ch str = raw.slice(j, j + 1)
+                if ch == "\n" || ch == "\r" {
+                    break
+                }
+                j = j + 1
+            }
+            if found_end >= 0 {
+                var key str = raw.slice(i + 2, found_end).trim()
+                if key == "date" {
+                    out = out + date_val
+                    i = found_end + 2
+                    continue
+                } else if key == "time" {
+                    out = out + time_val
+                    i = found_end + 2
+                    continue
+                } else if key == "title" {
+                    out = out + title
+                    i = found_end + 2
+                    continue
+                } else if key == "folder" {
+                    out = out + folder
+                    i = found_end + 2
+                    continue
+                }
+            }
+        }
+        out = out + raw.slice(i, i + 1)
+        i = i + 1
+    }
     return out
 }
 

@@ -38,6 +38,7 @@ interface TransclusionRef {
   raw: string
   target: string
   anchor: string
+  alias: string
 }
 
 interface ResolvedTarget {
@@ -900,13 +901,17 @@ function ensureStyles(): void {
 export function parseTransclusionRaw(raw: string): TransclusionRef | null {
   const inner = raw.trim()
   if (!inner || inner.includes('\n') || inner.includes('\r')) return null
-  const hashIdx = inner.indexOf('#')
+  const pipeIdx = inner.indexOf('|')
+  const linkPart = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim()
+  const alias = pipeIdx >= 0 ? inner.slice(pipeIdx + 1).trim() : ''
+  if (!linkPart) return null
+  const hashIdx = linkPart.indexOf('#')
   if (hashIdx < 0) {
-    return { raw: inner, target: inner, anchor: '' }
+    return { raw: inner, target: linkPart, anchor: '', alias }
   }
-  const target = inner.slice(0, hashIdx).trim()
-  const anchor = inner.slice(hashIdx + 1).trim()
-  return { raw: inner, target, anchor }
+  const target = linkPart.slice(0, hashIdx).trim()
+  const anchor = linkPart.slice(hashIdx + 1).trim()
+  return { raw: inner, target, anchor, alias }
 }
 
 export function stripFrontmatter(raw: string): string {
@@ -1058,20 +1063,65 @@ export function sliceTransclusionContent(
   return { found: false, markdown: '' }
 }
 
+function maskInlineCodeSpans(line: string): { masked: string; restore: (s: string) => string } {
+  const spans: string[] = []
+  let masked = ''
+  let i = 0
+  while (i < line.length) {
+    if (line[i] === '`') {
+      let tickLen = 0
+      while (i + tickLen < line.length && line[i + tickLen] === '`') tickLen++
+      const delim = '`'.repeat(tickLen)
+      const closeIdx = line.indexOf(delim, i + tickLen)
+      if (closeIdx >= 0) {
+        const full = line.slice(i, closeIdx + tickLen)
+        const idx = spans.push(full) - 1
+        masked += `\u0001ICODE${idx}\u0001`
+        i = closeIdx + tickLen
+        continue
+      }
+      masked += delim
+      i += tickLen
+      continue
+    }
+    masked += line[i]
+    i++
+  }
+  const restore = (s: string) => s.replace(/\u0001ICODE(\d+)\u0001/g, (_m, k) => spans[Number(k)] || '')
+  return { masked, restore }
+}
+
 function renderInlineMarkdown(text: string): string {
-  let out = escapeHtml(text)
-  // Inline code first
+  // Mask inline code spans (`...` and ``...``) first so inner syntax is never transformed
   const codes: string[] = []
-  out = out.replace(/`([^`\n]+)`/g, (_m, c) => {
-    const idx = codes.push(`<code>${c}</code>`) - 1
-    return `\u0000CODE${idx}\u0000`
-  })
+  let out = ''
+  let i = 0
+  while (i < text.length) {
+    if (text[i] === '`') {
+      let tickLen = 0
+      while (i + tickLen < text.length && text[i + tickLen] === '`') tickLen++
+      const delim = '`'.repeat(tickLen)
+      const closeIdx = text.indexOf(delim, i + tickLen)
+      if (closeIdx >= 0) {
+        const inner = text.slice(i + tickLen, closeIdx)
+        const idx = codes.push(`<code>${escapeHtml(inner)}</code>`) - 1
+        out += `\u0000CODE${idx}\u0000`
+        i = closeIdx + tickLen
+        continue
+      }
+      out += escapeHtml(delim)
+      i += tickLen
+      continue
+    }
+    out += escapeHtml(text[i])
+    i++
+  }
   // Bold & italic
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   out = out.replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
   // Wikilink pill (non-embed)
   out = out.replace(/(^|[^!])\[\[([^\[\]\n]+)\]\]/g, '$1<span class="jade-transclusion-pill">$2</span>')
-  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codes[Number(i)] || '')
+  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_m, k) => codes[Number(k)] || '')
   return out
 }
 
@@ -1279,6 +1329,7 @@ class Plan064Controller {
     const lines = markdown.split(/\r?\n/)
     const out: string[] = []
     let inFence = false
+    let fenceChar = ''
     let fenceBuf: string[] = []
     let inUl = false
     let inOl = false
@@ -1301,13 +1352,15 @@ class Plan064Controller {
       if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
         closeLists()
         inFence = true
+        fenceChar = trimmed.slice(0, 3)
         fenceBuf = []
         continue
       }
       if (inFence) {
-        if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+        if (trimmed.startsWith(fenceChar)) {
           out.push(`<pre><code>${escapeHtml(fenceBuf.join('\n'))}</code></pre>`)
           inFence = false
+          fenceChar = ''
           fenceBuf = []
         } else {
           fenceBuf.push(ln)
@@ -1377,10 +1430,11 @@ class Plan064Controller {
       }
 
       closeLists()
-      // Inline nested ![[...]] inside paragraph
-      const inlineMatches = Array.from(trimmed.matchAll(/!\[\[([^\[\]\r\n]+)\]\]/g))
+      // F-03: Mask inline code spans (`...` / ``...``) before matching inline ![[...]] (SD-01)
+      const { masked, restore } = maskInlineCodeSpans(trimmed)
+      const inlineMatches = Array.from(masked.matchAll(/!\[\[([^\[\]\r\n]+)\]\]/g))
       if (inlineMatches.length > 0) {
-        const cleanedLine = trimmed.replace(/!\[\[([^\[\]\r\n]+)\]\]/g, '').trim()
+        const cleanedLine = restore(masked.replace(/!\[\[([^\[\]\r\n]+)\]\]/g, '')).trim()
         if (cleanedLine) out.push(`<p>${renderInlineMarkdown(cleanedLine)}</p>`)
         for (const im of inlineMatches) {
           out.push(await this.renderTransclusionCardHtml(im[1], hostPath, ancestors, depth + 1))
@@ -1462,13 +1516,14 @@ class Plan064Controller {
     const isLive = resolved.isDirtyLive
     const syncLabel = isLive ? '实时同步' : '只读转嵌'
     const syncCls = isLive ? 'jade-transclusion-sync-badge is-live' : 'jade-transclusion-sync-badge'
+    const displayLabel = ref.alias ? `${ref.alias} (${resolved.displayName})` : resolved.displayName
 
     return (
-      `<div class="jade-transclusion-card" data-tc-path="${escapeHtml(resolved.path)}" data-tc-anchor="${escapeHtml(ref.anchor)}" data-tc-live="${isLive ? 'true' : 'false'}" data-tc-raw="${escapeHtml(ref.raw)}">` +
+      `<div class="jade-transclusion-card" data-tc-path="${escapeHtml(resolved.path)}" data-tc-anchor="${escapeHtml(ref.anchor)}" data-tc-alias="${escapeHtml(ref.alias)}" data-tc-live="${isLive ? 'true' : 'false'}" data-tc-raw="${escapeHtml(ref.raw)}">` +
       `<div class="jade-transclusion-header">` +
       `<div class="jade-transclusion-meta">` +
       `<span>来源:</span>` +
-      `<span class="jade-transclusion-source-name">${escapeHtml(resolved.displayName)}</span>` +
+      `<span class="jade-transclusion-source-name">${escapeHtml(displayLabel)}</span>` +
       `<span>·</span>` +
       `<span class="${syncCls}"><span>${syncLabel}</span><span class="jade-transclusion-sync-dot"></span></span>` +
       `</div>` +
@@ -1512,7 +1567,26 @@ class Plan064Controller {
           rawText = rawText.slice(2, -2).trim()
         }
         const attrTitle = (sp.getAttribute('data-wikilink-title') || '').trim()
-        const inner = rawText || attrTitle
+        const attrAnchor = (sp.getAttribute('data-wikilink-anchor') || '').trim()
+        let inner = ''
+        if (attrTitle) {
+          if (attrAnchor) {
+            inner = rawText && rawText !== attrTitle && !rawText.startsWith(attrTitle + '#')
+              ? `${attrTitle}#${attrAnchor}|${rawText}`
+              : `${attrTitle}#${attrAnchor}`
+          } else if (
+            rawText &&
+            (rawText === attrTitle || rawText.startsWith(attrTitle + '#') || rawText.startsWith(attrTitle + '|'))
+          ) {
+            inner = rawText
+          } else if (rawText && rawText !== attrTitle) {
+            inner = `${attrTitle}|${rawText}`
+          } else {
+            inner = attrTitle
+          }
+        } else {
+          inner = rawText
+        }
         if (inner && !refs.includes(inner)) refs.push(inner)
       }
     }

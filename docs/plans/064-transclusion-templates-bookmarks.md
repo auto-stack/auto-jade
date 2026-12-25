@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-064
-status: executing
+status: execution_done
 feature_name: 实时块级转嵌（![[...]]）、智能模板引擎与书签系统
 author: [codex]
 created_at: 2026-12-25T22:25:00Z
-updated_at: 2026-12-25T23:45:00Z
+updated_at: 2026-12-25T23:50:00Z
 plan_revision: 1
-current_step: 1
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-063]
 affects: [auto-jade]
@@ -58,9 +58,9 @@ touched_goals:
 - `064-v02-transclusion-templates-bookmarks-vue`：无头 Chromium 验证 `![[Target#Heading]]` 与 `![[Target#^block]]` 实时转嵌、分屏编辑目标页内存脏同步联动、循环转嵌 `A→B→A` 安全阻断、点击 `↗` 跳源；验证 `Ctrl+Shift+P` 插入模板单步 `Ctrl+Z` 撤销、从模板排他新建文档；验证收藏/跳转/取消书签重启持久化及明暗截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/templates_bookmarks.at` 与 `/api/templates_list`、`/api/template_render`、`/api/bookmarks_{get,set}`，接入今日笔记模板。（因复审 F-01 重开：单遍无二次展开 `tb_expand_vars`）
-- [ ] T-02（work · V-02/AC-02）实现实时 `![[...]]` 转嵌渲染卡片（含脏同步与环路检测）、模板选择弹层与左栏书签收藏夹。（因复审 F-02/F-03 重开：补齐 `![[Target|Alias]]` 与嵌套行内代码屏蔽）
-- [ ] T-03（work）补齐 `tests/default-editor/064/`、明暗截图与 SD-01/SD-02，确认 `--plan 064` 与前序零回归。（因复审重开：增补 F-01/F-02/F-03 回归断言）
+- [x] T-01（work · V-01/AC-01）实现 `src/back/templates_bookmarks.at` 与 `/api/templates_list`、`/api/template_render`、`/api/bookmarks_{get,set}`，接入今日笔记模板。（Round 2 已修复 F-01：单遍无二次展开 `tb_expand_vars`）
+- [x] T-02（work · V-02/AC-02）实现实时 `![[...]]` 转嵌渲染卡片（含脏同步与环路检测）、模板选择弹层与左栏书签收藏夹。（Round 2 已修复 F-02/F-03：`![[Target|Alias]]` / `![[Target#Heading|Alias]]` 别名转嵌与嵌套行内代码屏蔽）
+- [x] T-03（work）补齐 `tests/default-editor/064/`、明暗截图与 SD-01/SD-02，确认 `--plan 064` 与前序零回归。（Round 2 已增补 F-01/F-02/F-03 回归断言与环路卡完整入镜截图）
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-064-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-064`。
 
@@ -72,3 +72,8 @@ touched_goals:
   - 视觉截图验收（已人工逐张核验明暗对比度、布局与环路卡）：`/home/zpm/autostack/plan-artifacts/plan-064/{v01-transclusion-and-bookmarks-dark.png,v02-template-modal-dark.png,v02-template-modal-light.png}`。
   - 待后续门控：T-04（review）与 T-05（merge）。
 - 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-064 r1 · `outcome: needs_fix` · `reviewed_commit: 5721abc` · 复跑 `--plan 064` 2/2 PASS（75/75：`183 ms` / `5425 ms`）、`--plan 063` 2/2 PASS、`--plan 062` 2/2 PASS；独立对抗探针 18/24 PASS 检出 3 项阻断发现（F-01 `tb_expand_vars` 二次展开、F-02 `![[Target|Alias]]` 别名转嵌缺失、F-03 嵌套转嵌未屏蔽行内代码）→ 重开 T-01/T-02/T-03，详见 [PLAN-064-review.md](../reviews/PLAN-064-review.md) · `next: work`。
+- 2026-12-25 · `stage: work`（Round 2 fix）· PLAN-064 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-064/auto-jade` (`plan-064-dev`) · 全部闭环 3 项阻断发现与 1 项视觉打磨：
+  - F-01：`src/back/templates_bookmarks.at::tb_expand_vars` 改为从左到右单遍 `{{...}}` 扫描替换（绝不回扫已替换值），并在 `064-v01` 增补 `Literal {{folder}}`、`Hi {{ title }}` 与 `date_override="{{title}}"` 回归断言；
+  - F-02：`scripts/transclusion-templates-client.ts::parseTransclusionRaw` 拆分 `|Alias` 并在 `.autodown-wikilink-label` 提取中优先使用 `data-wikilink-title`，在 `064-v02` 增补 `![[核心规范|规范别名]]` 与 `![[核心规范#数据安全基线|安全别名]]` 回归断言；
+  - F-03：`renderMarkdownWithNestedTransclusions` 与 `renderInlineMarkdown` 新增 `maskInlineCodeSpans`（兼容单/多反引号），彻底屏蔽嵌套文档行内代码 `` `![[...]]` ``，并在 `064-v02` 增补嵌套行内代码零展开断言；微调 `v01-transclusion-and-bookmarks-dark.png` 滚距使环路卡双行文案完整入镜并已目视复核；
+  - 重建与验证：`prepare-backend.mjs` + `scripts/regen-vue.mjs` 均绿；`AUTO_JADE_064_PORT=9647 AUTO_JADE_064_FRONT_PORT=6481 node scripts/editor-check.mjs --plan 064` **2/2 PASS（82/82 断言：`064-v01` 45/45 `184 ms`、`064-v02` 37/37 `5687 ms`，全案 `wallMs <= 10000 ms`）**；`node scripts/editor-check.mjs --plan 063` **2/2 PASS（88/88 断言：`258 ms` / `5554 ms`）**；`next: review`。
