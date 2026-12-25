@@ -139,7 +139,7 @@ T-04 拟生成本地清单 `e2e/.runtime/default-editor/057/candidate.json`，�
 ## 9. 复审记录
 
 - 2026-12-25 · `stage: new` · PLAN-057 r2 · `outcome: pass` · `next: work`。扫描更新至 P0 交付后基线，明确 `depends_on: [PLAN-051, PLAN-052, PLAN-054, PLAN-056]`（Wave 5），确认无新增界面布局无需设计图，重申真实作者试用不可模拟替代。
-- 2026-12-22 · `stage: new` · PLAN-057 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [056](056-writing-workspace-layout.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
+- 2026-12-22 · `stage: new` · PLAN-057 r1 · `outcome: pass` · `next: work`。仅完成计划编制。待 [056](archived/056-writing-workspace-layout.md) 交付后从 T-01 开始。开发、独立复审与合并均待执行。
 
 ## 10. 待澄清事项
 

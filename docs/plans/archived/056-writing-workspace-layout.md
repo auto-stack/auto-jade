@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-056
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: 整理写作工作区、窄窗和专注模式
 author: [codex]
 created_at: 2026-12-22T08:14:58Z
-updated_at: 2026-12-25T08:25:00Z
+updated_at: 2026-12-25T16:25:00Z
 plan_revision: 2
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-050, PLAN-053, PLAN-055]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade、auto-ui 牵头。** 单文件可以专注写作，工作区导航与当前文档工具互不挤占，窄窗仍能操作。
 
-前置为 [050](archived/050-standalone-open-and-save-as.md)、[053](archived/053-outline-anchors-and-reading.md) 与 [055](archived/055-local-version-history.md) 的交付回执（Wave 4 汇合全部左右面板、单文件起始页与专注/窄窗布局）。交付后按[路线表](../analysis/2026-12-22-default-editor-roadmap.md#plan-056)移交。
+前置为 [050](050-standalone-open-and-save-as.md)、[053](053-outline-anchors-and-reading.md) 与 [055](055-local-version-history.md) 的交付回执（Wave 4 汇合全部左右面板、单文件起始页与专注/窄窗布局）。交付后按[路线表](../../analysis/2026-12-22-default-editor-roadmap.md#plan-056)移交。
 
 ## 1. 目标
 
@@ -43,19 +44,19 @@ touched_goals:
 
 ## 3. 技术栈
 
-AutoUI 布局、主题令牌、键盘焦点、原生与 Vue 视口及偏好设置。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../ARCHITECTURE.md#default-editor-design)核对。
+AutoUI 布局、主题令牌、键盘焦点、原生与 Vue 视口及偏好设置。文中路径以所属仓库为准。端别、版本和仓间路径按[设计约定](../../ARCHITECTURE.md#default-editor-design)核对。
 
 ## 4. 需求分析与背景调查
 
 `app.at` 的文件树和右侧叠放面板依赖 `hidden md:flex`。旧路线 R-05b 延后。增加大纲和历史后，工作区查找和当前文档工具需要单独入口。
 
-只改变布局与可操作性，保留 038 快开、049 文内搜索和已有命令。主题复用现有令牌，不编辑 `vendor/themes`。2026-12-25 实勘：`app.at` 现有左右栏仍依赖 `hidden md:flex`，新增大纲（053）与历史（055）后按本案收拢为左栏工作区导航 + 右栏当前文档工具 + 专注模式 + 640×480 临时抽屉。参见[评估实录](../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../analysis/2026-12-22-default-editor-roadmap.md#plan-056)及[editor-host-capabilities](../specs/editor-host-capabilities.md)、[theme-adoption](../specs/theme-adoption.md)。已获用户授权按依赖顺序实施与交付。
+只改变布局与可操作性，保留 038 快开、049 文内搜索和已有命令。主题复用现有令牌，不编辑 `vendor/themes`。2026-12-25 实勘：`app.at` 现有左右栏仍依赖 `hidden md:flex`，新增大纲（053）与历史（055）后按本案收拢为左栏工作区导航 + 右栏当前文档工具 + 专注模式 + 640×480 临时抽屉。参见[评估实录](../../analysis/2026-12-22-default-editor-readiness.md)、[路线与基线](../../analysis/2026-12-22-default-editor-roadmap.md#plan-056)及[editor-host-capabilities](../../specs/editor-host-capabilities.md)、[theme-adoption](../../specs/theme-adoption.md)。已获用户授权按依赖顺序实施与交付。
 
 ## 5. 详细设计
 
 ### 界面设计图
 
-![PLAN-056 三栏写作工作区、专注模式与 640×480 窄窗抽屉设计图](attachments/designs/056-workspace-focus-and-narrow-layout.jpg)
+![PLAN-056 三栏写作工作区、专注模式与 640×480 窄窗抽屉设计图](../attachments/designs/056-workspace-focus-and-narrow-layout.jpg)
 
 单文件默认收起库导航。工作区左侧容纳树、工作区搜索、标签与回收站，右侧切换大纲、反链、历史。窄窗使用可关闭的临时面板，Escape 回编辑。专注模式隐藏工具仍显示文件名、未保存、冲突和恢复入口。记住栏宽与显隐，损坏或超出屏幕范围的配置回退到可用默认。布局变化不触发文档重建或写入。
 
@@ -70,7 +71,7 @@ AutoUI 布局、主题令牌、键盘焦点、原生与 Vue 视口及偏好设�
 
 ## 6. 测试设计
 
-**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
+**本系列在审核前和合并前只测试本计划新增或修复的能力。完整功能测试套件仅在 [PLAN-057 最终阶段 T-05](../057-final-regression-and-bugfix.md#final-suite) 执行。** 开发、复审、合并均不得调用全量 gate、完整 UI 矩阵或历次计划的累计回归。
 
 沿用 041 已交付选择器。work 在 `tests/default-editor/056/` 新增本案清单和用例，执行 `node scripts/editor-check.mjs --plan 056` 仅跑无头项。另用 `node scripts/editor-check.mjs --plan 056 --desktop-only` 串行核验 V-01、V-02 的原生焦点、窗口缩放与遮挡。原生和 Vue 分别验证实际消费路径，相同后端与配置共享一次结果。所列验证均未执行。
 
@@ -98,11 +99,12 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-ui、auto-down、auto-lang 核对缩放和窄窗条件布局，加入可操作性断言。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 加入独立布局偏好与恢复默认，验证重启和损坏输入。
 - [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
+- [x] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
-- 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-056 r2 · `outcome: pass` · `next: merge`（AC-01..AC-04 独立终审通过，置 `status: reviewed`、`current_step: 4`；详报见 [PLAN-056-review.md](../reviews/PLAN-056-review.md)）。
+- 2026-12-25 · `stage: merge` · PLAN-056 r2 · `outcome: delivered` · `status: archived` · `current_step: 5` · `total_steps: 5`。受审提交与默认分支最新基线严格快进一致，已 fast-forward 合入 `auto-ui master` `9f801b1e` 与 `auto-jade main` `8798be8`（`auto-down` 零源码改动）；规范增量 SD-01（`docs/specs/editor-host-capabilities.md` §1.12）、SD-02（`docs/specs/theme-adoption.md`）、`docs/ARCHITECTURE.md` 与路线表已同步更新；计划归档至 `docs/plans/archived/056-writing-workspace-layout.md`，`.wt/jade-056` 与临时构建产物已清理。评审报告见 [PLAN-056-review.md](../../reviews/PLAN-056-review.md)。
+- 2026-12-25 · `stage: review` · `review_scope: final` · PLAN-056 r2 · `outcome: pass` · `next: merge`（AC-01..AC-04 独立终审通过，置 `status: reviewed`、`current_step: 4`；详报见 [PLAN-056-review.md](../../reviews/PLAN-056-review.md)）。
   - **受审基线**：`auto-jade` `plan-056-dev` 实现提交 `527e87d`（基点 `b29344c`）；`auto-ui` `plan-056-dev` 实现提交 `9f801b1e`（基点 `b607706d`）；`auto-down` `99b994b`、`auto-lang` `b10a78911f` 零改动；`vendor/themes` 与 legacy `specs.json` 零修改。
   - **本审亲测**：`editor-check.mjs --plan 056` 4/4 PASS（129/129 断言，`v01` 4150 ms / `v02` 1323 ms / `v03` 2434 ms / `v04` 984 ms，均 < 5 s）；直跑 `auto-ui-runtime` `plan056_` 单测 4/4 PASS（0.65 s）；5 张视觉截图对照设计图核验通过；4 组独立对抗探针 138/138 PASS（快捷键单触发与焦点直达、窄窗抽屉三种关闭后直接键入、专注/窄窗叠加 `Ctrl+F`/`Ctrl+P` 的 `Escape` 优先级、052/053/043 模式可达、窄窗不污染偏好磁盘及 11 类损坏/边界 JSON 后端实测）；SD-01/SD-02 规范增量核对成立；无阻断缺陷（3 项低优先级观察与无头 `--desktop-only` 限制已如实记录于评审报告）。
 - 2026-12-25 · `stage: work` · PLAN-056 r2 · `outcome: pass` · `next: review`（T-01..T-03 / AC-01..AC-03 完成，置 `execution_done`、`current_step: 3`）。
