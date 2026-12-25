@@ -314,6 +314,20 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端、本地 mock `aaid` 守护进程与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AI 副驾驶右栏面板留待后续批次评估；SSE 流式逐字输出与真实多模型链路切换留待后续扩展。
 
+### 1.21 AutoCanvas 无限空间白板（JSON Canvas 1.0）、图谱一键入画布与思考卡转独立笔记（PLAN-066 · SD-01）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{canvas,api}.at`、`src/front/{canvas_panel,editor_store,pkm_util,app}.at`、`scripts/{autocanvas-client.ts,regen-vue.mjs}`。
+> 证据：`tests/default-editor/066/`（`node scripts/editor-check.mjs --plan 066`，2 案全通过且每案 `wallMs <= 10s`）、PLAN-064/065 回归及明暗双主题视觉截图 `/home/zpm/autostack/plan-artifacts/plan-066/`。
+
+| 能力 | Vue 轨（`CanvasOverlay` / `autocanvas.ts`） | 后端契约（`src/back/canvas.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| 开放 JSON Canvas 1.0（`*.canvas`）一等支持 | 左侧 Ribbon 白板图标（`.jade-ribbon-canvas`）、`Ctrl+Shift+C`、视图菜单「AutoCanvas 白板」与 `Ctrl+Shift+P`「打开 AutoCanvas 白板」唤起主区浮层（不卸载编辑器）；顶部悬浮工具栏支持 `.canvas` 文件切换（绿点已存 / 琥珀点脏标 / 红点损坏）、`+ 新建白板` 排他创建、手动保存与 `Ctrl+S`；完整保留标准 `{ nodes, edges }` 及顶层/节点/连线级未知扩展字段 | `GET /api/canvas_list`（纯读递归扫描工作区 `*.canvas`，排除隐藏目录、符号链接与非 UTF-8 文件，零写盘）；`POST /api/canvas_read`（返回原文、`expected_version` 与 `corrupt` 校验态）；`POST /api/canvas_save`（`mode="create"` 排他创建 / `mode="replace"` 版本化原子替换） | 零静默覆写损坏 JSON；版本冲突与重名排他新建一律零写盘拒绝 |
+| 无限点阵交互画布、分组/文本/文档卡与有向连线 | 点阵无限画布支持拖拽平移、滚轮缩放（`25%..250%`）、右下角实时小地图与 `- 100% + 居中` 控件；支持 `group` 分组框（双击重命名、拖拽与缩放）、`text` 思考卡（6 色阶顶栏、XSS 安全 Markdown 预览、双击原地编辑、选中悬浮迷你条）、`file` 关联文档卡（优先直读内存脏缓冲并展示 `● 实时同步`，未开文档回落 `/api/read_source`，点击 `↗` 跳转源文档）；4 方位端口拖出平滑三次贝塞尔有向箭头连线，支持编辑连线标签与 6 色阶 | 复用 `GET /api/page_names` 与只读 `POST /api/read_source`；所有渲染内容经 HTML 转义杜绝 XSS | 画布内独立 `Ctrl+Z` / `Ctrl+Y` 撤销重做栈；`Escape` 逐层关闭弹窗/退出编辑/取消选中后关闭白板并归还焦点至 `.cm-content` |
+| 图谱一键入画布与思考卡转独立 `.ad` 笔记 | 工具栏「从 1 跳图谱导入」读取当前文档及 1 跳出链/反链邻居，径向自动排布 `file` 卡片与有向连线并自动去重；选中 `text` 卡点击「转为独立笔记 `.ad`」经排他创建落盘新文档，并原地无损替换为指向该 `.ad` 的 `file` 卡片（保留节点坐标、尺寸、配色、连线与扩展字段） | 复用只读 `GET /api/link_index` 与 PLAN-044 `POST /api/write_source_versioned(..., "create")` | 卡片转笔记遇同名碰撞安全拒绝零覆盖；1 跳导入绝不重复叠加既有文档卡 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoCanvas 空间白板留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

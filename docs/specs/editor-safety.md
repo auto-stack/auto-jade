@@ -376,3 +376,20 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - 点击「`+ 追加标签（无损 FM）`」前优先检查活动标签脏态：若 `dirty === true`，直接拦截并展示 `.jade-ai-dirty-guard`（零写盘）；仅干净标签可携带最新 `expected_version` 调用 PLAN-063 `POST /api/base_patch_prop` 修补 `[0, fmEnd)` Frontmatter（保证 UTF-8 BOM、CRLF/LF、YAML 注释与正文 100% 逐字节恒等），随后经 `BaseSyncCleanTab` 保持打开标签干净态。
    - 点击「另存为新笔记」严格调用 PLAN-044 `POST /api/write_source_versioned(..., "create")` 排他新建，绝不覆写既有同名文档。
 
+## 14. AutoCanvas `.canvas` 路径边界隔离、损坏 JSON 零静默覆写与 PLAN-044 版本保存契约（PLAN-066 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/canvas.at`、`scripts/autocanvas-client.ts`。验证：`tests/default-editor/066/`（`066-v01` 与 `066-v02`）。
+
+1. **严格 `.canvas` 工作区路径与符号链接拒绝**：
+   - `cv_validate_rel_path` 仅接受工作区相对 `.canvas` 文件（后缀不区分大小写且必须具非空 stem），前置拒绝绝对路径、Windows 盘符/冒号、反斜杠、控制字符、空段、`.`/`..` 穿越段及任何点前缀隐藏段（如 `.auto-jade/`、`.trash/`、`.hidden.canvas`）。
+   - `GET /api/canvas_list`、`POST /api/canvas_read` 与 `POST /api/canvas_save`（`create` 与 `replace`）全路径通过 `fs.canonical` 校验文件及已有祖先目录规范路径严格等于 `<ws_canon>/<rel>`，全面拒绝文件级与目录级符号链接读取或写入（零磁盘写入）。
+2. **损坏 JSON Canvas 零静默覆写与保存锁定**：
+   - `POST /api/canvas_read` 对磁盘原文校验 JSON 合法性（`serde_json` 解析为根对象 `{...}`，且若含 `nodes`/`edges` 键则必须为 JSON 数组）。若文件损坏，服务端按只读返回 `{ ok: true, path, content, expected_version, corrupt: true, error: "Invalid JSON Canvas format" }`，**严格零磁盘写入、零静默覆写**。
+   - 前端打开损坏白板时展示琥珀色警告横幅（`.jade-canvas-corrupt-banner`），明确提示未覆写原文件并锁定保存按钮与 `Ctrl+S`（直至用户新建或修复后重新读取）。
+3. **PLAN-044 排他新建、版本冲突拒写与未知字段保真**：
+   - `POST /api/canvas_save` 强制校验待写 `content` 为合法 JSON Canvas 根对象（非法 JSON 直接以 `status: "invalid-json"` 拒写，零落盘）。
+   - `mode == "create"` 经 PLAN-044 `write_source_versioned_impl(..., "create")` 排他创建，目标已存在时返回 `status: "exists"` 且零覆写。
+   - `mode == "replace"` 强制要求非空 `expected_version` 与磁盘当前 SHA-256 版本一致；空版本或陈旧版本一律返回 `ok: false, status: "conflict"` 且**零磁盘写入**。
+   - 序列化落盘保留所有 JSON Canvas 1.0 未知顶层、节点级与连线级扩展字段不丢弃；「思考卡转独立笔记 `.ad`」同样经 PLAN-044 `mode="create"` 排他创建，遇重名冲突拒绝覆盖并保持原卡片不变。
+
+

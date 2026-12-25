@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-066
-status: drafting
+status: execution_done
 feature_name: AutoCanvas 无限空间白板（兼容 JSON Canvas 标准与图谱一键入画布）
 author: [codex]
 created_at: 2026-12-26T00:55:00Z
-updated_at: 2026-12-26T00:55:00Z
+updated_at: 2026-12-26T02:02:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-065]
 affects: [auto-jade]
@@ -61,11 +61,12 @@ touched_goals:
 - `066-v02-autocanvas-spatial-board-vue`：无头 Chromium 验证打开 AutoCanvas、新建白板、添加文本卡/文档卡/分组框、拖拽移动节点、创建带标签连线、撤销/重做、保存并重载持久化、文档卡实时反映内存脏缓冲与 `↗` 跳源、「从当前文档 1 跳图谱导入白板」、文本卡排他转为独立 `.ad` 笔记及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/canvas.at` + `src/back/api.at`（`canvas_list` / `canvas_read` / `canvas_save` 版本化原子存储）。
-- [ ] T-02（work · V-02/AC-02）实现 `src/front/canvas_panel.at` + `scripts/autocanvas-client.ts`（无限画布、节点/连线/分组、图谱一键导入、卡片转笔记与撤销栈）。
-- [ ] T-03（work）补齐 `tests/default-editor/066/`、明暗截图与 SD-01/SD-02，确认 `--plan 066` 与 `--plan 064`/`065` 零回归。
+- [x] T-01（work · V-01/AC-01）实现 `src/back/canvas.at` + `src/back/api.at`（`canvas_list` / `canvas_read` / `canvas_save` 版本化原子存储）。
+- [x] T-02（work · V-02/AC-02）实现 `src/front/canvas_panel.at` + `scripts/autocanvas-client.ts`（无限画布、节点/连线/分组、图谱一键导入、卡片转笔记与撤销栈）。
+- [x] T-03（work）补齐 `tests/default-editor/066/`、明暗截图与 SD-01/SD-02，确认 `--plan 066` 与 `--plan 064`/`065` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-066-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-066`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-066 r1 · `outcome: pass` · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-066 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-066/auto-jade` (`plan-066-dev`, base `6ecf558`) · 完成 T-01..T-03：`src/back/canvas.at` + `src/back/api.at`（`GET /api/canvas_list`、`POST /api/canvas_read`、`POST /api/canvas_save`，严格工作区边界与符号链接拒绝、损坏 JSON `corrupt:true` 零静默覆写、PLAN-044 排他 `create` 与 `expected_version` 版本门 `replace`）；`src/front/{canvas_panel,pkm_util,editor_store,app}.at`（`app.at` 9361 行 `< 9700`）+ `scripts/{autocanvas-client.ts,regen-vue.mjs}`（JSON Canvas 1.0 全保真含未知扩展字段、无限点阵画布、分组/文本/文档卡、内存脏缓冲实时预览与 `↗` 跳源、4 方位端口贝塞尔有向连线、1 跳图谱去重导入、思考卡排他转独立 `.ad` 笔记、画布撤销重做栈、分层 `Escape` 焦点归还）；SD-01（`docs/specs/editor-host-capabilities.md` §1.21）与 SD-02（`docs/specs/editor-safety.md` §14）；测试验证：`AUTO_JADE_066_PORT=9667 AUTO_JADE_066_FRONT_PORT=6681 node scripts/editor-check.mjs --plan 066` 2/2 PASS（`066-v01`: 44/44, 182 ms；`066-v02`: 38/38, 4158 ms）、`--plan 065` 2/2 PASS（57/57 1038 ms + 32/32 4216 ms）、`--plan 064` 2/2 PASS（45/45 175 ms + 37/37 5642 ms）；已人工目视审查明暗双主题截图 `/home/zpm/autostack/plan-artifacts/plan-066/v01-autocanvas-{dark,light}.png`；待 T-04 独立终审与 T-05 合入。

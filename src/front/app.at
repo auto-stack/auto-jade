@@ -23,7 +23,7 @@
 
 use editor_store: EditorStore
 use doc_format: strip_doc_ext, doc_ext_of, doc_fmt_label_of, file_label_of, doc_fmt_of
-use pkm_util: show_ribbon_of, show_left_panel_of, show_right_panel_of, left_panel_cls_of, right_panel_cls_of, editor_stage_cls_of, sidebar_tab_cls, ribbon_btn_cls, typo_lh_label_of, typo_opt_cls, cmd_catalog, cmd_fuzzy_score, cmd_filter, split_toggle_btn_cls, split_mode_cls, split_sync_cls, search_regex_cls, tab_is_pinned, split_render_key_of, ws_display_name, rename_effective_path, rename_current_title, expand_ancestors_of, tab_is_open, outline_is_collapsed, outline_toggle_collapsed, outline_indent_cls, outline_rows_build, anchor_amb_rows_build
+use pkm_util: show_ribbon_of, show_left_panel_of, show_right_panel_of, left_panel_cls_of, right_panel_cls_of, editor_stage_cls_of, sidebar_tab_cls, ribbon_btn_cls, typo_lh_label_of, typo_opt_cls, cmd_catalog, cmd_fuzzy_score, cmd_filter, split_toggle_btn_cls, split_mode_cls, split_sync_cls, search_regex_cls, tab_is_pinned, split_render_key_of, ws_display_name, rename_effective_path, rename_current_title, expand_ancestors_of, tab_is_open, outline_is_collapsed, outline_toggle_collapsed, outline_indent_cls, outline_rows_build, anchor_amb_rows_build, str_to_int, env_parse, backlink_rows_of, outlink_rows_of, mentions_of, push_recent, recents_rekey, lc_recents_rekey, lc_remap_one, recents_split, recents_join, titles_rows_of
 use status_bar: StatusBar
 use console_panel: ConsolePanel
 use backlinks_panel: BacklinksPanel
@@ -37,6 +37,7 @@ use graph_panel: GraphGlobalOverlay, GraphLocalPanel
 use base_panel: BaseOverlay
 use template_bookmarks_panel: BookmarksPanel, TemplateModal
 use ai_panel: AiCopilotPanel
+use canvas_panel: CanvasOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -73,221 +74,7 @@ fn ac_row_cls(active bool) str {
     return "jade-ac-item w-full px-2.5 py-1.5 rounded-md text-foreground/85 hover:bg-muted/60 flex items-center gap-2 text-left transition-colors duration-75"
 }
 
-fn str_to_int(s str) int {
-    var acc int = 0
-    var neg bool = false
-    var started bool = false
-    var i int = 0
-    let n int = s.len()
-    while i < n {
-        let ch str = s.substr(i, 1)
-        if !started && ch == "-" {
-            neg = true
-            started = true
-        } else {
-            var d int = -1
-            if ch == "0" { d = 0 }
-            if ch == "1" { d = 1 }
-            if ch == "2" { d = 2 }
-            if ch == "3" { d = 3 }
-            if ch == "4" { d = 4 }
-            if ch == "5" { d = 5 }
-            if ch == "6" { d = 6 }
-            if ch == "7" { d = 7 }
-            if ch == "8" { d = 8 }
-            if ch == "9" { d = 9 }
-            if d >= 0 {
-                acc = acc * 10 + d
-                started = true
-            } else {
-                if started {
-                    break
-                }
-            }
-        }
-        i = i + 1
-    }
-    if neg { return -acc }
-    return acc
-}
-
-// PLAN-044 envelope parser (same four-field layout as EditorStore).
-fn env_parse(raw str) List<str> {
-    var out List<str> = []
-    var rest str = raw
-    var i int = 0
-    while i < 3 {
-        var at int = -1
-        var k int = 0
-        while k < rest.len() {
-            if rest.substr(k, 1) == "\n" {
-                at = k
-                k = rest.len()
-            } else {
-                k = k + 1
-            }
-        }
-        if at < 0 {
-            out.push(rest)
-            rest = ""
-        } else {
-            out.push(rest.substr(0, at))
-            rest = rest.substr(at + 1, rest.len() - at - 1)
-        }
-        i = i + 1
-    }
-    out.push(rest)
-    return out
-}
-
-// —— 链接面板派生（PLAN-003 T-03）。数据态在 App 模型（⚠ 不入 store：
-// vm 轨 store 上下文 json.to_value 产物直落裸 vmref 损坏——T-03 三形态
-// 实测，dump `link_pages: <vmref> (unknown)`、.len() 消费即零；App 上下
-// 文 = Init ft_nodes 同款已证。vue 轨无此分野，单源两轨同走 App 态）。
-// 入参 = link_index 标量契约原文（页面数组 [{path,title,links:
-// [{target,anchor,exists,target_path}]}]）。遍历 while+索引（P614：
-// for-in 参数列表零迭代）。
-// ⚠ json.to_value 只能在 handler 体内直调（T-04 实勘：模块函数体内该
-// 调用被 ts_adapter 静默发射为恒等 `out = j`——上游生成器缺口；handler
-// 体 `x = json.to_value(y)` 正确发射 JSON.parse——Init tree 同款）。故
-// 解析内联在各 fetch 触点（Init/ActBacklinks/ActSave/LinksRefresh），
-// 本组函数只做已解析 List 的行派生。
-
-/// 反链行集：全页面出链扫描，target_path 命中激活档 → {source_path}；
-/// 自链接天然排除（source == active 跳过——SD-302：自链接计入出链不计
-/// 入反链）。active = ""（untitled/无激活档）→ 恒空（卫语句——否则悬空
-/// 出链 target_path:"" 会误配空路径，T-04 实勘）。
-/// **按源页去重（面板 v2 语义）**：links_json 逐实例真相不变（改名改写/
-/// mentions 已链源排重/图消费面零感知），面板行 = 引用本页的**页面清单**
-/// ——同源多链接渲染一行（去重键 = source_path，行导航落点即源页，
-/// anchor 无行级区分语义）。while 查重（D-11 禁 .find）。
-fn backlink_rows_of(pages List, active str) List {
-    var out List = []
-    if active == "" {
-        return out
-    }
-    var i int = 0
-    while i < pages.len() {
-        var page = pages[i]
-        var ppath str = page.path
-        if ppath != active {
-            var links List = page.links
-            var k int = 0
-            while k < links.len() {
-                var lnk = links[k]
-                var ltp str = lnk.target_path
-                if ltp == active {
-                    var seen bool = false
-                    var d int = 0
-                    while d < out.len() {
-                        var prev = out[d]
-                        if prev.source_path == ppath {
-                            seen = true
-                        }
-                        d = d + 1
-                    }
-                    if !seen {
-                        out.push({ source_path: ppath, anchor: "" })
-                    }
-                }
-                k = k + 1
-            }
-        }
-        i = i + 1
-    }
-    return out
-}
-
-/// 出链行集：激活档 links 原序 {target, exists, target_path}（悬空行
-/// exists=false 由视图渲染为非点击文本）。**按落点去重（面板 v2 语义，
-/// 与反链同批）**：键 = target_path（已解析）缺省回落 target（悬空）；
-/// 同落点多实例一行（行导航落点相同，实例差异无行级语义）。
-/// links_json 逐实例真相不变（同反链口径）。while 查重（D-11 禁 .find）。
-fn outlink_rows_of(pages List, active str) List {
-    var out List = []
-    var i int = 0
-    while i < pages.len() {
-        var page = pages[i]
-        var ppath str = page.path
-        if ppath == active {
-            var links List = page.links
-            var k int = 0
-            while k < links.len() {
-                var lnk = links[k]
-                var t str = lnk.target
-                var tp str = lnk.target_path
-                var ex bool = lnk.exists
-                var key str = tp
-                if key == "" {
-                    key = t
-                }
-                var seen bool = false
-                var d int = 0
-                while d < out.len() {
-                    var prev = out[d]
-                    var pk str = prev.target_path
-                    if pk == "" {
-                        pk = prev.target
-                    }
-                    if pk == key {
-                        seen = true
-                    }
-                    d = d + 1
-                }
-                if !seen {
-                    out.push({ target: t, exists: ex, target_path: tp })
-                }
-                k = k + 1
-            }
-        }
-        i = i + 1
-    }
-    return out
-}
-
-/// 未链接提及行集（PLAN-009 T-02；SD-901 mentions 半）——search_wiki
-/// 结果三则过滤 + 行装配 {path, snippet}：①path != active（自身——
-/// 与 backlink_rows_of 同守卫语义）；②path ∉ linked 源集（已链源——
-/// 反链段已示不重复；入参 = 现算 bl_rows）；③snippet != ""（title-only
-/// 命中非提及语义——SD-401 snippet 空口径复用）。空 active → 恒空
-/// （卫语句——同 backlink_rows_of）。**纯派生零 back 增量**：fetch 在
-/// MentionsRefreshOf 共享口（守卫链 backlinks_open → 非 active 空——
-/// 面板关零 POST，D-21 面纪律）。
-fn mentions_of(results List, active str, linked List) List {
-    var out List = []
-    if active == "" {
-        return out
-    }
-    var i int = 0
-    while i < results.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再取字段。
-        var r = results[i]
-        var p str = r.path
-        var snip str = r.snippet
-        var keep bool = false
-        if p != active {
-            if snip != "" {
-                keep = true
-            }
-        }
-        if keep {
-            var k int = 0
-            while k < linked.len() {
-                var l = linked[k]
-                var sp str = l.source_path
-                if sp == p {
-                    keep = false
-                }
-                k = k + 1
-            }
-        }
-        if keep {
-            out.push({ path: p, snippet: snip })
-        }
-        i = i + 1
-    }
-    return out
-}
+// PLAN-066: Pure numeric/envelope/link/mention helpers moved to src/front/pkm_util.at.
 
 // —— 查找面板派生（PLAN-004 T-02）。纯内存面（快开零 back 增量）；数据
 // 态在 App 模型（D-20④ 同款裁定——链接态先例）。
@@ -477,163 +264,7 @@ fn quick_view_rows(dir List, q str, recents List) List {
     return out
 }
 
-/// 最近打开头插（PLAN-020 T-02；SD-2001 recents 半——快开空 q「最近」
-/// 段数据面）：recent_paths 维护原语——头插 path + 既有清单去同项（去
-/// 重置顶）+ 容量 10 截断（while 重建法——列表定址删除/截断原语未用，
-/// push 重建为在册安全通道；cap 预算 = min(len+1, 10)，恒含新头）。
-/// ⚠ D-30①：参数名 paths 避开模型名（recent_paths——vue codegen 阴影
-/// 面）。
-fn push_recent(paths List, path str) List {
-    var out List = []
-    out.push(path)
-    var cap int = paths.len() + 1
-    if cap > 10 {
-        cap = 10
-    }
-    var i int = 0
-    while i < paths.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再比较。
-        var p str = paths[i]
-        if p != path {
-            if out.len() < cap {
-                out.push(p)
-            }
-        }
-        i = i + 1
-    }
-    return out
-}
-
-/// 最近打开旧键置换（PLAN-020 T-02；§10.4 有效性口径——重命名/移动后
-/// 旧路径清 + 新路径头插，recents 恒可开；旧键不在册零变化——无关
-/// 路径零扰动）：存在判定单趟 + 命中才重建（去旧 + push_recent 委托）。
-fn recents_rekey(paths List, old_path str, new_path str) List {
-    var hit bool = false
-    var i int = 0
-    while i < paths.len() {
-        var p str = paths[i]
-        if p == old_path {
-            hit = true
-        }
-        i = i + 1
-    }
-    if !hit {
-        return paths
-    }
-    var dropped List = []
-    var j int = 0
-    while j < paths.len() {
-        var q str = paths[j]
-        if q != old_path {
-            dropped.push(q)
-        }
-        j = j + 1
-    }
-    return push_recent(dropped, new_path)
-}
-
-// —— 生命周期回执伴生件（PLAN-032 T-04；契约 =
-// docs/plans/attachments/032-lifecycle-protocol.md）——
-// moves 域（"o>n*o2>n2"）批量置换 recents 键（每对一 recents_rekey——无
-// 命中零变化在册语义；空 moves 幂等直通）。
-fn lc_recents_rekey(paths List, moves str) List {
-    var out = paths
-    if moves != "" {
-        var mvs = moves.split("*")
-        var i int = 0
-        while i < mvs.len() {
-            var pr str = mvs[i]
-            var pp = pr.split(">")
-            if pp.len() == 2 {
-                out = recents_rekey(out, pp[0], pp[1])
-            }
-            i = i + 1
-        }
-    }
-    return out
-}
-
-// moves 域单路径重映射（ft_sel 面——首对 old 命中即 new；无命中原样）。
-fn lc_remap_one(moves str, path str) str {
-    var out str = path
-    if moves != "" {
-        var mvs = moves.split("*")
-        var i int = 0
-        while i < mvs.len() {
-            var pr str = mvs[i]
-            var pp = pr.split(">")
-            if pp.len() == 2 {
-                var po str = pp[0]
-                var pn str = pp[1]
-                if out == po {
-                    out = pn
-                }
-            }
-            i = i + 1
-        }
-    }
-    return out
-}
-
-// —— recents 持久化换装纯函数（PLAN-021 T-02；SD-2101——会话域 → 工作
-// 区域升级）：get/set 契约 = 换行分隔 str 原样直通（back 定文），App 态
-// recent_paths = List<str>（020 视图/push_recent/recents_rekey 消费面零
-// 波及——D-37① dump 面基线锚）。join/split = 契约 str 形态与 List 态的
-// 最小换装（行原样、零 trim/转义——写侧产物恒 push_recent 相对路径，
-// 无空白注入面）；空串 = 空清单（缺档容错 get "" 同形）。
-
-/// 换行分隔 str → 路径清单（载入半）：split("\n") 逐行直入，空行丢弃
-///（尾换行行/空文件）；项原样不 trim。
-fn recents_split(raw str) List {
-    var out List = []
-    if raw == "" {
-        return out
-    }
-    var parts = raw.split("\n")
-    var i int = 0
-    while i < parts.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再比较。
-        var p str = parts[i]
-        if p != "" {
-            out.push(p)
-        }
-        i = i + 1
-    }
-    return out
-}
-
-/// 路径清单 → 换行分隔 str（保存半）：行间 "\n" 直接重接（无尾换行
-/// ——round-trip 与 split 恒等）；空清单 = ""（set 空文件清空语义）。
-fn recents_join(paths List) str {
-    var out str = ""
-    var i int = 0
-    while i < paths.len() {
-        if i > 0 {
-            out = out + "\n"
-        }
-        // ⚠ D-20②：列表元素先拷局部变量再拼接。
-        var p str = paths[i]
-        out = out + p
-        i = i + 1
-    }
-    return out
-}
-
-/// titles 行集派生（PLAN-013 T-02；SD-1301 显示域）：link_pages →
-/// {path,dtitle} 映射行——LinksRefreshOf 派生段顺产（**零新状态面
-/// 原则**：显示期映射表随链接索引刷新同鲜度，触发集 v5 零扩）；
-/// dtitle 缺省 = stem 已在 back 装配面定值（links_json dtitle 字段）。
-fn titles_rows_of(pages List) List {
-    var out List = []
-    var i int = 0
-    while i < pages.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再取字段。
-        var p = pages[i]
-        out.push({ path: p.path, dtitle: p.dtitle })
-        i = i + 1
-    }
-    return out
-}
+// PLAN-066: Recents/lifecycle/titles pure helpers moved to src/front/pkm_util.at.
 
 /// 显示名解析（PLAN-013 显示域首开；SD-1301）：titles 行扫 path 精确
 /// 相等 → dtitle（空值防御返 fallback——缺省即 stem 双保险）；未命中
@@ -1800,6 +1431,8 @@ widget App {
         ActBaseToggle, ActBaseOpen, ActBaseClose, ActBaseOpenDoc(str),
         // PLAN-064：智能模板弹层与书签收藏切换。
         ActTplOpen(str), ActTplClose, ActBookmarkToggle, ActAiToggle,
+        // PLAN-066：AutoCanvas 无限空间白板（JSON Canvas 1.0）。
+        ActCanvasToggle, ActCanvasOpen, ActCanvasClose, ActCanvasOpenDoc(str),
     }
 
     model {
@@ -2167,6 +1800,7 @@ widget App {
         ribbon_trash_cls => ribbon_btn_cls("jade-ribbon-trash", .store.left_open && .store.left_tab == "trash")
         ribbon_graph_cls => ribbon_btn_cls("jade-ribbon-graph", .store.graph_open)
         ribbon_base_cls => ribbon_btn_cls("jade-ribbon-base", .store.base_open)
+        ribbon_canvas_cls => ribbon_btn_cls("jade-ribbon-canvas", .store.canvas_open)
         ribbon_ai_cls => ribbon_btn_cls("jade-ribbon-ai", .store.ai_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
@@ -2267,6 +1901,8 @@ widget App {
                 checked_if: ".store.graph_open")
         action (id: "view.base",       handler: .ActBaseToggle,  title: "AutoBase 数据库", icon: "database", shortcut: "Ctrl+Shift+K",
                 checked_if: ".store.base_open")
+        action (id: "view.canvas",     handler: .ActCanvasToggle, title: "AutoCanvas 白板", icon: "presentation", shortcut: "Ctrl+Shift+C",
+                checked_if: ".store.canvas_open")
         action (id: "view.ai-copilot", handler: .ActAiToggle,    title: "AI 知识副驾驶", icon: "sparkles", shortcut: "Ctrl+Shift+I", checked_if: ".store.ai_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
@@ -2400,6 +2036,7 @@ widget App {
                             menubar-item (title: "命令面板", icon: "terminal", shortcut: "Ctrl+Shift+P") { onclick: .CmdPaletteOpen }
                             menubar-checkbox-item (title: "知识图谱", icon: "share-2", checked: .store.graph_open, shortcut: "Ctrl+G") { onclick: .ActGraphToggle }
                             menubar-checkbox-item (title: "AutoBase 数据库", icon: "database", checked: .store.base_open, shortcut: "Ctrl+Shift+K") { onclick: .ActBaseToggle }
+                            menubar-checkbox-item (title: "AutoCanvas 白板", icon: "presentation", checked: .store.canvas_open, shortcut: "Ctrl+Shift+C") { onclick: .ActCanvasToggle }
                             menubar-checkbox-item (title: "AI 知识副驾驶", icon: "sparkles", checked: .store.ai_open, shortcut: "Ctrl+Shift+I") { onclick: .ActAiToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
@@ -2524,6 +2161,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_base_cls) {
                             icon (name: "database", style: "h-4 w-4") {}
                             onclick: .ActBaseToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_canvas_cls) {
+                            icon (name: "presentation", style: "h-4 w-4") {}
+                            onclick: .ActCanvasToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -3550,6 +3191,8 @@ widget App {
                     GraphGlobalOverlay {}
                     // —— PLAN-063 AutoBase 本地可编辑多维数据库视图（Ctrl+Shift+K / Ribbon 数据库图标 / 命令面板）——
                     BaseOverlay {}
+                    // —— PLAN-066 AutoCanvas 无限空间白板（Ctrl+Shift+C / Ribbon 白板图标 / 命令面板）——
+                    CanvasOverlay {}
                     // —— PLAN-064 智能模板选择弹层（Ctrl+Shift+T / 命令面板 / 文件菜单）——
                     TemplateModal {}
                 }
@@ -9256,6 +8899,7 @@ widget App {
                 "view.local-graph" -> { .ActRightTab("graph") }
                 "view.ai-copilot" -> { .ActRightTab("ai") }
                 "view.base" -> { .ActBaseOpen() }
+                "view.canvas" -> { .ActCanvasOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9685,5 +9329,33 @@ widget App {
             console_log("bm-toggle-active")
         }
         .ActAiToggle -> { store.AiToggle() }
+
+        // ---- PLAN-066: AutoCanvas 无限空间白板（JSON Canvas 1.0） ----
+        .ActCanvasToggle -> {
+            .ctx_open = false
+            .cmd_open = false
+            .ac_open = false
+            .hover_open = false
+            store.CanvasToggle()
+        }
+
+        .ActCanvasOpen -> {
+            .ctx_open = false
+            .cmd_open = false
+            .ac_open = false
+            .hover_open = false
+            store.CanvasOpen()
+        }
+
+        .ActCanvasClose -> {
+            store.CanvasClose()
+        }
+
+        .ActCanvasOpenDoc(path str) -> {
+            if path != "" {
+                store.CanvasClose()
+                .OpenLink(path)
+            }
+        }
     }
 }

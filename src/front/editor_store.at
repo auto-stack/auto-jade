@@ -952,6 +952,9 @@ store EditorStore {
         var tpl_refresh_seq int = 0
         // —— PLAN-065: 本地优先 AI 知识副驾驶 ——
         var ai_open bool = false
+        // —— PLAN-066: AutoCanvas 无限空间白板（JSON Canvas 1.0） ——
+        var canvas_open bool = false
+        var canvas_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1028,6 +1031,8 @@ store EditorStore {
         TplOpen(str), TplClose,
         // PLAN-065: Local AI Knowledge Copilot
         AiToggle,
+        // PLAN-066: AutoCanvas Spatial Whiteboard (JSON Canvas 1.0)
+        CanvasOpen, CanvasClose, CanvasToggle, CanvasBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6513,6 +6518,7 @@ store EditorStore {
         .GraphOpen -> {
             .focus_mode = false
             .base_open = false
+            .canvas_open = false
             .graph_open = true
             .graph_refresh_seq = .graph_refresh_seq + 1
         }
@@ -6591,6 +6597,7 @@ store EditorStore {
         .BaseOpen -> {
             .focus_mode = false
             .graph_open = false
+            .canvas_open = false
             .base_open = true
             .base_refresh_seq = .base_refresh_seq + 1
         }
@@ -6676,6 +6683,35 @@ store EditorStore {
                     store.RightTabSelect("ai")
                 }
             }
+        }
+
+        // ---- PLAN-066: AutoCanvas Spatial Whiteboard (JSON Canvas 1.0) ----
+
+        .CanvasOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = false
+            .canvas_open = true
+            .canvas_refresh_seq = .canvas_refresh_seq + 1
+        }
+
+        .CanvasClose -> {
+            if .canvas_open {
+                .canvas_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .CanvasToggle -> {
+            if .canvas_open {
+                store.CanvasClose()
+            } else {
+                store.CanvasOpen()
+            }
+        }
+
+        .CanvasBumpRefresh -> {
+            .canvas_refresh_seq = .canvas_refresh_seq + 1
         }
     }
 }

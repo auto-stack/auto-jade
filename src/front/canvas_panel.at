@@ -1,0 +1,27 @@
+// canvas_panel.at — PLAN-066 AutoCanvas Spatial Whiteboard (JSON Canvas 1.0).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape returns focus
+// cleanly to .cm-content. Interactive infinite dot-grid canvas, top floating toolbar,
+// nodes (group / text / file), directed Bezier edges, 1-hop graph import, Card-to-Note (.ad),
+// corrupt JSON guard, undo/redo, minimap, and PLAN-044 versioned saves are driven by
+// scripts/autocanvas-client.ts.
+
+use editor_store: EditorStore
+
+widget CanvasOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.canvas_open {
+            div (style: "jade-canvas-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-canvas-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.CanvasClose() }
+    }
+}

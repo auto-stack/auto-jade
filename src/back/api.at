@@ -34,6 +34,7 @@ use publishing: pub_status_impl, pub_export_impl, pub_handoff_impl
 use base: base_query_impl, base_patch_prop_impl, base_views_get_impl, base_views_set_impl
 use templates_bookmarks: templates_list_impl, template_render_impl, bookmarks_get_impl, bookmarks_set_impl, daily_note_with_template_impl
 use ai_copilot: ai_status_impl, ai_assist_impl
+use canvas: canvas_list_impl, canvas_read_impl, canvas_save_impl
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -866,4 +867,27 @@ pub fn ai_status() str {
 #[api(method = "POST", path = "/api/ai_assist")]
 pub fn ai_assist(action str, doc_path str, doc_rev int, source_text str, selection_text str, question str, include_neighbors bool, model str, max_context_chars int) str {
     return ai_assist_impl(action, doc_path, doc_rev, source_text, selection_text, question, include_neighbors, model, max_context_chars)
+}
+
+// ---- AutoCanvas 无限空间白板（JSON Canvas 1.0）契约（PLAN-066；实现 src/back/canvas.at） ----
+
+/// 纯读递归扫描工作区 `*.canvas` 白板文件（排除隐藏目录、符号链接与非 UTF-8 文件，严格零写盘）。
+/// GET /api/canvas_list
+#[api(method = "GET", path = "/api/canvas_list")]
+pub fn canvas_list() str {
+    return canvas_list_impl()
+}
+
+/// 读取指定工作区 `.canvas` 白板原文与 PLAN-044 `expected_version`（损坏 JSON 返回 corrupt:true，零静默覆写）。
+/// POST /api/canvas_read
+#[api(method = "POST", path = "/api/canvas_read")]
+pub fn canvas_read(path str) str {
+    return canvas_read_impl(path)
+}
+
+/// 保存工作区 `.canvas` 白板（严格校验路径与 JSON Canvas 对象结构，经 PLAN-044 排他 create 或版本化 replace 落盘）。
+/// POST /api/canvas_save
+#[api(method = "POST", path = "/api/canvas_save")]
+pub fn canvas_save(path str, content str, expected_version str, mode str) str {
+    return canvas_save_impl(path, content, expected_version, mode)
 }

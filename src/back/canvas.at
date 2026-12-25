@@ -1,0 +1,533 @@
+// back/canvas.at — PLAN-066 AutoCanvas Spatial Whiteboard (JSON Canvas 1.0) backend.
+//
+// Invariants:
+//   - Strict workspace-relative `.canvas` path validation: rejects absolute paths, drive
+//     letters, backslashes, control characters, empty/`.`/`..` segments, hidden dot-segments
+//     (e.g. `.auto-jade`, `.trash`, `.hidden.canvas`), non-`.canvas` extensions, and symlinks
+//     (verified via `fs.canonical` against workspace root on read, list, create, and replace).
+//   - GET /api/canvas_list is strictly read-only (zero disk writes) and excludes hidden dirs,
+//     symlinks, non-`.canvas` files, and non-UTF-8 files.
+//   - POST /api/canvas_read returns PLAN-044 `expected_version` and validates JSON Canvas
+//     structure (`json.is_valid`, root JSON object `{...}`, optional `nodes`/`edges` arrays).
+//     Corrupt JSON returns `{ ok: true, ..., corrupt: true, error: "Invalid JSON Canvas format" }`
+//     with ZERO disk writes and ZERO silent overwrite.
+//   - POST /api/canvas_save validates path, JSON Canvas root object structure, and mode
+//     (`"create"` exclusive via PLAN-044 `write_source_versioned_impl(..., "create")`;
+//     `"replace"` requiring non-empty matching `expected_version` via PLAN-044
+//     `write_source_versioned_impl(..., "replace")`). Stale/empty version or collision
+//     returns `ok: false` with ZERO disk writes.
+
+use wsys
+use util
+use versioned_save: write_source_versioned_impl
+
+fn cv_bool_str(b bool) str {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+fn cv_json_esc(s str) str {
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return r
+}
+
+fn cv_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn cv_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn cv_err_json(status str, msg str, cur_ver str) str {
+    var out str = "{\"ok\":false,\"status\":\"" + cv_json_esc(status) + "\",\"error\":\"" + cv_json_esc(msg) + "\""
+    if cur_ver != "" {
+        out = out + ",\"current_version\":\"" + cv_json_esc(cur_ver) + "\""
+    }
+    return out + "}"
+}
+
+fn cv_is_pure_ascii(s str) bool {
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c < 1 || c > 127 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn cv_has_control_or_backslash(s str) bool {
+    if s.contains("\\") {
+        return true
+    }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+/// Checks whether filename ends with case-insensitive `.canvas` and has a non-empty stem.
+fn cv_has_canvas_ext(fname str) bool {
+    var n int = fname.len()
+    if n < 8 {
+        return false
+    }
+    var tail str = fname.slice(n - 7, n)
+    if !cv_is_pure_ascii(tail) {
+        return false
+    }
+    return tail.lower() == ".canvas"
+}
+
+/// Strict workspace-relative `.canvas` path validator. Returns normalized path or "" if invalid.
+fn cv_validate_rel_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if cv_has_control_or_backslash(raw) || cv_has_control_or_backslash(t) {
+        return ""
+    }
+    if t.starts_with("/") || t.ends_with("/") {
+        return ""
+    }
+    if t.len() > 1 {
+        if t.slice(1, 2) == ":" {
+            return ""
+        }
+    }
+    if t.contains(":") {
+        return ""
+    }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." {
+            return ""
+        }
+        // Reject all dot-segments (hidden dirs like .auto-jade/.trash and dot-files like .hidden.canvas)
+        if seg.starts_with(".") {
+            return ""
+        }
+        i = i + 1
+    }
+    var last str = segs[segs.len() - 1]
+    if !cv_has_canvas_ext(last) {
+        return ""
+    }
+    return t
+}
+
+fn cv_basename(norm str) str {
+    var segs = norm.split("/")
+    var last str = segs[segs.len() - 1]
+    return last
+}
+
+fn cv_parent_rel(norm str) str {
+    var segs = norm.split("/")
+    if segs.len() < 2 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        if i > 0 {
+            out = out + "/"
+        }
+        var seg str = segs[i]
+        out = out + seg
+        i = i + 1
+    }
+    return out
+}
+
+/// Verifies an existing file is a regular file inside workspace root with zero symlink indirection.
+fn cv_verify_existing_file(norm str) str {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) {
+        return "not-found"
+    }
+    if File.is_dir(full) {
+        return "is-dir"
+    }
+    var ws_canon str = cv_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = cv_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" {
+        return "out-of-scope"
+    }
+    var expected str = ws_canon + "/" + norm
+    if file_canon != expected {
+        return "out-of-scope"
+    }
+    return "ok"
+}
+
+/// Verifies every existing ancestor directory prefix of `norm` is canonical inside workspace root
+/// (rejecting symlinked parent dirs before exclusive file creation).
+fn cv_verify_ancestors_for_create(norm str) str {
+    var ws_canon str = cv_slash_norm(fs.canonical(wsys.root_dir()))
+    if ws_canon == "" {
+        return "out-of-scope"
+    }
+    var segs = norm.split("/")
+    var acc str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        var seg str = segs[i]
+        if acc == "" {
+            acc = seg
+        } else {
+            acc = acc + "/" + seg
+        }
+        var anc_full str = wsys.resolve_path(acc)
+        if File.exists(anc_full) {
+            if !File.is_dir(anc_full) {
+                return "out-of-scope"
+            }
+            var anc_canon str = cv_slash_norm(fs.canonical(anc_full))
+            if anc_canon == "" || anc_canon != ws_canon + "/" + acc {
+                return "out-of-scope"
+            }
+        }
+        i = i + 1
+    }
+    var full str = wsys.resolve_path(norm)
+    if File.exists(full) {
+        var target_canon str = cv_slash_norm(fs.canonical(full))
+        if target_canon != "" && target_canon != ws_canon + "/" + norm {
+            return "out-of-scope"
+        }
+        return "exists"
+    }
+    // Check if full itself resolves to a symlink target
+    var maybe_canon str = cv_slash_norm(fs.canonical(full))
+    if maybe_canon != "" && maybe_canon != ws_canon + "/" + norm {
+        return "out-of-scope"
+    }
+    return "ok"
+}
+
+/// Validates JSON Canvas 1.0 text: valid JSON, root object `{...}`, and if `nodes`/`edges`
+/// keys exist, each must be a JSON array `[...]`.
+fn cv_validate_canvas_json(content str) bool {
+    var trimmed str = content.trim()
+    if trimmed.starts_with("\uFEFF") {
+        var bp = util.split_once(trimmed, "\uFEFF")
+        if bp.len() == 2 {
+            var rest str = bp[1]
+            trimmed = rest.trim()
+        }
+    }
+    if trimmed == "" {
+        return false
+    }
+    if !trimmed.starts_with("{") || !trimmed.ends_with("}") {
+        return false
+    }
+    var valid bool = false
+    try {
+        var parsed = json.parse(trimmed)
+        var enc str = json.encode(parsed).trim()
+        if enc.starts_with("{") && enc.ends_with("}") {
+            valid = true
+        }
+    } catch (e) {
+        valid = false
+    }
+    if !valid {
+        return false
+    }
+    var ok_shape bool = true
+    try {
+        var nf str = json.get(trimmed, "nodes").trim()
+        if nf != "" {
+            if !nf.starts_with("[") || !nf.ends_with("]") {
+                ok_shape = false
+            }
+        }
+        var ef str = json.get(trimmed, "edges").trim()
+        if ef != "" {
+            if !ef.starts_with("[") || !ef.ends_with("]") {
+                ok_shape = false
+            }
+        }
+    } catch (e) {
+        ok_shape = false
+    }
+    return ok_shape
+}
+
+fn cv_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+/// Collects all file relative paths from `fs.tree` JSON output (skipping directories & dotdirs).
+fn cv_collect_canvas_paths(tree_json str) List<str> {
+    var out List<str> = []
+    var segs List<str> = tree_json.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var idq str = head[0]
+                var rel str = cv_decode_tree_id(idq)
+                var norm str = cv_validate_rel_path(rel)
+                if norm != "" {
+                    out.push(norm)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// GET /api/canvas_list — pure read-only recursive scan of workspace `.canvas` files.
+/// Excludes hidden/dotdirs, symlinks, non-`.canvas` files, and non-UTF-8 files. ZERO disk writes.
+pub fn canvas_list_impl() str {
+    var ws str = wsys.root_dir()
+    var tj str = fs.tree(ws, 8)
+    var paths List<str> = cv_collect_canvas_paths(tj)
+    var items_sb str = ""
+    var i int = 0
+    while i < paths.len() {
+        var rel str = paths[i]
+        if cv_verify_existing_file(rel) == "ok" {
+            var full str = wsys.resolve_path(rel)
+            var env_raw str = fs.versioned_read(full)
+            var pf = cv_split_env(env_raw)
+            var st str = pf[0]
+            if st == "ok" {
+                var sz int = fs.size(full)
+                if sz < 0 { sz = 0 }
+                var mt int = fs.mtime(full)
+                var name str = cv_basename(rel)
+                var item str = "{\"path\":\"" + cv_json_esc(rel) + "\""
+                item = item + ",\"name\":\"" + cv_json_esc(name) + "\""
+                item = item + ",\"size\":" + sz.str()
+                item = item + ",\"mtime\":" + mt.str() + "}"
+                if items_sb != "" {
+                    items_sb = items_sb + ","
+                }
+                items_sb = items_sb + item
+            }
+        }
+        i = i + 1
+    }
+    return "{\"ok\":true,\"items\":[" + items_sb + "]}"
+}
+
+/// POST /api/canvas_read — read a workspace `.canvas` file with PLAN-044 `expected_version`.
+/// Corrupt JSON returns `{ ok: true, path, content, expected_version, corrupt: true, error: "Invalid JSON Canvas format" }`
+/// with ZERO disk writes and ZERO silent overwrite.
+pub fn canvas_read_impl(path str) str {
+    var norm str = cv_validate_rel_path(path)
+    if norm == "" {
+        return cv_err_json("invalid-path", "白板路径无效（仅支持工作区相对 .canvas 文件，拒绝穿越、反斜杠与隐藏目录）", "")
+    }
+    var vchk str = cv_verify_existing_file(norm)
+    if vchk == "not-found" {
+        return cv_err_json("not-found", "白板文件不存在", "")
+    }
+    if vchk != "ok" {
+        return cv_err_json("out-of-scope", "拒绝访问符号链接或工作区外路径", "")
+    }
+    var full str = wsys.resolve_path(norm)
+    var raw_env str = fs.versioned_read(full)
+    var pf = cv_split_env(raw_env)
+    var st str = pf[0]
+    if st == "not-found" {
+        return cv_err_json("not-found", "白板文件不存在", "")
+    }
+    if st == "undecodable" {
+        return cv_err_json("undecodable", "白板文件不是合法 UTF-8 文本", "")
+    }
+    if st != "ok" {
+        return cv_err_json("read-failed", "读取白板文件失败", "")
+    }
+    var ver str = pf[1]
+    var content str = pf[3]
+    var valid_json bool = cv_validate_canvas_json(content)
+    var out str = "{\"ok\":true"
+    out = out + ",\"path\":\"" + cv_json_esc(norm) + "\""
+    out = out + ",\"content\":\"" + cv_json_esc(content) + "\""
+    out = out + ",\"expected_version\":\"" + cv_json_esc(ver) + "\""
+    out = out + ",\"corrupt\":" + cv_bool_str(!valid_json)
+    if !valid_json {
+        out = out + ",\"error\":\"Invalid JSON Canvas format\""
+    }
+    out = out + "}"
+    return out
+}
+
+/// POST /api/canvas_save — save a `.canvas` file via PLAN-044 versioned atomic storage.
+/// `mode == "create"`: strictly exclusive (refuses existing file or symlink).
+/// `mode == "replace"`: requires non-empty matching `expected_version` (stale -> status:"conflict", zero writes).
+pub fn canvas_save_impl(path str, content str, expected_version str, mode str) str {
+    var norm str = cv_validate_rel_path(path)
+    if norm == "" {
+        return cv_err_json("invalid-path", "白板路径无效（仅支持工作区相对 .canvas 文件，拒绝穿越、反斜杠与隐藏目录）", "")
+    }
+    var m str = mode.trim()
+    if m != "create" && m != "replace" {
+        return cv_err_json("invalid-mode", "仅支持 create 或 replace 保存模式", "")
+    }
+    if !cv_validate_canvas_json(content) {
+        return cv_err_json("invalid-json", "Invalid JSON Canvas format", "")
+    }
+    var full str = wsys.resolve_path(norm)
+    if m == "create" {
+        var achk str = cv_verify_ancestors_for_create(norm)
+        if achk == "exists" {
+            return cv_err_json("exists", "同名白板已存在，排他新建已拒绝覆盖", "")
+        }
+        if achk != "ok" {
+            return cv_err_json("out-of-scope", "拒绝向符号链接或工作区外路径创建白板", "")
+        }
+        var parent_rel str = cv_parent_rel(norm)
+        if parent_rel != "" {
+            var parent_full str = wsys.resolve_path(parent_rel)
+            if !File.is_dir(parent_full) {
+                fs.mkdir_all(parent_full)
+                var ws_canon str = cv_slash_norm(fs.canonical(wsys.root_dir()))
+                var p_canon str = cv_slash_norm(fs.canonical(parent_full))
+                if ws_canon == "" || p_canon != ws_canon + "/" + parent_rel {
+                    return cv_err_json("out-of-scope", "目标父目录校验失败", "")
+                }
+            }
+        }
+        var w_env str = write_source_versioned_impl(norm, "", content, "create")
+        var wp = cv_split_env(w_env)
+        var w_st str = wp[0]
+        var w_ver str = wp[1]
+        var w_note str = wp[2]
+        if w_st == "saved" {
+            var final_ver str = w_ver
+            if final_ver == "" {
+                var rb = cv_split_env(fs.versioned_read(full))
+                final_ver = rb[1]
+            }
+            var sz int = fs.size(full)
+            if sz < 0 { sz = content.len() }
+            var out_cr str = "{\"ok\":true,\"status\":\"saved\""
+            out_cr = out_cr + ",\"path\":\"" + cv_json_esc(norm) + "\""
+            out_cr = out_cr + ",\"expected_version\":\"" + cv_json_esc(final_ver) + "\""
+            out_cr = out_cr + ",\"bytes\":" + sz.str() + "}"
+            return out_cr
+        }
+        if w_st == "exists" {
+            return cv_err_json("exists", "同名白板已存在，排他新建已拒绝覆盖", "")
+        }
+        return cv_err_json(w_st, "排他创建白板失败：" + w_note, "")
+    }
+
+    // mode == "replace"
+    var exp str = expected_version.trim()
+    if exp == "" {
+        return cv_err_json("conflict", "缺少版本标识 expected_version，拒绝覆盖写盘", "")
+    }
+    var vchk str = cv_verify_existing_file(norm)
+    if vchk == "not-found" {
+        return cv_err_json("not-found", "目标白板不存在", "")
+    }
+    if vchk != "ok" {
+        return cv_err_json("out-of-scope", "拒绝写入符号链接或工作区外路径", "")
+    }
+    var cur_env str = fs.versioned_read(full)
+    var cur = cv_split_env(cur_env)
+    var cur_st str = cur[0]
+    if cur_st == "not-found" {
+        return cv_err_json("not-found", "目标白板不存在", "")
+    }
+    if cur_st == "undecodable" {
+        return cv_err_json("undecodable", "目标白板不是合法 UTF-8 文本，拒绝写盘", "")
+    }
+    if cur_st != "ok" {
+        return cv_err_json("read-failed", "读取当前白板版本失败", "")
+    }
+    var cur_ver str = cur[1]
+    if cur_ver != exp {
+        return cv_err_json("conflict", "白板磁盘版本已变化（expected_version 不匹配），已拒绝写盘", cur_ver)
+    }
+
+    var r_env str = write_source_versioned_impl(norm, exp, content, "replace")
+    var rp = cv_split_env(r_env)
+    var r_st str = rp[0]
+    var r_ver str = rp[1]
+    var r_note str = rp[2]
+    if r_st == "history-warn" {
+        r_env = write_source_versioned_impl(norm, exp, content, "replace-no-history")
+        rp = cv_split_env(r_env)
+        r_st = rp[0]
+        r_ver = rp[1]
+        r_note = rp[2]
+    }
+    if r_st == "saved" || r_st == "no-change" {
+        var final_ver2 str = r_ver
+        if final_ver2 == "" {
+            var rb2 = cv_split_env(fs.versioned_read(full))
+            final_ver2 = rb2[1]
+        }
+        var sz2 int = fs.size(full)
+        if sz2 < 0 { sz2 = content.len() }
+        var out_ok str = "{\"ok\":true,\"status\":\"" + cv_json_esc(r_st) + "\""
+        out_ok = out_ok + ",\"path\":\"" + cv_json_esc(norm) + "\""
+        out_ok = out_ok + ",\"expected_version\":\"" + cv_json_esc(final_ver2) + "\""
+        out_ok = out_ok + ",\"bytes\":" + sz2.str() + "}"
+        return out_ok
+    }
+    if r_st == "conflict" || r_st == "conflict-binary" || r_st == "conflict-unknown" {
+        return cv_err_json("conflict", "写入前检测到磁盘并发修改，已拒绝写盘", r_ver)
+    }
+    return cv_err_json(r_st, "原子保存白板失败：" + r_note, r_ver)
+}

@@ -92,6 +92,7 @@ pub fn cmd_catalog() List {
         { id: "view.local-graph", title: "打开局部星图（右栏）", shortcut: "", keywords: "local graph sidebar 局部 图谱 星图" },
         { id: "view.ai-copilot", title: "打开 AI 知识副驾驶", shortcut: "Ctrl+Shift+I", keywords: "ai copilot assistant aaid diff summarize polish tags 副驾驶 助手 摘要 润色 标签" },
         { id: "view.base", title: "打开 AutoBase 数据库", shortcut: "Ctrl+Shift+K", keywords: "base autobase database table kanban gallery 数据库 表格 看板 画廊 多维" },
+        { id: "view.canvas", title: "打开 AutoCanvas 白板", shortcut: "Ctrl+Shift+C", keywords: "canvas autocanvas whiteboard spatial board json 白板 画布 无限空间 导图" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
         { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },
@@ -447,6 +448,313 @@ pub fn anchor_amb_rows_build(cand_list List) List {
             context: cctx,
             display: disp,
         })
+        i = i + 1
+    }
+    return out
+}
+
+// ---- PLAN-066: Extracted pure helpers from app.at to keep app.at strictly < 9700 lines ----
+
+pub fn str_to_int(s str) int {
+    var acc int = 0
+    var neg bool = false
+    var started bool = false
+    var i int = 0
+    let n int = s.len()
+    while i < n {
+        let ch str = s.substr(i, 1)
+        if !started && ch == "-" {
+            neg = true
+            started = true
+        } else {
+            var d int = -1
+            if ch == "0" { d = 0 }
+            if ch == "1" { d = 1 }
+            if ch == "2" { d = 2 }
+            if ch == "3" { d = 3 }
+            if ch == "4" { d = 4 }
+            if ch == "5" { d = 5 }
+            if ch == "6" { d = 6 }
+            if ch == "7" { d = 7 }
+            if ch == "8" { d = 8 }
+            if ch == "9" { d = 9 }
+            if d >= 0 {
+                acc = acc * 10 + d
+                started = true
+            } else {
+                if started {
+                    break
+                }
+            }
+        }
+        i = i + 1
+    }
+    if neg { return -acc }
+    return acc
+}
+
+pub fn env_parse(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var at int = -1
+        var k int = 0
+        while k < rest.len() {
+            if rest.substr(k, 1) == "\n" {
+                at = k
+                k = rest.len()
+            } else {
+                k = k + 1
+            }
+        }
+        if at < 0 {
+            out.push(rest)
+            rest = ""
+        } else {
+            out.push(rest.substr(0, at))
+            rest = rest.substr(at + 1, rest.len() - at - 1)
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+pub fn backlink_rows_of(pages List, active str) List {
+    var out List = []
+    if active == "" {
+        return out
+    }
+    var i int = 0
+    while i < pages.len() {
+        var page = pages[i]
+        var ppath str = page.path
+        if ppath != active {
+            var links List = page.links
+            var k int = 0
+            while k < links.len() {
+                var lnk = links[k]
+                var ltp str = lnk.target_path
+                if ltp == active {
+                    var seen bool = false
+                    var d int = 0
+                    while d < out.len() {
+                        var prev = out[d]
+                        if prev.source_path == ppath {
+                            seen = true
+                        }
+                        d = d + 1
+                    }
+                    if !seen {
+                        out.push({ source_path: ppath, anchor: "" })
+                    }
+                }
+                k = k + 1
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub fn outlink_rows_of(pages List, active str) List {
+    var out List = []
+    var i int = 0
+    while i < pages.len() {
+        var page = pages[i]
+        var ppath str = page.path
+        if ppath == active {
+            var links List = page.links
+            var k int = 0
+            while k < links.len() {
+                var lnk = links[k]
+                var t str = lnk.target
+                var tp str = lnk.target_path
+                var ex bool = lnk.exists
+                var key str = tp
+                if key == "" {
+                    key = t
+                }
+                var seen bool = false
+                var d int = 0
+                while d < out.len() {
+                    var prev = out[d]
+                    var pk str = prev.target_path
+                    if pk == "" {
+                        pk = prev.target
+                    }
+                    if pk == key {
+                        seen = true
+                    }
+                    d = d + 1
+                }
+                if !seen {
+                    out.push({ target: t, exists: ex, target_path: tp })
+                }
+                k = k + 1
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub fn mentions_of(results List, active str, linked List) List {
+    var out List = []
+    if active == "" {
+        return out
+    }
+    var i int = 0
+    while i < results.len() {
+        var r = results[i]
+        var p str = r.path
+        var snip str = r.snippet
+        var keep bool = false
+        if p != active {
+            if snip != "" {
+                keep = true
+            }
+        }
+        if keep {
+            var k int = 0
+            while k < linked.len() {
+                var l = linked[k]
+                var sp str = l.source_path
+                if sp == p {
+                    keep = false
+                }
+                k = k + 1
+            }
+        }
+        if keep {
+            out.push({ path: p, snippet: snip })
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub fn push_recent(paths List, path str) List {
+    var out List = []
+    out.push(path)
+    var cap int = paths.len() + 1
+    if cap > 10 {
+        cap = 10
+    }
+    var i int = 0
+    while i < paths.len() {
+        var p str = paths[i]
+        if p != path {
+            if out.len() < cap {
+                out.push(p)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub fn recents_rekey(paths List, old_path str, new_path str) List {
+    var hit bool = false
+    var i int = 0
+    while i < paths.len() {
+        var p str = paths[i]
+        if p == old_path {
+            hit = true
+        }
+        i = i + 1
+    }
+    if !hit {
+        return paths
+    }
+    var dropped List = []
+    var j int = 0
+    while j < paths.len() {
+        var q str = paths[j]
+        if q != old_path {
+            dropped.push(q)
+        }
+        j = j + 1
+    }
+    return push_recent(dropped, new_path)
+}
+
+pub fn lc_recents_rekey(paths List, moves str) List {
+    var out = paths
+    if moves != "" {
+        var mvs = moves.split("*")
+        var i int = 0
+        while i < mvs.len() {
+            var pr str = mvs[i]
+            var pp = pr.split(">")
+            if pp.len() == 2 {
+                out = recents_rekey(out, pp[0], pp[1])
+            }
+            i = i + 1
+        }
+    }
+    return out
+}
+
+pub fn lc_remap_one(moves str, path str) str {
+    var out str = path
+    if moves != "" {
+        var mvs = moves.split("*")
+        var i int = 0
+        while i < mvs.len() {
+            var pr str = mvs[i]
+            var pp = pr.split(">")
+            if pp.len() == 2 {
+                var po str = pp[0]
+                var pn str = pp[1]
+                if out == po {
+                    out = pn
+                }
+            }
+            i = i + 1
+        }
+    }
+    return out
+}
+
+pub fn recents_split(raw str) List {
+    var out List = []
+    if raw == "" {
+        return out
+    }
+    var parts = raw.split("\n")
+    var i int = 0
+    while i < parts.len() {
+        var p str = parts[i]
+        if p != "" {
+            out.push(p)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub fn recents_join(paths List) str {
+    var out str = ""
+    var i int = 0
+    while i < paths.len() {
+        if i > 0 {
+            out = out + "\n"
+        }
+        var p str = paths[i]
+        out = out + p
+        i = i + 1
+    }
+    return out
+}
+
+pub fn titles_rows_of(pages List) List {
+    var out List = []
+    var i int = 0
+    while i < pages.len() {
+        var p = pages[i]
+        out.push({ path: p.path, dtitle: p.dtitle })
         i = i + 1
     }
     return out
