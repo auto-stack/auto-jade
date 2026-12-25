@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-055
-status: execution_done
+status: reviewed
 feature_name: 提供本地版本历史、差异比较与恢复副本
 author: [codex]
 created_at: 2026-12-22T08:13:23Z
-updated_at: 2026-12-25T06:30:00Z
+updated_at: 2026-12-25T06:36:00Z
 plan_revision: 2
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-047, PLAN-050]
 affects: [auto-jade, auto-down, auto-ui, auto-lang]
@@ -97,11 +97,15 @@ work 记录命令、候选提交、环境、期望与实测值、原始证据路
 - [x] T-01（work · 核对前置 · V-01/AC-01）auto-jade、auto-lang 在 `history.at` 建独立存储、提交状态与来源映射，验证重启选取。
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）auto-jade、auto-ui、auto-down 在历史面板接只读差异及恢复副本，验证冲突保护。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）auto-jade 在清理任务中加入配额、占用和异常保护，注入损坏及中断后复核。
-- [ ] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
+- [x] T-04（review · 依赖 T-03 · AC-04）按 §6 复核本案验收，记录独立结论。修复返回对应 work 步骤，失效证据重取。
 - [ ] T-05（merge · 依赖 T-04 · AC-05）核对实际合入版本，沉淀 §5 规范、更新路线与归档引用，记录关闭回执。
 
 ## 9. 复审记录
 
+- 2026-12-25 · `stage: review` · PLAN-055 r2 · `review_scope: final` · `outcome: pass` · `next: merge`（T-04 独立终审通过，`status: reviewed`，`current_step: 4`）。
+  - 正式评审文档：[PLAN-055-review.md](../reviews/PLAN-055-review.md)。
+  - 受审基线：`auto-jade` 分支 `plan-055-dev`、`reviewed_commit: a2a93d1`（基点 `7a85b46`，work 文档回执 `ffb43c2`；只读兄弟仓零改动）。
+  - 独立复核：覆盖 AC-01..AC-04 与 SD-01/SD-02（零 legacy `specs.json` 写入）；无头选择器 `--plan 055` 亲跑 3/3 全绿（128/128 断言：`055-v01-history-backend` 54/54 · 515 ms、`055-v02-diff-restore-vue` 30/30 · 2395 ms、`055-v03-quota-corrupt-isolation` 44/44 · 487 ms，均 ≤ 10 s）；另完成 4 组 34/34 独立边界探针与视觉截图核验，无阻断发现（3 项低优先级观察与无头/跨平台限制如实记录于评审文档）。交 T-05（merge）执行合入、规范落位、路线更新与归档。
 - 2026-12-25 · `stage: work` · PLAN-055 r2 · `outcome: pass` · `next: review`（T-01..T-03 全部完成，`status: execution_done`，`current_step: 3`）。
   - **工作树与候选提交**：分支 `plan-055-dev`（基点 `7a85b46`），工作树 `/home/zpm/autostack/.wt/jade-055/auto-jade`（只读仓 `auto-down`/`auto-ui`/`auto-lang`/`auto-web`/`auto-parser` 零源码改动）；候选提交 `a2a93d1`（实现 `src/back/history.at`、`src/back/{versioned_save,lifecycle,api}.at`、`src/front/history_panel.at`、`src/front/{app,editor_store,status_bar}.at`、`tests/default-editor/055/`、规范增量 `docs/specs/draft-recovery.md` §6 与 `docs/specs/editor-safety.md` §8）。
   - **构建与验证环境**：Linux aarch64；Node `v24.24.0`；`auto-ui-tool` (`/home/zpm/autostack/plan-artifacts/bin/auto-ui-tool`)；生成 Rust 后端 `auto-jade-8c139880-back`（`CARGO_BUILD_JOBS=6 CARGO_TARGET_DIR=/home/zpm/autostack/.wt/jade-055/target cargo build -p auto-jade-8c139880-back` 绿）；Vue 生成链 `AUTO_EXE=/home/zpm/autostack/plan-artifacts/plan-055/auto-gen-vue.sh node scripts/regen-vue.mjs`（`vue-tsc && vite build` 绿，engine dist 鲜度通过）；隔离端口后端 `9557`、前端 `5581`。
