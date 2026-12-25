@@ -1,12 +1,13 @@
 ---
 plan_id: PLAN-060
-status: reviewed
+status: archived
+completion_kind: delivered
 feature_name: Obsidian 知识库效率工作流（双链补全、命令面板、分屏与属性卡）
 author: [codex]
 created_at: 2026-12-25T18:22:00Z
-updated_at: 2026-12-25T19:45:00Z
+updated_at: 2026-12-25T19:48:00Z
 plan_revision: 1
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-058, PLAN-059]
 affects: [auto-jade, auto-down, auto-ui]
@@ -24,7 +25,7 @@ touched_goals:
 
 **auto-jade、auto-down 牵头，auto-ui 协同。** 补齐 Obsidian 日用最高频的知识库效率四件套：编辑态 `[[` 双链（含 `#标题`/`^块`）与 `#标签` 实时自动补全、`Ctrl+Shift+P` 统一命令面板、左右分屏（含标签固定与同步阅读）与双链悬停预览，以及文档顶部结构化 **Properties 属性卡片**与检索算子（`path:`/`tag:`/正则）。
 
-前置为 [058](archived/058-writing-shell-and-ui-polish.md) 与 [059](archived/059-block-lossless-rich-editor.md)。交付后按[二期体验路线](../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-060)收口。
+前置为 [058](058-writing-shell-and-ui-polish.md) 与 [059](059-block-lossless-rich-editor.md)。交付后按[二期体验路线](../../analysis/2026-12-25-obsidian-feishu-notion-experience-roadmap.md#plan-060)收口。
 
 ## 1. 目标
 
@@ -50,7 +51,7 @@ AutoUI 语义令牌、CodeMirror 6 光标前缀监听与单笔插入事务、既
 
 ### 界面设计图
 
-![PLAN-060 Obsidian 知识库效率工作流（双链补全、命令面板、分屏、悬停预览与属性卡）设计图](attachments/designs/060-pkm-palette-autocomplete-split.jpg)
+![PLAN-060 Obsidian 知识库效率工作流（双链补全、命令面板、分屏、悬停预览与属性卡）设计图](../attachments/designs/060-pkm-palette-autocomplete-split.jpg)
 
 ### 核心规格
 
@@ -99,7 +100,7 @@ AutoUI 语义令牌、CodeMirror 6 光标前缀监听与单笔插入事务、既
 - [x] T-02（work · 依赖 T-01 · V-02/AC-02）实现左右分屏对照、固定标签与只读双链悬停预览卡片。
 - [x] T-03（work · 依赖 T-02 · V-03/AC-03）实现文档顶部结构化 Properties 卡片与工作区 `path:`/`tag:`/正则检索增强，补齐 `tests/default-editor/060/` 与 SD-01/SD-02。
 - [x] T-04（review · 依赖 T-03 · AC-04）独立终审并出具 `docs/reviews/PLAN-060-review.md`。
-- [ ] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-060`。
+- [x] T-05（merge · 依赖 T-04 · AC-05）复验无回归后 fast-forward 合入、归档并清理 `.wt/jade-060`。
 
 ## 9. 复审记录
 
@@ -116,7 +117,8 @@ AutoUI 语义令牌、CodeMirror 6 光标前缀监听与单笔插入事务、既
 - 2026-12-25 · `stage: review` · PLAN-060 r1 · `review_scope: final` · `outcome: pass` · `next: merge`。
   - 受审基线：`auto-jade` `f60bca2`（基线 `612ab16`）、`auto-ui` `4295f38a`（基线 `2fe93e53`，仅改 `crates/auto-ui-tools/src/vue.rs`）、`auto-down` `ec81459`（只读干净）。
   - 独立复核：复跑 `--plan 060` 3/3 PASS（71/71 断言，全案 `wallMs <= 2383 ms`）、`auto-ui-tools` `plan060_` 1/1 PASS、回归 `--plan 059` 3/3 PASS（83/83 断言）与 `--plan 058` 4/4 PASS（112/112 断言）；完成 2 轮独立 Chromium 对抗探针（AC-01..AC-03、BOM+CRLF 逐字节无损、反链与快速悬停取消、双链重名/脏锚点与检索算子）及 6 张明暗主题截图目视复核；冻结规范增量 SD-01/SD-02 一致，零阻断发现（记录 O-1..O-3 低风险观察）。
-  - 正式评审报告：[PLAN-060-review.md](../reviews/PLAN-060-review.md)；待办门禁：T-05（merge / AC-05）。
+  - 正式评审报告：[PLAN-060-review.md](../../reviews/PLAN-060-review.md)；待办门禁：T-05（merge / AC-05）。
+- 2026-12-25 · `stage: merge` · PLAN-060 r1 · `outcome: delivered` · `status: archived` · `current_step: 5` · `total_steps: 5`。已 fast-forward 合入两仓默认分支：`auto-ui master` `4295f38a`、`auto-jade main` `410c8e6`（`--plan 060` 3/3 71/71 断言、`--plan 059` 3/3 83/83 断言、`--plan 058` 4/4 112/112 断言与 `auto-ui-tools plan060_` 1/1 全绿）；规范增量 SD-01（`docs/specs/editor-host-capabilities.md` §1.15）、SD-02（`docs/specs/wiki-link-navigation.md` §8）、`docs/ARCHITECTURE.md` 与二期体验路线已同步更新；计划归档至 `docs/plans/archived/060-pkm-efficiency-workflow.md`，`.wt/jade-060` 与临时产物已清理。评审报告见 [PLAN-060-review.md](../../reviews/PLAN-060-review.md)。
 
 ## 10. 待澄清事项
 
