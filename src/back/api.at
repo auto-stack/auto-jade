@@ -26,6 +26,60 @@
 use wsys: create_dir_impl, create_page_impl, daily_note_impl, delete_dir_impl, delete_page_impl, env_lookup, linkify_page_impl, links_json, move_dir_impl, move_page_impl, page_meta_json, page_names_json, path_exists, read_body, source_text, source_state_of, recent_paths_get_impl, recent_paths_set_impl, rename_dir_impl, rename_page_impl, resolve_wiki_link_json, root_dir, search_json, set_page_meta_impl, tags_json, trash_list_json, trash_purge_impl, trash_restore_impl, tree_json, write_body
 use drafts: d_alloc, d_begin, d_ckpt, d_list, d_pending, d_read, d_read_orig, d_settle
 use lifecycle: lc_commit_b_impl, lc_commit_impl, lc_plan_b_impl, lc_plan_impl
+use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
+
+/// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
+/// 这些类型只用于 `/api/knowledge-provider/1/*`；旧编辑器接口保持原形。
+pub type KpHealthOut = {
+    status: str
+    interface: str
+}
+
+pub type KpCapabilitiesOut = {
+    version: str
+    status: str
+    grant_epoch: str
+    source_ids: []str
+}
+
+pub type KpSource = {
+    source_id: str
+    resource_id: str
+    resource_version: str
+    locator: str
+}
+
+pub type KpItem = {
+    item_id: str
+    title: str
+    snippet: str
+    source: KpSource
+}
+
+pub type KpLookupOut = {
+    version: str
+    request_id: str
+    status: str
+    source: str
+    grant_epoch: str
+    truncated: bool
+    items: []KpItem
+}
+
+pub type KpRevealReceipt = {
+    visible: bool
+    item_id: str
+    source: KpSource
+}
+
+pub type KpRevealOut = {
+    version: str
+    request_id: str
+    status: str
+    source: str
+    grant_epoch: str
+    receipt: KpRevealReceipt
+}
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
 /// 兜底；缺席 "."。T-00 ③：automan.rs:1435 无条件覆盖 AUTO_PROJECT_DIR，
@@ -547,4 +601,31 @@ pub fn lc_plan_b(bundle str) str {
 #[api(method = "POST", path = "/api/lc_commit_b")]
 pub fn lc_commit_b(bundle str) str {
     return lc_commit_b_impl(bundle)
+}
+
+// ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────
+
+/// 无凭据、只读的接口标记。调用方在发送来源端凭据前先核对它。
+/// POST /api/knowledge-provider/1/health
+#[api(method = "POST", path = "/api/knowledge-provider/1/health")]
+pub fn knowledge_provider_health() KpHealthOut {
+    return kp_health()
+}
+
+/// POST /api/knowledge-provider/1/capabilities
+#[api(method = "POST", path = "/api/knowledge-provider/1/capabilities")]
+pub fn knowledge_provider_capabilities(cred any, version any) KpCapabilitiesOut {
+    return kp_capabilities(cred, version)
+}
+
+/// POST /api/knowledge-provider/1/lookup
+#[api(method = "POST", path = "/api/knowledge-provider/1/lookup")]
+pub fn knowledge_provider_lookup(cred any, version any, request_id any, source any, text any) KpLookupOut {
+    return kp_lookup(cred, version, request_id, source, text)
+}
+
+/// POST /api/knowledge-provider/1/reveal
+#[api(method = "POST", path = "/api/knowledge-provider/1/reveal")]
+pub fn knowledge_provider_reveal(cred any, version any, request_id any, grant_epoch any, source any, reference any) KpRevealOut {
+    return kp_reveal(cred, version, request_id, grant_epoch, source, reference)
 }

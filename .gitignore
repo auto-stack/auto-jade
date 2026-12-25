@@ -35,3 +35,7 @@ tests/default-editor/042/.work/
 # PLAN-043：定向用例的结果、截图与隔离工作区（可再生）
 tests/default-editor/043/.results/
 tests/default-editor/043/.runtime/
+
+# PLAN-058：定向用例的隔离 A/B 工作区、策略与结果（可再生）
+tests/default-editor/058/.results/
+tests/default-editor/058/.runtime/

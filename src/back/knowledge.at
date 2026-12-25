@@ -1,0 +1,604 @@
+// PLAN-058 knowledge provider implementation.
+//
+// Authorization is parsed only from the trusted policy file named by
+// AUTO_JADE_KNOWLEDGE_POLICY. Request fields never select a path, principal,
+// library or permission. A policy change advances the provider grant epoch
+// monotonically; restoring an old policy therefore never revives old refs.
+
+use api: KpHealthOut, KpCapabilitiesOut, KpLookupOut, KpRevealOut, KpRevealReceipt, KpItem, KpSource
+use util
+
+type KpGrant = {
+    ok: bool
+    principal: str
+    application: str
+    library_id: str
+    root: str
+    docs: List<str>
+}
+
+type KpDoc = {
+    ok: bool
+    index: int
+    rel: str
+    title: str
+    text: str
+    body: str
+    body_start: int
+    sha: str
+    size: int
+    mtime: int
+    resource_id: str
+    resource_version: str
+}
+
+// Per-server state lives in the process environment because this Rust source
+// profile initializes locals at declaration and has no module-level mutable
+// globals. Values are non-secret counters/maps; credentials never enter them.
+
+fn kp_version() str {
+    return "quick-lookup.knowledge/1"
+}
+
+pub fn kp_health() KpHealthOut {
+    return KpHealthOut { status: "ok", interface: "quick-lookup.knowledge-provider/1" }
+}
+
+fn kp_empty_grant() KpGrant {
+    return KpGrant { ok: false, principal: "", application: "", library_id: "", root: "", docs: [] }
+}
+
+fn kp_policy_path() str {
+    return Env.get("AUTO_JADE_KNOWLEDGE_POLICY")
+}
+
+fn kp_hash(s str) str {
+    // Small deterministic checksum for opaque ids/signatures. Not used as a
+    // password hash; the credential never appears in a locator.
+    var h int = 5381
+    var i int = 0
+    while i < s.len() {
+        let cp int = s.char_at(i).to_codepoint()
+        h = (h * 131 + cp) % 1000003
+        i = i + 1
+    }
+    return h.str()
+}
+
+fn kp_has_nul(s str) bool {
+    return s.contains("\u{0000}")
+}
+
+fn kp_token_ok(s str) bool {
+    if s == "" || kp_has_nul(s) {
+        return false
+    }
+    return s.byte_len() <= 4096
+}
+
+fn kp_rel_valid(rel str) bool {
+    if rel == "" || rel.contains(":") || rel.contains("\\") || kp_has_nul(rel) {
+        return false
+    }
+    if rel.starts_with("/") || rel.ends_with("/") || !rel.ends_with(".ad") {
+        return false
+    }
+    if rel.contains("..") {
+        return false
+    }
+    var segs = rel.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg.starts_with(".") || seg == "回收站" {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn kp_str_list_has(arr any, needle str) bool {
+    let n int = json.len(arr)
+    var i int = 0
+    while i < n {
+        if json.as_string(json.get_at(arr, i)) == needle {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn kp_boot_nonce() str {
+    var tag str = Env.get("AUTO_JADE_KNOWLEDGE_BOOT_TAG")
+    if tag == "" {
+        var seed str = Env.get("AUTO_JADE_KNOWLEDGE_BOOT")
+        if seed == "" {
+            seed = util.local_stamp() + ":" + Env.get("AUTO_HTTP_PORT")
+        }
+        tag = "b" + kp_hash(seed)
+        Env.set("AUTO_JADE_KNOWLEDGE_BOOT_TAG", tag)
+    }
+    return tag
+}
+
+fn kp_epoch_now() str {
+    let path str = kp_policy_path()
+    if path == "" {
+        return ""
+    }
+    if !File.exists(path) {
+        if Env.get("AUTO_JADE_KNOWLEDGE_POLICY_SEEN") != "#missing" {
+            let seq int = kp_str_int(Env.get("AUTO_JADE_KNOWLEDGE_EPOCH_SEQ")) + 1
+            Env.set("AUTO_JADE_KNOWLEDGE_POLICY_SEEN", "#missing")
+            Env.set("AUTO_JADE_KNOWLEDGE_EPOCH_SEQ", seq.str())
+            Env.set("AUTO_JADE_KNOWLEDGE_EPOCH", "kpe1:" + kp_boot_nonce() + ":" + seq.str() + ":missing")
+        }
+        return ""
+    }
+    let tag str = Hash.file_sha256(path)
+    if tag == "" {
+        return ""
+    }
+    if Env.get("AUTO_JADE_KNOWLEDGE_POLICY_SEEN") != tag {
+        let seq int = kp_str_int(Env.get("AUTO_JADE_KNOWLEDGE_EPOCH_SEQ")) + 1
+        Env.set("AUTO_JADE_KNOWLEDGE_POLICY_SEEN", tag)
+        Env.set("AUTO_JADE_KNOWLEDGE_EPOCH_SEQ", seq.str())
+        Env.set("AUTO_JADE_KNOWLEDGE_EPOCH", "kpe1:" + kp_boot_nonce() + ":" + seq.str() + ":" + tag.substr(0, 16))
+    }
+    return Env.get("AUTO_JADE_KNOWLEDGE_EPOCH")
+}
+
+fn kp_title_of(rel str) str {
+    let parts = rel.split("/")
+    let name str = parts[parts.len() - 1]
+    let segs = name.split(".ad")
+    if segs.len() > 0 {
+        return segs[0]
+    }
+    return name
+}
+
+fn kp_pick_library(libs any, id str) str {
+    let n int = json.len(libs)
+    var i int = 0
+    while i < n {
+        let lib = json.get_at(libs, i)
+        if json.as_string(json.get(lib, "id")) == id {
+            return json.as_string(json.get(lib, "root"))
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn kp_grant(cred str, op str) KpGrant {
+    var out KpGrant = kp_empty_grant()
+    if cred == "" || kp_has_nul(cred) {
+        return out
+    }
+    let path str = kp_policy_path()
+    if path == "" || !File.exists(path) {
+        return out
+    }
+    let raw str = File.read_text(path)
+    if raw == "" {
+        return out
+    }
+    let root = json.parse(raw)
+        let grants = json.get(root, "grants")
+        let libs = json.get(root, "libraries")
+        let n int = json.len(grants)
+        var i int = 0
+        while i < n {
+            let g = json.get_at(grants, i)
+            if json.as_string(json.get(g, "cred")) == cred {
+                if json.as_string(json.get(g, "source")) == "autojade" {
+                    if kp_str_list_has(json.get(g, "operations"), op) {
+                        let principal str = json.as_string(json.get(g, "principal"))
+                        let application str = json.as_string(json.get(g, "application"))
+                        let library_id str = json.as_string(json.get(g, "library"))
+                        let root_path str = kp_pick_library(libs, library_id)
+                        if principal != "" && application != "" && library_id != "" && root_path != "" {
+                            let raw_docs = json.get(g, "documents")
+                            var docs List<str> = []
+                            var di int = 0
+                            while di < json.len(raw_docs) {
+                                let rel str = json.as_string(json.get_at(raw_docs, di))
+                                if kp_rel_valid(rel) {
+                                    docs.push(rel)
+                                }
+                                di = di + 1
+                            }
+                            if docs.len() > 0 {
+                                docs.sort()
+                                out.ok = true
+                                out.principal = principal
+                                out.application = application
+                                out.library_id = library_id
+                                out.root = root_path
+                                out.docs = docs
+                                return out
+                            }
+                        }
+                    }
+                }
+            }
+        i = i + 1
+    }
+    return out
+}
+
+fn kp_body_of(text str) str {
+    var t str = text
+    var had_bom bool = false
+    if t.starts_with("\uFEFF") {
+        had_bom = true
+        t = t.substr(1, t.len() - 1)
+    }
+    if t.starts_with("---\n") || t.starts_with("---\r\n") {
+        let p1 = t.split("\n---\n")
+        let p2 = t.split("\n---\r\n")
+        if p1.len() > 1 || p2.len() > 1 {
+            if p1.len() > 1 && p2.len() > 1 {
+                if p1[0].byte_len() <= p2[0].byte_len() {
+                    return p1[1]
+                }
+                return p2[1]
+            }
+            if p1.len() > 1 {
+                return p1[1]
+            }
+            return p2[1]
+        }
+        // An unterminated frontmatter is not a body; never search metadata.
+        return ""
+    }
+    if had_bom {
+        return t
+    }
+    return text
+}
+
+fn kp_alloc_instance(key str, boot_tag str) str {
+    let key_hash str = kp_hash(key)
+    let map str = Env.get("AUTO_JADE_KNOWLEDGE_INST_MAP")
+    let rows = map.split("|")
+    var i int = 0
+    while i < rows.len() {
+        let row str = rows[i]
+        let pair = row.split(":")
+        if pair.len() == 2 && pair[0] == key_hash {
+            return pair[1]
+        }
+        i = i + 1
+    }
+    let seq int = kp_str_int(Env.get("AUTO_JADE_KNOWLEDGE_INST_SEQ")) + 1
+    Env.set("AUTO_JADE_KNOWLEDGE_INST_SEQ", seq.str())
+    let made str = boot_tag + "-" + seq.str()
+    Env.set("AUTO_JADE_KNOWLEDGE_INST_MAP", map + key_hash + ":" + made + "|")
+    return made
+}
+
+fn kp_doc(g KpGrant, idx int) KpDoc {
+    var d KpDoc = KpDoc { ok: false, index: idx, rel: "", title: "", text: "", body: "", body_start: 0, sha: "", size: 0, mtime: 0, resource_id: "", resource_version: "" }
+    let rel str = g.docs[idx]
+    let full str = g.root + "/" + rel
+    if !File.exists(full) {
+        return d
+    }
+    var size0 int = File.size(full)
+    if size0 < 0 {
+        return d
+    }
+    let hash0 str = Hash.file_sha256(full)
+    let raw0 str = File.read_text(full)
+    let raw1 str = File.read_text(full)
+    let hash1 str = Hash.file_sha256(full)
+    if raw0 != raw1 || hash0 != hash1 {
+        return d
+    }
+    let size int = File.size(full)
+    let mtime int = fs.mtime(full)
+    if size0 != size || size < 0 || hash1 == "" {
+        return d
+    }
+    let identity str = hash1 + ":" + size.str() + ":" + mtime.str()
+    if size > 0 && raw1 == "" {
+        return d
+    }
+    let body str = kp_body_of(raw1)
+    let body_start int = raw1.byte_len() - body.byte_len()
+    let boot_tag str = kp_hash(kp_boot_nonce())
+    let key str = g.principal + "|" + g.application + "|" + g.library_id + "|" + g.root + "|" + idx.str() + "|" + rel + "|" + hash1 + "|" + size.str() + "|" + identity
+    let inst str = kp_alloc_instance(key, boot_tag)
+    d.ok = true
+    d.rel = rel
+    d.title = kp_title_of(rel)
+    d.text = raw1
+    d.body = body
+    d.body_start = body_start
+    d.sha = hash1
+    d.size = size
+    d.mtime = mtime
+    d.resource_id = "jade.res1:" + idx.str() + ":" + kp_hash(g.principal + "|" + g.application + "|" + g.library_id) + ":" + inst
+    d.resource_version = "jade.rev1:" + hash1 + ":" + size.str()
+    return d
+}
+
+fn kp_owner_tag(g KpGrant) str {
+    return kp_hash(g.principal + "|" + g.application + "|" + g.library_id)
+}
+
+fn kp_locator(epoch str, owner_tag str, resource_id str, resource_version str, item_id str, qh str, start int, end int) str {
+    let body str = epoch + "|" + owner_tag + "|" + resource_id + "|" + resource_version + "|" + item_id + "|" + qh + "|" + start.str() + "|" + end.str()
+    return "jade.loc1|" + qh + "|" + item_id + "|" + start.str() + "|" + end.str() + "|" + kp_hash(body)
+}
+
+fn kp_cap_empty(status str) KpCapabilitiesOut {
+    return KpCapabilitiesOut { version: kp_version(), status: status, grant_epoch: "", source_ids: [] }
+}
+
+pub fn kp_capabilities(cred any, version any) KpCapabilitiesOut {
+    if json.as_string(version) != kp_version() {
+        return kp_cap_empty("version_mismatch")
+    }
+    let c str = json.as_string(cred)
+    let g KpGrant = kp_grant(c, "knowledge_capabilities")
+    if !g.ok {
+        return kp_cap_empty("unauthorized")
+    }
+    let epoch str = kp_epoch_now()
+    if epoch == "" {
+        return kp_cap_empty("unauthorized")
+    }
+    var out KpCapabilitiesOut = kp_cap_empty("ok")
+    out.grant_epoch = epoch
+    out.source_ids.push("autojade")
+    return out
+}
+
+fn kp_lookup_empty(request_id str, status str) KpLookupOut {
+    return KpLookupOut { version: kp_version(), request_id: request_id, status: status, source: "autojade", grant_epoch: "", truncated: false, items: [] }
+}
+
+pub fn kp_lookup(cred any, version any, request_id any, source any, text any) KpLookupOut {
+    let c str = json.as_string(cred)
+    let v str = json.as_string(version)
+    let rid str = json.as_string(request_id)
+    let src str = json.as_string(source)
+    let txt str = json.as_string(text)
+    if v != kp_version() {
+        return kp_lookup_empty(rid, "version_mismatch")
+    }
+    let g KpGrant = kp_grant(c, "knowledge_lookup")
+    if !g.ok {
+        return kp_lookup_empty(rid, "unauthorized")
+    }
+    if rid == "" || kp_has_nul(rid) {
+        return kp_lookup_empty(rid, "invalid_input")
+    }
+    if src != "autojade" {
+        return kp_lookup_empty(rid, "invalid_input")
+    }
+    if kp_has_nul(txt) {
+        return kp_lookup_empty(rid, "invalid_input")
+    }
+    let q str = txt.trim()
+    if q == "" || q.byte_len() > 512 {
+        return kp_lookup_empty(rid, "invalid_input")
+    }
+    let epoch str = kp_epoch_now()
+    if epoch == "" {
+        return kp_lookup_empty(rid, "unauthorized")
+    }
+    var items List<KpItem> = []
+    var truncated bool = false
+    var hits int = 0
+    let qh str = kp_hash(q)
+    var di int = 0
+    while di < g.docs.len() {
+        let d KpDoc = kp_doc(g, di)
+        if d.ok {
+            let parts = d.body.split(q)
+            if parts.len() > 1 && parts[0].byte_len() + q.byte_len() <= d.body.byte_len() {
+                if hits < 10 {
+                    let start_in_body int = parts[0].byte_len()
+                    let start int = d.body_start + start_in_body
+                    let end int = start + q.byte_len()
+                    let pos_chars int = parts[0].len()
+                    var before str = ""
+                    if pos_chars > 16 {
+                        before = d.body.substr(pos_chars - 16, 16)
+                    } else {
+                        before = d.body.substr(0, pos_chars)
+                    }
+                    var after str = ""
+                    if pos_chars + q.len() < d.body.len() {
+                        after = d.body.substr(pos_chars + q.len(), 16)
+                    }
+                    let snip str = before + q + after
+                    let item_id str = "jade.item1:" + di.str() + ":" + qh + ":" + start.str() + ":" + end.str()
+                    items.push(KpItem {
+                        item_id: item_id,
+                        title: d.title,
+                        snippet: snip,
+                        source: KpSource {
+                            source_id: "autojade",
+                            resource_id: d.resource_id,
+                            resource_version: d.resource_version,
+                            locator: kp_locator(epoch, kp_owner_tag(g), d.resource_id, d.resource_version, item_id, qh, start, end)
+                        }
+                    })
+                    hits = hits + 1
+                } else {
+                    truncated = true
+                }
+            }
+        }
+        di = di + 1
+    }
+    // Recheck the live grant before returning any content-bearing result.
+    let g2 KpGrant = kp_grant(c, "knowledge_lookup")
+    if !g2.ok {
+        return kp_lookup_empty(rid, "unauthorized")
+    }
+    let epoch2 str = kp_epoch_now()
+    if epoch2 != epoch {
+        return kp_lookup_empty(rid, "unauthorized")
+    }
+    if hits == 0 {
+        return kp_lookup_empty(rid, "not_found")
+    }
+    var out KpLookupOut = kp_lookup_empty(rid, "ok")
+    out.grant_epoch = epoch
+    out.truncated = truncated
+    out.items = items
+    return out
+}
+
+fn kp_reveal_empty(request_id str, status str) KpRevealOut {
+    return KpRevealOut {
+        version: kp_version(),
+        request_id: request_id,
+        status: status,
+        source: "autojade",
+        grant_epoch: "",
+        receipt: KpRevealReceipt {
+            visible: false,
+            item_id: "",
+            source: KpSource { source_id: "", resource_id: "", resource_version: "", locator: "" }
+        }
+    }
+}
+
+fn kp_char_index(text str, byte_target int) int {
+    if byte_target == 0 {
+        return 0
+    }
+    var bytes int = 0
+    var i int = 0
+    while i < text.len() && bytes < byte_target {
+        let cp int = text.char_at(i)
+        if cp < 128 {
+            bytes = bytes + 1
+        } else {
+            if cp < 2048 {
+                bytes = bytes + 2
+            } else {
+                if cp < 65536 {
+                    bytes = bytes + 3
+                } else {
+                    bytes = bytes + 4
+                }
+            }
+        }
+        i = i + 1
+    }
+    if bytes != byte_target {
+        return -1
+    }
+    return i
+}
+
+fn kp_str_int(s str) int {
+    if s == "" {
+        return -1
+    }
+    var i int = 0
+    var out int = 0
+    while i < s.len() {
+        let cp int = s.char_at(i).to_codepoint()
+        if cp < 48 || cp > 57 {
+            return -1
+        }
+        out = out * 10 + (cp - 48)
+        i = i + 1
+    }
+    return out
+}
+
+pub fn kp_reveal(cred any, version any, request_id any, grant_epoch any, source any, reference any) KpRevealOut {
+    let c str = json.as_string(cred)
+    let v str = json.as_string(version)
+    let rid str = json.as_string(request_id)
+    let src str = json.as_string(source)
+    let given_epoch str = json.as_string(grant_epoch)
+    if v != kp_version() {
+        return kp_reveal_empty(rid, "version_mismatch")
+    }
+    let g KpGrant = kp_grant(c, "knowledge_reveal")
+    if !g.ok {
+        return kp_reveal_empty(rid, "unauthorized")
+    }
+    let epoch str = kp_epoch_now()
+    if epoch == "" {
+        return kp_reveal_empty(rid, "unauthorized")
+    }
+    let item_id str = json.as_string(json.get(reference, "item_id"))
+    let rsrc = json.get(reference, "source")
+    let rsid str = json.as_string(json.get(rsrc, "source_id"))
+    let resource_id str = json.as_string(json.get(rsrc, "resource_id"))
+    let resource_version str = json.as_string(json.get(rsrc, "resource_version"))
+    let locator str = json.as_string(json.get(rsrc, "locator"))
+    if rid == "" || kp_has_nul(rid) || src != "autojade" || !kp_token_ok(given_epoch) || !kp_token_ok(item_id) || !kp_token_ok(resource_id) || !kp_token_ok(resource_version) || !kp_token_ok(locator) || rsid != "autojade" {
+        return kp_reveal_empty(rid, "invalid_input")
+    }
+    if given_epoch != epoch {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    let lp = locator.split("|")
+    if lp.len() != 6 || lp[0] != "jade.loc1" {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    let qh str = lp[1]
+    let loc_item str = lp[2]
+    let start int = kp_str_int(lp[3])
+    let end int = kp_str_int(lp[4])
+    let sig str = lp[5]
+    if start < 0 || end <= start || end > 65536 {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    // Find the current document by comparing a recomputed opaque id against
+    // every document in this grant's authorized set (no path is accepted from
+    // the request).
+    var found KpDoc = KpDoc { ok: false, index: -1, rel: "", title: "", text: "", body: "", body_start: 0, sha: "", size: 0, mtime: 0, resource_id: "", resource_version: "" }
+    var di int = 0
+    while di < g.docs.len() {
+        let d KpDoc = kp_doc(g, di)
+        if d.ok && d.resource_id == resource_id {
+            found = d
+        }
+        di = di + 1
+    }
+    if !found.ok {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    if found.resource_version != resource_version || lp[1] != qh || loc_item != item_id {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    if !kp_token_ok(qh) {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    let expected_sig str = kp_hash(epoch + "|" + kp_owner_tag(g) + "|" + found.resource_id + "|" + found.resource_version + "|" + item_id + "|" + qh + "|" + start.str() + "|" + end.str())
+    if sig != expected_sig {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    if end > found.text.byte_len() {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    let sc int = kp_char_index(found.text, start)
+    let ec int = kp_char_index(found.text, end)
+    if sc < 0 || ec < 0 || ec <= sc {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    let slice str = found.text.substr(sc, ec - sc)
+    if kp_hash(slice) != qh || slice.byte_len() != end - start {
+        return kp_reveal_empty(rid, "stale_reference")
+    }
+    // A verified range has been resolved. The visible-display bridge is a
+    // separate host capability; until the window confirms it, this provider
+    // must not report a successful receipt.
+    return kp_reveal_empty(rid, "source_unavailable")
+}
