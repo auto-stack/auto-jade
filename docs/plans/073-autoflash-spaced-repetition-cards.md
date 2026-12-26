@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-073
-status: execution_done
+status: executing
 feature_name: AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎（零污染原文）
 author: [codex]
 created_at: 2026-12-26T12:35:00Z
-updated_at: 2026-12-26T14:00:00Z
+updated_at: 2026-12-26T14:20:00Z
 plan_revision: 1
-current_step: 3
+current_step: 2
 total_steps: 5
 depends_on: [PLAN-072]
 affects: [auto-jade]
@@ -61,8 +61,8 @@ touched_goals:
 
 ## 5. 执行步骤
 - [x] T-01（work · V-01/AC-01）实现 `src/back/flashcards.at` + `src/back/api.at`（闪卡抽取、隔离 SM-2 调度与损坏回退）。
-- [x] T-02（work · V-02/AC-02）实现 `src/front/flashcards_panel.at` + `scripts/autoflash-client.ts`（沉浸式复习舞台、键盘翻卡评分与跳源定位）。
-- [x] T-03（work）补齐 `tests/default-editor/073/`、明暗截图与 SD-01/SD-02，确认 `--plan 073` 与 `--plan 071`/`072` 零回归。
+- [ ] T-02（work · V-02/AC-02）实现 `src/front/flashcards_panel.at` + `scripts/autoflash-client.ts`（沉浸式复习舞台、键盘翻卡评分与跳源定位；Round 1 复审因 `F-01` 后台 `.cm-content` 未失焦导致键击穿透而重开）。
+- [ ] T-03（work）补齐 `tests/default-editor/073/`、明暗截图与 SD-01/SD-02，确认 `--plan 073` 与 `--plan 071`/`072` 零回归（需补齐 `F-01` 回归断言并重跑验证）。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-073-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-073`。
 
@@ -74,3 +74,4 @@ touched_goals:
   - 明暗截图目视核验通过：`/home/zpm/autostack/plan-artifacts/plan-073/v01-autoflash-dark.png` 与 `v01-autoflash-light.png`；
   - 规范增量落盘：SD-01 (`docs/specs/editor-host-capabilities.md` §1.28)、SD-02 (`docs/specs/editor-safety.md` §19)；
   - 待办门禁：T-04 独立复审、T-05 合入归档。`next: review`。
+- 2026-12-26 · `stage: review` · PLAN-073 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: 716db7f`（`plan-073-dev`, base `c85d4d6`）· 详见 [PLAN-073-review.md](../reviews/PLAN-073-review.md) · 影响任务 `T-02, T-03`（`F-01`：`.cm-content` 聚焦下按 `Ctrl+Shift+R` 开浮层后未失焦/未接管焦点，导致翻面前按 `1`–`4` 穿透写入后台编辑器缓冲区并触发 `.auto-jade/drafts/` 落盘）· `next: work`（修复 `F-01` 并补测后交 T-04 Round 2 聚焦复审）。
