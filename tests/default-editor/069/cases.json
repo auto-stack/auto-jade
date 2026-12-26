@@ -1,0 +1,31 @@
+{
+  "plan": "069",
+  "cases": [
+    {
+      "id": "069-v01-tasks-backend-one-byte-toggle",
+      "plan": "069",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: GET /api/tasks_query (pure read-only, skips BOM+CRLF FM & ```/~~~ fenced code, extracts due/priority/tags outside inline backticks, summary counters), POST /api/task_toggle (exact 1-byte diff on BOM+CRLF+CJK both false->true and true->false, rejects stale version / bad offset / mid-UTF-8 / FM / code / symlinks with zero writes), POST /api/task_quick_add (newline sanitization, template create, BOM+CRLF lossless append, rejects invalid due & symlinked daily/ with zero writes)",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/069/v01-tasks-backend-one-byte-toggle.test.mjs"],
+      "expected_assertions": 44,
+      "result_file": "tests/default-editor/069/.results/069-v01-tasks-backend-one-byte-toggle.json"
+    },
+    {
+      "id": "069-v02-autotasks-hub-vue",
+      "plan": "069",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium Ctrl+Shift+L / Ribbon / Ctrl+Shift+P opening, KPI pills & all 6 filter tabs + search, 1-byte in-place checkbox toggle surviving reload + clean open-tab sync without false dirty, dirty-tab amber lock guard on checkboxes & Quick-Add (zero disk writes), Quick-Add creating/appending to today's note, click filename:line jump, XSS escaping, Escape returning focus to .cm-content, and Dark/Light theme screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/069/v02-autotasks-hub-vue.test.mjs"],
+      "expected_assertions": 32,
+      "result_file": "tests/default-editor/069/.results/069-v02-autotasks-hub-vue.json"
+    }
+  ]
+}

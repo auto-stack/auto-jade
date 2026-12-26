@@ -1,0 +1,1388 @@
+// back/tasks.at — PLAN-069 AutoTasks Global Checklist Hub backend:
+//   1. GET  /api/tasks_query — pure read-only workspace scan (ZERO disk writes):
+//      - Recursively scans all verified canonical non-symlink UTF-8 .md/.ad files
+//        (skipping dotdirs/dotfiles, symlinks, non-UTF-8 files).
+//      - Strictly skips [0, fmEnd) YAML Frontmatter (supporting UTF-8 BOM + CRLF/LF)
+//        and fenced code blocks (``` / ~~~).
+//      - Parses standard task lines: optional indent + optional blockquote (> ) +
+//        list marker (- / * / + / <digits>. ) + checkbox ([ ] / [x] / [X] ).
+//      - Records exact UTF-8 byte offset `marker_byte_offset` pointing directly to
+//        the 1 ASCII state byte inside [ ] / [x] / [X], plus PLAN-044 `expected_version`.
+//      - Extracts calendar-valid due date (`📅 YYYY-MM-DD` / `due:YYYY-MM-DD`),
+//        priority (`⏫`/`P0`, `🔼`/`P1`, `🔽`/`P2`), and deduplicated `#tag` tokens
+//        outside inline backtick code spans.
+//   2. POST /api/task_toggle — exact 1-byte atomic in-place checkbox toggle:
+//      - Four-layer verification before ANY write:
+//        (1) Workspace boundary + fs.canonical exact match + non-symlink + .md/.ad + UTF-8;
+//        (2) PLAN-044 expected_version matches disk version (else conflict, ZERO writes);
+//        (3) Exact byte & UTF-8 boundary check + structural task-line check outside FM/code
+//            + `[` + expected marker (` ` vs `x`/`X`) + `]` (else mismatch, ZERO writes);
+//        (4) Splices ONLY [marker_byte_offset, marker_byte_offset + 1) preserving every
+//            other byte (BOM, CRLF, Frontmatter, indentation, wikilinks, trailing newlines)
+//            100% bit-for-bit identical, saved via PLAN-044 write_source_versioned_impl.
+//   3. POST /api/task_quick_add — safe single-line append to Today's Daily Note:
+//      - Sanitizes single-line text (strips \r/\n/control chars), validates optional due
+//        (calendar-valid YYYY-MM-DD), priority (""|"P0"|"P1"|"P2"), date_override.
+//      - Rejects symlinked daily/ or symlinked daily note with ZERO writes.
+//      - Exclusive-creates daily/<date>.ad (expanding templates/daily.{ad,md} if present)
+//        via PLAN-044 "create", or appends cleanly preserving BOM & CRLF/LF via "replace".
+
+use wsys
+use util
+use ranges: blen, cw
+use document_catalog: DocPage, doc_ext_of, doc_stem_of, cat_dir_of
+use versioned_save: write_source_versioned_impl
+use templates_bookmarks: tb_expand_vars
+
+fn tk_bool_str(b bool) str {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+fn tk_json_esc(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc.slice(1, enc.len() - 1)
+    }
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return r
+}
+
+fn tk_json_str_arr(items List<str>) str {
+    var out str = "["
+    var i int = 0
+    while i < items.len() {
+        if i > 0 {
+            out = out + ","
+        }
+        out = out + "\"" + tk_json_esc(items[i]) + "\""
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn tk_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn tk_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn tk_has_control_or_backslash(s str) bool {
+    if s.contains("\\") {
+        return true
+    }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn tk_validate_doc_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if tk_has_control_or_backslash(raw) || tk_has_control_or_backslash(t) {
+        return ""
+    }
+    if t.starts_with("/") || t.ends_with("/") {
+        return ""
+    }
+    if t.contains(":") {
+        return ""
+    }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." {
+            return ""
+        }
+        if seg.starts_with(".") {
+            return ""
+        }
+        i = i + 1
+    }
+    if doc_ext_of(t) == "" {
+        return ""
+    }
+    if doc_stem_of(t) == "" {
+        return ""
+    }
+    return t
+}
+
+fn tk_verify_existing_doc(norm str) str {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) {
+        return "not-found"
+    }
+    if File.is_dir(full) {
+        return "is-dir"
+    }
+    var ws_canon str = tk_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = tk_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" {
+        return "out-of-scope"
+    }
+    var expected str = ws_canon + "/" + norm
+    if file_canon != expected {
+        return "out-of-scope"
+    }
+    return "ok"
+}
+
+fn tk_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+fn tk_collect_verified_docs() List<DocPage> {
+    var out List<DocPage> = []
+    var ws str = wsys.root_dir()
+    var tj str = fs.tree(ws, 8)
+    var segs List<str> = tj.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = tk_decode_tree_id(head[0])
+                var norm str = tk_validate_doc_path(rel)
+                if norm != "" && tk_verify_existing_doc(norm) == "ok" {
+                    var fx str = doc_ext_of(norm)
+                    var stem str = doc_stem_of(norm)
+                    out.push(DocPage { stem: stem, rel: norm, fmt: fx })
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn tk_ascii_lower_byte(ch str) str {
+    if ch == "A" { return "a" }
+    if ch == "B" { return "b" }
+    if ch == "C" { return "c" }
+    if ch == "D" { return "d" }
+    if ch == "E" { return "e" }
+    if ch == "F" { return "f" }
+    if ch == "G" { return "g" }
+    if ch == "H" { return "h" }
+    if ch == "I" { return "i" }
+    if ch == "J" { return "j" }
+    if ch == "K" { return "k" }
+    if ch == "L" { return "l" }
+    if ch == "M" { return "m" }
+    if ch == "N" { return "n" }
+    if ch == "O" { return "o" }
+    if ch == "P" { return "p" }
+    if ch == "Q" { return "q" }
+    if ch == "R" { return "r" }
+    if ch == "S" { return "s" }
+    if ch == "T" { return "t" }
+    if ch == "U" { return "u" }
+    if ch == "V" { return "v" }
+    if ch == "W" { return "w" }
+    if ch == "X" { return "x" }
+    if ch == "Y" { return "y" }
+    if ch == "Z" { return "z" }
+    return ch
+}
+
+fn tk_ascii_lower(s str) str {
+    var n int = blen(s)
+    var i int = 0
+    var out str = ""
+    while i < n {
+        var w int = cw(s, i)
+        if w <= 0 { w = 1 }
+        if w == 1 {
+            out = out + tk_ascii_lower_byte(s.sub(i, i + 1))
+        } else {
+            out = out + s.sub(i, i + w)
+        }
+        i = i + w
+    }
+    return out
+}
+
+fn tk_list_contains_ci(items List<str>, target str) bool {
+    var tl str = tk_ascii_lower(target)
+    var i int = 0
+    while i < items.len() {
+        if tk_ascii_lower(items[i]) == tl {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn tk_list_push_unique_ci(items List<str>, val str) List<str> {
+    if val != "" && !tk_list_contains_ci(items, val) {
+        items.push(val)
+    }
+    return items
+}
+
+fn tk_is_digit_byte(ch str) bool {
+    return blen(ch) == 1 && ch >= "0" && ch <= "9"
+}
+
+fn tk_is_ascii_word_byte(ch str) bool {
+    if blen(ch) != 1 {
+        return false
+    }
+    if ch >= "0" && ch <= "9" { return true }
+    if ch >= "A" && ch <= "Z" { return true }
+    if ch >= "a" && ch <= "z" { return true }
+    if ch == "_" { return true }
+    return false
+}
+
+fn tk_all_digits(s str) bool {
+    if s == "" {
+        return false
+    }
+    var n int = blen(s)
+    var i int = 0
+    while i < n {
+        if !tk_is_digit_byte(s.sub(i, i + 1)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn tk_is_leap_year(y int) bool {
+    if y % 400 == 0 { return true }
+    if y % 100 == 0 { return false }
+    return y % 4 == 0
+}
+
+fn tk_days_in_month(y int, m int) int {
+    if m == 1 || m == 3 || m == 5 || m == 7 || m == 8 || m == 10 || m == 12 { return 31 }
+    if m == 4 || m == 6 || m == 9 || m == 11 { return 30 }
+    if m == 2 {
+        if tk_is_leap_year(y) { return 29 }
+        return 28
+    }
+    return 0
+}
+
+fn tk_is_valid_date_key(key str) bool {
+    if blen(key) != 10 {
+        return false
+    }
+    if key.sub(4, 5) != "-" || key.sub(7, 8) != "-" {
+        return false
+    }
+    var ys str = key.sub(0, 4)
+    var ms str = key.sub(5, 7)
+    var ds str = key.sub(8, 10)
+    if !tk_all_digits(ys) || !tk_all_digits(ms) || !tk_all_digits(ds) {
+        return false
+    }
+    var y int = util.parse_int(ys)
+    var m int = util.parse_int(ms)
+    var d int = util.parse_int(ds)
+    if y < 1900 || y > 2999 { return false }
+    if m < 1 || m > 12 { return false }
+    var max_d int = tk_days_in_month(y, m)
+    if d < 1 || d > max_d { return false }
+    return true
+}
+
+fn tk_local_day_safe() str {
+    var d str = util.local_day()
+    if tk_is_valid_date_key(d) {
+        return d
+    }
+    return "1970-01-01"
+}
+
+fn tk_local_time_hhmm() str {
+    var ts str = util.local_stamp()
+    if ts.len() >= 16 {
+        return ts.slice(11, 16)
+    }
+    return "09:00"
+}
+
+/// Lossless BOM + Frontmatter splitter.
+/// Returns [bom, has_fm("1"|"0"), open_delim, fm_inner, close_delim, body_exact].
+fn tk_split_doc(raw str) List<str> {
+    var out List<str> = []
+    var bom str = ""
+    var rest str = raw
+    if rest.starts_with("\uFEFF") {
+        bom = "\uFEFF"
+        var bp = util.split_once(rest, "\uFEFF")
+        if bp.len() == 2 {
+            rest = bp[1]
+        }
+    }
+    var open_delim str = ""
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        open_delim = "---\r\n"
+        var p = util.split_once(rest, "---\r\n")
+        if p.len() == 2 {
+            after = p[1]
+        }
+    } else if rest.starts_with("---\n") {
+        open_delim = "---\n"
+        var p2 = util.split_once(rest, "---\n")
+        if p2.len() == 2 {
+            after = p2[1]
+        }
+    } else {
+        out.push(bom)
+        out.push("0")
+        out.push("")
+        out.push("")
+        out.push("")
+        out.push(rest)
+        return out
+    }
+    if after.starts_with("---\r\n") {
+        var pe1 = util.split_once(after, "---\r\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\r\n")
+        if pe1.len() == 2 { out.push(pe1[1]) } else { out.push("") }
+        return out
+    }
+    if after.starts_with("---\n") {
+        var pe2 = util.split_once(after, "---\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\n")
+        if pe2.len() == 2 { out.push(pe2[1]) } else { out.push("") }
+        return out
+    }
+    if after == "---" || after == "---\r" {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push(after)
+        out.push("")
+        return out
+    }
+    var m1 = util.split_once(after, "\n---\n")
+    var m2 = util.split_once(after, "\n---\r\n")
+    var has1 bool = m1.len() == 2
+    var has2 bool = m2.len() == 2
+    if has1 && has2 {
+        var b1 str = m1[0]
+        var b2 str = m2[0]
+        if b1.len() <= b2.len() {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(b1 + "\n")
+            out.push("---\n")
+            out.push(m1[1])
+            return out
+        } else {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(b2 + "\n")
+            out.push("---\r\n")
+            out.push(m2[1])
+            return out
+        }
+    }
+    if has1 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m1[0] + "\n")
+        out.push("---\n")
+        out.push(m1[1])
+        return out
+    }
+    if has2 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m2[0] + "\n")
+        out.push("---\r\n")
+        out.push(m2[1])
+        return out
+    }
+    if after.ends_with("\n---") || after.ends_with("\n---\r") {
+        var lines = after.split("\n")
+        var fm_acc str = ""
+        var li int = 0
+        var last int = lines.len() - 1
+        while li < last {
+            var ln str = lines[li]
+            fm_acc = fm_acc + ln + "\n"
+            li = li + 1
+        }
+        var cdelim str = lines[last]
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(fm_acc)
+        out.push(cdelim)
+        out.push("")
+        return out
+    }
+    out.push(bom)
+    out.push("0")
+    out.push("")
+    out.push("")
+    out.push("")
+    out.push(rest)
+    return out
+}
+
+fn tk_unquote_yaml(raw str) str {
+    var v str = raw.trim()
+    if v.len() >= 2 {
+        if v.starts_with("\"") && v.ends_with("\"") {
+            var inner str = v.slice(1, v.len() - 1)
+            inner = inner.replace("\\\"", "\"")
+            inner = inner.replace("\\\\", "\\")
+            return inner
+        }
+        if v.starts_with("'") && v.ends_with("'") {
+            var inner2 str = v.slice(1, v.len() - 1)
+            inner2 = inner2.replace("''", "'")
+            return inner2
+        }
+    }
+    return v
+}
+
+fn tk_fm_scalar(fm str, key str) str {
+    if fm == "" {
+        return ""
+    }
+    var lines = fm.split("\n")
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if !nested && !line.starts_with("#") && line.starts_with(khead) {
+            var vp = util.split_once(line, ":")
+            if vp.len() == 2 {
+                return tk_unquote_yaml(vp[1])
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn tk_count_lf(s str) int {
+    var parts = s.split("\n")
+    if parts.len() <= 1 {
+        return 0
+    }
+    return parts.len() - 1
+}
+
+fn tk_fence_run(trimmed str, fch str) int {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < 3 {
+        return 0
+    }
+    if fch == "`" {
+        var tail str = trimmed.sub(r, n)
+        if tail.contains("`") {
+            return 0
+        }
+    }
+    return r
+}
+
+fn tk_is_fence_close(trimmed str, fch str, flen int) bool {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < flen {
+        return false
+    }
+    return trimmed.sub(r, n).trim() == ""
+}
+
+/// Parses a single line (without trailing \r or \n) for a standard task item:
+///   optional indent + optional blockquote (> ) + list marker (- / * / + / <digits>. ) +
+///   checkbox ([ ] / [x] / [X]) + whitespace + body text.
+/// Returns marker byte offset within `line`, or -1 if not a task line.
+fn tk_find_task_marker_rel(line str) int {
+    var n int = blen(line)
+    var i int = 0
+    // Skip leading spaces/tabs
+    while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+        i = i + 1
+    }
+    // Optional blockquote prefix(es)
+    while i < n && line.sub(i, i + 1) == ">" {
+        i = i + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    }
+    if i >= n {
+        return -1
+    }
+    var ch str = line.sub(i, i + 1)
+    if ch == "-" || ch == "*" || ch == "+" {
+        if i + 1 >= n {
+            return -1
+        }
+        var sp str = line.sub(i + 1, i + 2)
+        if sp != " " && sp != "\t" {
+            return -1
+        }
+        i = i + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    } else if tk_is_digit_byte(ch) {
+        var j int = i
+        while j < n && tk_is_digit_byte(line.sub(j, j + 1)) {
+            j = j + 1
+        }
+        if j + 1 >= n || line.sub(j, j + 1) != "." {
+            return -1
+        }
+        var sp2 str = line.sub(j + 1, j + 2)
+        if sp2 != " " && sp2 != "\t" {
+            return -1
+        }
+        i = j + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    } else {
+        return -1
+    }
+    // Expect `[ ] `, `[x] `, or `[X] ` (space or tab after `]`)
+    if i + 3 >= n {
+        return -1
+    }
+    if line.sub(i, i + 1) != "[" || line.sub(i + 2, i + 3) != "]" {
+        return -1
+    }
+    var mk str = line.sub(i + 1, i + 2)
+    if mk != " " && mk != "x" && mk != "X" {
+        return -1
+    }
+    var after str = line.sub(i + 3, i + 4)
+    if after != " " && after != "\t" {
+        return -1
+    }
+    return i + 1
+}
+
+fn tk_is_tag_stop_byte(ch str) bool {
+    if ch == "" || ch == " " || ch == "\t" || ch == "\r" || ch == "\n" { return true }
+    if ch == "#" || ch == "[" || ch == "]" || ch == "(" || ch == ")" { return true }
+    if ch == "," || ch == "." || ch == ";" || ch == ":" || ch == "!" || ch == "?" { return true }
+    if ch == "\"" || ch == "'" || ch == "`" || ch == "<" || ch == ">" { return true }
+    return false
+}
+
+type TaskAttrs = {
+    due: str
+    priority: str
+    tags: List<str>
+}
+
+/// Extracts due date, priority, and deduplicated #tags from task body text,
+/// strictly skipping inline backtick code spans (`...`, ``...``).
+fn tk_parse_task_attrs(text str) TaskAttrs {
+    var due str = ""
+    var prio str = ""
+    var tags List<str> = []
+
+    var n int = blen(text)
+    var i int = 0
+    while i < n {
+        var w int = cw(text, i)
+        if w <= 0 { w = 1 }
+        var ch str = text.sub(i, i + w)
+
+        // Skip inline backtick code spans
+        if ch == "`" {
+            var tick_cnt int = 0
+            while i + tick_cnt < n && text.sub(i + tick_cnt, i + tick_cnt + 1) == "`" {
+                tick_cnt = tick_cnt + 1
+            }
+            var k int = i + tick_cnt
+            var found_close bool = false
+            while k < n {
+                if text.sub(k, k + 1) == "`" {
+                    var close_cnt int = 0
+                    while k + close_cnt < n && text.sub(k + close_cnt, k + close_cnt + 1) == "`" {
+                        close_cnt = close_cnt + 1
+                    }
+                    if close_cnt == tick_cnt {
+                        i = k + close_cnt
+                        found_close = true
+                        break
+                    }
+                    k = k + close_cnt
+                } else {
+                    var wk int = cw(text, k)
+                    if wk <= 0 { wk = 1 }
+                    k = k + wk
+                }
+            }
+            if !found_close {
+                i = i + tick_cnt
+            }
+        } else if ch == "📅" {
+            var j int = i + w
+            // Optional variation selector U+FE0F (3 UTF-8 bytes)
+            if j + 3 <= n && text.sub(j, j + 3) == "\uFE0F" {
+                j = j + 3
+            }
+            while j < n && (text.sub(j, j + 1) == " " || text.sub(j, j + 1) == "\t") {
+                j = j + 1
+            }
+            if due == "" && j + 10 <= n {
+                var cand str = text.sub(j, j + 10)
+                var next_ok bool = true
+                if j + 10 < n && tk_is_digit_byte(text.sub(j + 10, j + 11)) {
+                    next_ok = false
+                }
+                if next_ok && tk_is_valid_date_key(cand) {
+                    due = cand
+                    i = j + 10
+                } else {
+                    i = i + w
+                }
+            } else {
+                i = i + w
+            }
+        } else if ch == "⏫" {
+            prio = "P0"
+            i = i + w
+        } else if ch == "🔼" {
+            if prio != "P0" {
+                prio = "P1"
+            }
+            i = i + w
+        } else if ch == "🔽" {
+            if prio == "" {
+                prio = "P2"
+            }
+            i = i + w
+        } else if w == 1 && (ch == "d" || ch == "D") && i + 14 <= n {
+            var prev_ok bool = true
+            if i > 0 {
+                var pb str = text.sub(i - 1, i)
+                if tk_is_ascii_word_byte(pb) || pb == "#" {
+                    prev_ok = false
+                }
+            }
+            if prev_ok && tk_ascii_lower(text.sub(i, i + 4)) == "due:" {
+                var cand2 str = text.sub(i + 4, i + 14)
+                var next_ok2 bool = true
+                if i + 14 < n && tk_is_digit_byte(text.sub(i + 14, i + 15)) {
+                    next_ok2 = false
+                }
+                if due == "" && next_ok2 && tk_is_valid_date_key(cand2) {
+                    due = cand2
+                    i = i + 14
+                } else {
+                    i = i + 1
+                }
+            } else {
+                i = i + 1
+            }
+        } else if w == 1 && ch == "P" && i + 2 <= n {
+            var dch str = text.sub(i + 1, i + 2)
+            if dch == "0" || dch == "1" || dch == "2" {
+                var left_ok bool = true
+                if i > 0 {
+                    var lpb str = text.sub(i - 1, i)
+                    if tk_is_ascii_word_byte(lpb) || lpb == "#" {
+                        left_ok = false
+                    }
+                }
+                var right_ok bool = true
+                if i + 2 < n {
+                    var rnb str = text.sub(i + 2, i + 3)
+                    if tk_is_ascii_word_byte(rnb) {
+                        right_ok = false
+                    }
+                }
+                if left_ok && right_ok {
+                    if dch == "0" {
+                        prio = "P0"
+                    } else if dch == "1" {
+                        if prio != "P0" { prio = "P1" }
+                    } else if dch == "2" {
+                        if prio == "" { prio = "P2" }
+                    }
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+            } else {
+                i = i + 1
+            }
+        } else if w == 1 && ch == "#" {
+            var tprev_ok bool = i == 0
+            if !tprev_ok {
+                var tpb str = text.sub(i - 1, i)
+                if tpb == " " || tpb == "\t" || tpb == "(" || tpb == "[" || tpb == "," {
+                    tprev_ok = true
+                }
+            }
+            if tprev_ok && i + 1 < n {
+                var tk_end int = i + 1
+                var started bool = false
+                while tk_end < n {
+                    var wt int = cw(text, tk_end)
+                    if wt <= 0 { wt = 1 }
+                    var tc str = text.sub(tk_end, tk_end + wt)
+                    if wt == 1 && tk_is_tag_stop_byte(tc) {
+                        break
+                    }
+                    if wt > 1 {
+                        var tcp int = tc.char_at(0).to_codepoint()
+                        if tcp == 0x3002 || tcp == 0xFF0C || tcp == 0xFF08 || tcp == 0xFF09 || tcp == 0x3001 || tcp == 0xFF1B || tcp == 0xFF1A || tcp == 0x3010 || tcp == 0x3011 {
+                            break
+                        }
+                    }
+                    started = true
+                    tk_end = tk_end + wt
+                }
+                if started && tk_end > i + 1 {
+                    var tg str = text.sub(i + 1, tk_end)
+                    if !tg.starts_with("#") {
+                        tags = tk_list_push_unique_ci(tags, tg)
+                    }
+                    i = tk_end
+                } else {
+                    i = i + 1
+                }
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + w
+        }
+    }
+
+    return TaskAttrs { due: due, priority: prio, tags: tags }
+}
+
+/// Resolves today's daily note path read-only (ZERO disk writes).
+fn tk_resolve_daily_path_readonly(today str) str {
+    var rel_ad str = "daily/" + today + ".ad"
+    var rel_md str = "daily/" + today + ".md"
+    if tk_verify_existing_doc(rel_ad) == "ok" {
+        return rel_ad
+    }
+    if tk_verify_existing_doc(rel_md) == "ok" {
+        return rel_md
+    }
+    return rel_ad
+}
+
+/// GET /api/tasks_query — pure read-only workspace task scan (ZERO disk writes).
+pub fn tasks_query_impl() str {
+    var today str = tk_local_day_safe()
+    var daily_path str = tk_resolve_daily_path_readonly(today)
+    var docs List<DocPage> = tk_collect_verified_docs()
+
+    var total int = 0
+    var open_count int = 0
+    var done_count int = 0
+    var today_count int = 0
+    var overdue_count int = 0
+    var high_priority_count int = 0
+    var tasks_sb str = ""
+
+    var di int = 0
+    while di < docs.len() {
+        var doc = docs[di]
+        var rel str = doc.rel
+        var full str = wsys.resolve_path(rel)
+        var env = tk_split_env(fs.versioned_read(full))
+        if env[0] == "ok" {
+            var ver str = env[1]
+            var raw str = env[3]
+            var raw_blen int = blen(raw)
+            var sp = tk_split_doc(raw)
+            var fm_end_bytes int = blen(sp[0])
+            var doc_title str = doc.stem
+            if sp[1] == "1" {
+                fm_end_bytes = blen(sp[0]) + blen(sp[2]) + blen(sp[3]) + blen(sp[4])
+                var dt str = tk_fm_scalar(sp[3], "title")
+                if dt != "" {
+                    doc_title = dt
+                }
+            }
+            var folder str = cat_dir_of(rel)
+            if folder.ends_with("/") {
+                folder = folder.slice(0, folder.len() - 1)
+            }
+            var body str = sp[5]
+            var line_no int = 1
+            if fm_end_bytes > 0 {
+                line_no = 1 + tk_count_lf(raw.sub(0, fm_end_bytes))
+            }
+            var body_lines = body.split("\n")
+            var pos int = fm_end_bytes
+            var in_fence bool = false
+            var fence_ch str = ""
+            var fence_len int = 0
+
+            var li int = 0
+            while li < body_lines.len() {
+                var raw_line str = body_lines[li]
+                var raw_line_blen int = blen(raw_line)
+                var scan_len int = raw_line_blen
+                if scan_len > 0 && raw_line.sub(scan_len - 1, scan_len) == "\r" {
+                    scan_len = scan_len - 1
+                }
+                var line str = raw_line.sub(0, scan_len)
+                var trimmed str = line.trim()
+                var skip_line bool = false
+
+                if !in_fence {
+                    var fr1 int = tk_fence_run(trimmed, "`")
+                    var fr2 int = tk_fence_run(trimmed, "~")
+                    if fr1 >= 3 {
+                        in_fence = true
+                        fence_ch = "`"
+                        fence_len = fr1
+                        skip_line = true
+                    } else if fr2 >= 3 {
+                        in_fence = true
+                        fence_ch = "~"
+                        fence_len = fr2
+                        skip_line = true
+                    }
+                } else {
+                    skip_line = true
+                    if tk_is_fence_close(trimmed, fence_ch, fence_len) {
+                        in_fence = false
+                        fence_ch = ""
+                        fence_len = 0
+                    }
+                }
+
+                if !skip_line && scan_len > 0 {
+                    var mk_rel int = tk_find_task_marker_rel(line)
+                    if mk_rel >= 1 {
+                        var abs_off int = pos + mk_rel
+                        if abs_off >= 1 && abs_off + 1 < raw_blen && raw.sub(abs_off - 1, abs_off) == "[" && raw.sub(abs_off + 1, abs_off + 2) == "]" {
+                            var raw_marker str = raw.sub(abs_off, abs_off + 1)
+                            var is_checked bool = raw_marker == "x" || raw_marker == "X"
+                            var task_text str = line.sub(mk_rel + 3, scan_len).trim()
+                            var attrs = tk_parse_task_attrs(task_text)
+
+                            total = total + 1
+                            if is_checked {
+                                done_count = done_count + 1
+                            } else {
+                                open_count = open_count + 1
+                                if attrs.due != "" {
+                                    if attrs.due == today {
+                                        today_count = today_count + 1
+                                    } else if attrs.due < today {
+                                        overdue_count = overdue_count + 1
+                                    }
+                                }
+                                if attrs.priority == "P0" {
+                                    high_priority_count = high_priority_count + 1
+                                }
+                            }
+
+                            var item str = "{\"path\":\"" + tk_json_esc(rel) + "\""
+                            item = item + ",\"title\":\"" + tk_json_esc(doc_title) + "\""
+                            item = item + ",\"folder\":\"" + tk_json_esc(folder) + "\""
+                            item = item + ",\"fmt\":\"" + tk_json_esc(doc.fmt) + "\""
+                            item = item + ",\"expected_version\":\"" + tk_json_esc(ver) + "\""
+                            item = item + ",\"line\":" + line_no.str()
+                            item = item + ",\"marker_byte_offset\":" + abs_off.str()
+                            item = item + ",\"checked\":" + tk_bool_str(is_checked)
+                            item = item + ",\"raw_marker\":\"" + tk_json_esc(raw_marker) + "\""
+                            item = item + ",\"text\":\"" + tk_json_esc(task_text) + "\""
+                            item = item + ",\"due\":\"" + tk_json_esc(attrs.due) + "\""
+                            item = item + ",\"priority\":\"" + tk_json_esc(attrs.priority) + "\""
+                            item = item + ",\"tags\":" + tk_json_str_arr(attrs.tags) + "}"
+                            if tasks_sb != "" {
+                                tasks_sb = tasks_sb + ","
+                            }
+                            tasks_sb = tasks_sb + item
+                        }
+                    }
+                }
+
+                pos = pos + raw_line_blen + 1
+                line_no = line_no + 1
+                li = li + 1
+            }
+        }
+        di = di + 1
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"today\":\"" + tk_json_esc(today) + "\""
+    out = out + ",\"daily_path\":\"" + tk_json_esc(daily_path) + "\""
+    out = out + ",\"total\":" + total.str()
+    out = out + ",\"open_count\":" + open_count.str()
+    out = out + ",\"done_count\":" + done_count.str()
+    out = out + ",\"today_count\":" + today_count.str()
+    out = out + ",\"overdue_count\":" + overdue_count.str()
+    out = out + ",\"high_priority_count\":" + high_priority_count.str()
+    out = out + ",\"tasks\":[" + tasks_sb + "]}"
+    return out
+}
+
+fn tk_toggle_err(status str, msg str, cur_ver str) str {
+    var out str = "{\"ok\":false,\"status\":\"" + tk_json_esc(status) + "\",\"error\":\"" + tk_json_esc(msg) + "\""
+    if cur_ver != "" {
+        out = out + ",\"current_version\":\"" + tk_json_esc(cur_ver) + "\""
+    }
+    return out + "}"
+}
+
+/// Structural verification: ensures `target_off` is NOT inside Frontmatter or fenced code blocks,
+/// and matches the exact task checkbox marker byte on its line.
+fn tk_verify_marker_in_task_line(raw str, target_off int) bool {
+    var sp = tk_split_doc(raw)
+    var fm_end_bytes int = blen(sp[0])
+    if sp[1] == "1" {
+        fm_end_bytes = blen(sp[0]) + blen(sp[2]) + blen(sp[3]) + blen(sp[4])
+    }
+    if target_off < fm_end_bytes {
+        return false
+    }
+    var body str = sp[5]
+    var body_lines = body.split("\n")
+    var pos int = fm_end_bytes
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+
+    var li int = 0
+    while li < body_lines.len() {
+        var raw_line str = body_lines[li]
+        var raw_line_blen int = blen(raw_line)
+        var scan_len int = raw_line_blen
+        if scan_len > 0 && raw_line.sub(scan_len - 1, scan_len) == "\r" {
+            scan_len = scan_len - 1
+        }
+        var line str = raw_line.sub(0, scan_len)
+        var trimmed str = line.trim()
+        var skip_line bool = false
+
+        if !in_fence {
+            var fr1 int = tk_fence_run(trimmed, "`")
+            var fr2 int = tk_fence_run(trimmed, "~")
+            if fr1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = fr1
+                skip_line = true
+            } else if fr2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = fr2
+                skip_line = true
+            }
+        } else {
+            skip_line = true
+            if tk_is_fence_close(trimmed, fence_ch, fence_len) {
+                in_fence = false
+                fence_ch = ""
+                fence_len = 0
+            }
+        }
+
+        if target_off >= pos && target_off < pos + raw_line_blen {
+            if skip_line {
+                return false
+            }
+            var mk_rel int = tk_find_task_marker_rel(line)
+            return mk_rel >= 1 && (pos + mk_rel) == target_off
+        }
+
+        pos = pos + raw_line_blen + 1
+        li = li + 1
+    }
+    return false
+}
+
+/// POST /api/task_toggle — four-layer verified exact 1-byte in-place checkbox toggle.
+pub fn task_toggle_impl(path str, expected_version str, marker_byte_offset int, expected_checked bool) str {
+    // Layer 1: workspace boundary, canonical non-symlink, .md/.ad, UTF-8
+    var norm str = tk_validate_doc_path(path)
+    if norm == "" {
+        return tk_toggle_err("invalid", "源文档路径非法", "")
+    }
+    var vchk str = tk_verify_existing_doc(norm)
+    if vchk == "not-found" {
+        return tk_toggle_err("not-found", "源文档不存在", "")
+    }
+    if vchk != "ok" {
+        return tk_toggle_err("out-of-scope", "拒绝写入符号链接或工作区外路径", "")
+    }
+
+    // Layer 2: PLAN-044 expected_version match
+    var full str = wsys.resolve_path(norm)
+    var env = tk_split_env(fs.versioned_read(full))
+    if env[0] != "ok" {
+        return tk_toggle_err("unreadable", "源文档不是合法 UTF-8 文本或无法读取", "")
+    }
+    var cur_ver str = env[1]
+    var content str = env[3]
+    var exp_ver str = expected_version.trim()
+    if exp_ver == "" || exp_ver != cur_ver {
+        return tk_toggle_err("conflict", "文档磁盘版本已变化，请刷新后再勾选", cur_ver)
+    }
+
+    // Layer 3: Exact byte bounds, UTF-8 char boundaries, `[ ]`/`[x]`/`[X]` & structural task-line check
+    var total_bytes int = blen(content)
+    var off int = marker_byte_offset
+    if off < 1 || off + 1 >= total_bytes {
+        return tk_toggle_err("mismatch", "任务标记字节偏移越界", cur_ver)
+    }
+    if cw(content, off - 1) != 1 || cw(content, off) != 1 || cw(content, off + 1) != 1 {
+        return tk_toggle_err("mismatch", "任务标记偏移未落在合法 ASCII/UTF-8 字符边界上", cur_ver)
+    }
+    if off + 2 < total_bytes && cw(content, off + 2) <= 0 {
+        return tk_toggle_err("mismatch", "任务标记后继字节不在 UTF-8 字符边界上", cur_ver)
+    }
+    if content.sub(off - 1, off) != "[" || content.sub(off + 1, off + 2) != "]" {
+        return tk_toggle_err("mismatch", "目标偏移处不是任务复选框 [ ]/[x]", cur_ver)
+    }
+    var actual_marker str = content.sub(off, off + 1)
+    if expected_checked {
+        if actual_marker != "x" && actual_marker != "X" {
+            return tk_toggle_err("mismatch", "复选框当前状态与预期不一致（非已完成状态）", cur_ver)
+        }
+    } else {
+        if actual_marker != " " {
+            return tk_toggle_err("mismatch", "复选框当前状态与预期不一致（非未完成状态）", cur_ver)
+        }
+    }
+    if !tk_verify_marker_in_task_line(content, off) {
+        return tk_toggle_err("mismatch", "目标偏移不在合法任务行内（或位于 Frontmatter / 代码块中）", cur_ver)
+    }
+
+    // Layer 4: Exact 1-byte splice preserving every other byte bit-for-bit identically
+    var new_marker str = "x"
+    var next_checked bool = true
+    if expected_checked {
+        new_marker = " "
+        next_checked = false
+    }
+    var next_content str = content.sub(0, off) + new_marker + content.sub(off + 1, total_bytes)
+    if blen(next_content) != total_bytes {
+        return tk_toggle_err("mismatch", "单字节替换长度校验失败", cur_ver)
+    }
+
+    var w_env = tk_split_env(write_source_versioned_impl(norm, exp_ver, next_content, "replace"))
+    var w_st str = w_env[0]
+    if w_st == "saved" || w_st == "no-change" {
+        var final_ver str = w_env[1]
+        if final_ver == "" {
+            var rb = tk_split_env(fs.versioned_read(full))
+            final_ver = rb[1]
+        }
+        var out str = "{\"ok\":true,\"status\":\"saved\""
+        out = out + ",\"path\":\"" + tk_json_esc(norm) + "\""
+        out = out + ",\"checked\":" + tk_bool_str(next_checked)
+        out = out + ",\"marker_byte_offset\":" + off.str()
+        out = out + ",\"expected_version\":\"" + tk_json_esc(final_ver) + "\""
+        out = out + ",\"content\":\"" + tk_json_esc(next_content) + "\"}"
+        return out
+    }
+    if w_st == "conflict" {
+        return tk_toggle_err("conflict", "写入时发生并发版本冲突", w_env[1])
+    }
+    return tk_toggle_err(w_st, "原子写入失败: " + w_env[2], cur_ver)
+}
+
+fn tk_sanitize_single_line(raw str) str {
+    var out str = ""
+    var n int = blen(raw)
+    var i int = 0
+    while i < n {
+        var w int = cw(raw, i)
+        if w <= 0 { w = 1 }
+        var ch str = raw.sub(i, i + w)
+        if w == 1 {
+            var cp int = ch.char_at(0).to_codepoint()
+            if ch == "\n" {
+                if !out.ends_with(" ") {
+                    out = out + " "
+                }
+            } else if ch == "\r" {
+                // strip CR cleanly so CRLF does not double-space
+            } else if cp >= 32 && cp != 127 {
+                out = out + ch
+            }
+        } else {
+            out = out + ch
+        }
+        i = i + w
+    }
+    return out.trim()
+}
+
+fn tk_verify_template(rel str) bool {
+    var norm str = tk_validate_doc_path(rel)
+    if norm == "" || !norm.starts_with("templates/") {
+        return false
+    }
+    if tk_verify_existing_doc(norm) != "ok" {
+        return false
+    }
+    var env = tk_split_env(fs.versioned_read(wsys.resolve_path(norm)))
+    return env[0] == "ok"
+}
+
+fn tk_add_err(status str, msg str) str {
+    return "{\"ok\":false,\"status\":\"" + tk_json_esc(status) + "\",\"error\":\"" + tk_json_esc(msg) + "\"}"
+}
+
+/// POST /api/task_quick_add — safely appends a single-line task item to Today's Daily Note.
+pub fn task_quick_add_impl(text str, due str, priority str, date_override str) str {
+    var clean_text str = tk_sanitize_single_line(text)
+    if clean_text == "" {
+        return tk_add_err("invalid", "任务内容不能为空")
+    }
+    var due_clean str = due.trim()
+    if due_clean != "" && !tk_is_valid_date_key(due_clean) {
+        return tk_add_err("invalid", "截止日期格式非法（需为有效 YYYY-MM-DD）")
+    }
+    var prio_clean str = priority.trim()
+    if prio_clean != "" && prio_clean != "P0" && prio_clean != "P1" && prio_clean != "P2" {
+        return tk_add_err("invalid", "优先级非法（仅支持 P0 / P1 / P2）")
+    }
+    var date_clean str = date_override.trim()
+    var target_date str = tk_local_day_safe()
+    if date_clean != "" {
+        if !tk_is_valid_date_key(date_clean) {
+            return tk_add_err("invalid", "目标日记日期非法（需为有效 YYYY-MM-DD）")
+        }
+        target_date = date_clean
+    }
+
+    var task_line str = "- [ ] " + clean_text
+    if due_clean != "" {
+        task_line = task_line + " 📅 " + due_clean
+    }
+    if prio_clean != "" {
+        task_line = task_line + " " + prio_clean
+    }
+
+    // Verify workspace & daily/ directory are canonical non-symlinks
+    var ws_canon str = tk_slash_norm(fs.canonical(wsys.root_dir()))
+    if ws_canon == "" {
+        return tk_add_err("out-of-scope", "工作区不可用")
+    }
+    var daily_full str = wsys.resolve_path("daily")
+    if File.exists(daily_full) {
+        if !File.is_dir(daily_full) {
+            return tk_add_err("out-of-scope", "daily 路径不是目录，已拒绝写入")
+        }
+        var d_canon str = tk_slash_norm(fs.canonical(daily_full))
+        if d_canon != ws_canon + "/daily" {
+            return tk_add_err("out-of-scope", "拒绝写入符号链接 daily 目录")
+        }
+    }
+
+    var rel_ad str = "daily/" + target_date + ".ad"
+    var rel_md str = "daily/" + target_date + ".md"
+    var full_ad str = wsys.resolve_path(rel_ad)
+    var full_md str = wsys.resolve_path(rel_md)
+
+    var target_rel str = ""
+    var target_full str = ""
+    if File.exists(full_ad) {
+        if tk_verify_existing_doc(rel_ad) != "ok" {
+            return tk_add_err("out-of-scope", "今日笔记为符号链接或越界路径，已拒绝写入")
+        }
+        target_rel = rel_ad
+        target_full = full_ad
+    } else if File.exists(full_md) {
+        if tk_verify_existing_doc(rel_md) != "ok" {
+            return tk_add_err("out-of-scope", "今日笔记为符号链接或越界路径，已拒绝写入")
+        }
+        target_rel = rel_md
+        target_full = full_md
+    }
+
+    // Append cleanly to existing daily note preserving BOM & CRLF/LF
+    if target_rel != "" {
+        var env = tk_split_env(fs.versioned_read(target_full))
+        if env[0] != "ok" {
+            return tk_add_err("unreadable", "今日笔记不是合法 UTF-8 文本或无法读取")
+        }
+        var cur_ver str = env[1]
+        var raw str = env[3]
+        var eol str = "\n"
+        if raw.contains("\r\n") {
+            eol = "\r\n"
+        }
+        var next_content str = ""
+        if raw == "" {
+            next_content = task_line + eol
+        } else if raw.ends_with("\n") {
+            next_content = raw + task_line + eol
+        } else {
+            next_content = raw + eol + task_line + eol
+        }
+        var w_env = tk_split_env(write_source_versioned_impl(target_rel, cur_ver, next_content, "replace"))
+        if w_env[0] == "saved" || w_env[0] == "no-change" {
+            var final_ver str = w_env[1]
+            if final_ver == "" {
+                var rb = tk_split_env(fs.versioned_read(target_full))
+                final_ver = rb[1]
+            }
+            var out str = "{\"ok\":true,\"status\":\"saved\""
+            out = out + ",\"path\":\"" + tk_json_esc(target_rel) + "\""
+            out = out + ",\"created\":false"
+            out = out + ",\"expected_version\":\"" + tk_json_esc(final_ver) + "\""
+            out = out + ",\"content\":\"" + tk_json_esc(next_content) + "\""
+            out = out + ",\"task_line\":\"" + tk_json_esc(task_line) + "\"}"
+            return out
+        }
+        if w_env[0] == "conflict" {
+            return tk_add_err("conflict", "今日笔记在写入时发生并发修改冲突")
+        }
+        return tk_add_err(w_env[0], "追加待办失败: " + w_env[2])
+    }
+
+    // Reject dangling symlink on non-existent target
+    var maybe_ad str = tk_slash_norm(fs.canonical(full_ad))
+    if maybe_ad != "" && maybe_ad != ws_canon + "/" + rel_ad {
+        return tk_add_err("out-of-scope", "拒绝写入符号链接目标路径")
+    }
+
+    // Create new daily/<date>.ad via template expansion + PLAN-044 exclusive create
+    var base_content str = "# " + target_date + "\n\n"
+    var tpl_rel str = ""
+    if tk_verify_template("templates/daily.ad") {
+        tpl_rel = "templates/daily.ad"
+    } else if tk_verify_template("templates/daily.md") {
+        tpl_rel = "templates/daily.md"
+    }
+    if tpl_rel != "" {
+        var tpl_env = tk_split_env(fs.versioned_read(wsys.resolve_path(tpl_rel)))
+        if tpl_env[0] == "ok" {
+            base_content = tb_expand_vars(tpl_env[3], target_date, "daily", target_date, tk_local_time_hhmm())
+        }
+    }
+    var new_eol str = "\n"
+    if base_content.contains("\r\n") {
+        new_eol = "\r\n"
+    }
+    var create_content str = ""
+    if base_content == "" {
+        create_content = task_line + new_eol
+    } else if base_content.ends_with("\n") {
+        create_content = base_content + task_line + new_eol
+    } else {
+        create_content = base_content + new_eol + task_line + new_eol
+    }
+
+    if !File.is_dir(daily_full) {
+        fs.mkdir_all(daily_full)
+        var d_canon2 str = tk_slash_norm(fs.canonical(daily_full))
+        if d_canon2 != ws_canon + "/daily" {
+            return tk_add_err("out-of-scope", "daily 目录规范化校验失败")
+        }
+    }
+
+    var cw_env = tk_split_env(write_source_versioned_impl(rel_ad, "", create_content, "create"))
+    if cw_env[0] == "saved" {
+        var c_ver str = cw_env[1]
+        if c_ver == "" {
+            var rb2 = tk_split_env(fs.versioned_read(full_ad))
+            c_ver = rb2[1]
+        }
+        var out2 str = "{\"ok\":true,\"status\":\"saved\""
+        out2 = out2 + ",\"path\":\"" + tk_json_esc(rel_ad) + "\""
+        out2 = out2 + ",\"created\":true"
+        out2 = out2 + ",\"expected_version\":\"" + tk_json_esc(c_ver) + "\""
+        out2 = out2 + ",\"content\":\"" + tk_json_esc(create_content) + "\""
+        out2 = out2 + ",\"task_line\":\"" + tk_json_esc(task_line) + "\"}"
+        return out2
+    }
+    if cw_env[0] == "exists" {
+        return tk_add_err("conflict", "今日笔记已存在或指向符号链接，请重试")
+    }
+    return tk_add_err(cw_env[0], "创建今日笔记并添加待办失败: " + cw_env[2])
+}

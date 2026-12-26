@@ -356,6 +356,19 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的高级检索与跨文件批量替换浮层留待后续批次评估；跨行多行正则替换留待后续扩展。
 
+### 1.24 AutoTasks 全局待办任务中心、筛选分组与今日快速收集（PLAN-069 · SD-01）
+
+> 状态：**已交付（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成）**。权威实现：`auto-jade` `src/back/tasks.at` + `src/back/api.at`、`src/front/tasks_panel.at`、`scripts/autotasks-client.ts`、`src/front/{app,editor_store,pkm_util}.at` 与 `scripts/regen-vue.mjs`。验证：`tests/default-editor/069/`（`069-v01-tasks-backend-one-byte-toggle`、`069-v02-autotasks-hub-vue`）。
+
+| 能力 | Vue 轨（`TasksOverlay` / `autotasks.ts`） | 后端契约（`src/back/tasks.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| AutoTasks 主区待办工作台（`.jade-tasks-overlay`） | 支持左侧 Ribbon 勾选方块图标（`.jade-ribbon-tasks`）、`Ctrl+Shift+L`、视图菜单「AutoTasks 全局待办」与 `Ctrl+Shift+P`「打开 AutoTasks 全局待办任务」唤起；不卸载编辑器，顶栏展示 `1 字节无损写回 · 零锁定纯文本` 徽章与 4 项实时 KPI 胶囊（`待办 N` / `今日到期 N` / `已逾期 N` / `完成率 P%`）；`Escape` 或关闭钮退回编辑区并归还焦点至 `.cm-content` | `GET /api/tasks_query` 纯只读扫描工作区合法 `.md`/`.ad` 文件中的标准任务行（支持缩进、引用前缀 `> `、`-`/`*`/`+`/`1.` 列表符与 `[ ]`/`[x]`/`[X]`），跳过 Frontmatter 与围栏代码块，解析截止日期、优先级与 `#tag` 并回传 `marker_byte_offset` 与 `expected_version` | 全程纯只读零写盘；与 `BaseOverlay`/`GraphGlobalOverlay`/`CanvasOverlay`/`HealthOverlay` 互斥展开 |
+| 多维分栏筛选、按文档分组与跳源精确行 | 提供 6 分栏（`全部待办` / `今日到期` / `已逾期` / `高优先级` / `按文档分组` / `已完成`）与实时关键词搜索（`搜索任务...`）；任务卡展示截止日期胶囊（逾期玫瑰红 / 正常靛蓝）、优先级胶囊（`P0`/`P1`/`P2`）、`#tag` 标签与可点击源位置（`filename:line ↗`），点击直接关闭浮层并定位脉冲至精确源码行 | 后端返回精确 1-based `line` 与 `marker_byte_offset`，前端经 UTF-8→UTF-16 换算定位源码行 | 所有任务正文、文档标题、标签与路径均经严格 HTML 转义杜绝 XSS |
+| 1 字节原地勾选写回与今日快速收集 | 点击任务复选框前先校验 `EditorStore.tabs`：脏标签自动禁用复选框并展示琥珀徽章 `.jade-task-dirty-badge`（零写盘）；干净文档调用 `/api/task_toggle` 后展示 `已同步 1 字节` 并经 `store.BaseSyncCleanTab` 无脏同步打开标签；顶部 `.jade-tasks-quick-add` 支持输入待办、选择截止日期（无截止/今天/明天/自定义）与优先级（`P0`/`P1`/`P2`）并回车快速追加至今日笔记（今日笔记脏时展示 `.jade-tasks-dirty-guard` 拒写） | `POST /api/task_toggle`（四重安全核验后仅替换 `[ ]` ↔ `[x]` 单字节并经 PLAN-044 原子落盘）与 `POST /api/task_quick_add`（单行净化与严格日期校验后排他新建或无损追加至 `daily/YYYY-MM-DD.{ad,md}`） | 勾选前后总字节数恒等且仅 1 字节变化；脏缓冲零覆写；干净打开标签同步后保持 `dirty === false` |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoTasks 全局待办工作台留待后续批次评估；重复周期任务（recurrence）与子任务折叠留待后续扩展。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

@@ -963,6 +963,9 @@ store EditorStore {
         // —— PLAN-068: 混合相关性检索（BM25 + 结构化算子）与跨文件安全批量替换 ——
         var hybrid_open bool = false
         var hybrid_refresh_seq int = 0
+        // —— PLAN-069: AutoTasks 全局待办任务中心（1 字节无损原地勾选与今日快速收集） ——
+        var tasks_open bool = false
+        var tasks_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1046,6 +1049,8 @@ store EditorStore {
         CalendarOpen, CalendarClose, CalendarToggle, CalendarBumpRefresh,
         // PLAN-068: Hybrid Relevance Search (BM25) & Cross-File Safe Batch Replace
         HybridSearchOpen, HybridSearchClose, HybridSearchToggle, HybridSearchBumpRefresh,
+        // PLAN-069: AutoTasks Global Checklist Hub
+        TasksOpen, TasksClose, TasksToggle, TasksBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6532,6 +6537,8 @@ store EditorStore {
             .focus_mode = false
             .base_open = false
             .canvas_open = false
+            .health_open = false
+            .tasks_open = false
             .graph_open = true
             .graph_refresh_seq = .graph_refresh_seq + 1
         }
@@ -6613,6 +6620,7 @@ store EditorStore {
             .canvas_open = false
             .health_open = false
             .calendar_open = false
+            .tasks_open = false
             .base_open = true
             .base_refresh_seq = .base_refresh_seq + 1
         }
@@ -6708,6 +6716,7 @@ store EditorStore {
             .base_open = false
             .health_open = false
             .calendar_open = false
+            .tasks_open = false
             .canvas_open = true
             .canvas_refresh_seq = .canvas_refresh_seq + 1
         }
@@ -6739,6 +6748,7 @@ store EditorStore {
             .base_open = false
             .canvas_open = false
             .calendar_open = false
+            .tasks_open = false
             .health_open = true
             .health_refresh_seq = .health_refresh_seq + 1
         }
@@ -6810,6 +6820,38 @@ store EditorStore {
 
         .HybridSearchBumpRefresh -> {
             .hybrid_refresh_seq = .hybrid_refresh_seq + 1
+        }
+
+        // ---- PLAN-069: AutoTasks Global Checklist Hub ----
+
+        .TasksOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = false
+            .canvas_open = false
+            .health_open = false
+            .calendar_open = false
+            .tasks_open = true
+            .tasks_refresh_seq = .tasks_refresh_seq + 1
+        }
+
+        .TasksClose -> {
+            if .tasks_open {
+                .tasks_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .TasksToggle -> {
+            if .tasks_open {
+                store.TasksClose()
+            } else {
+                store.TasksOpen()
+            }
+        }
+
+        .TasksBumpRefresh -> {
+            .tasks_refresh_seq = .tasks_refresh_seq + 1
         }
     }
 }

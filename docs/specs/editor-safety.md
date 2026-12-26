@@ -431,4 +431,25 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 4. **RFC 8259 转义与全链路 XSS 防护**：
    - 后端所有 JSON 字符串经 `json.encode(s)` 完整转义；前端检索命中摘要、文档标题、标签及跨文件红删绿增 Diff 预览行均经严格 HTML 转义（`escapeHtml`），杜绝任意恶意 Markdown/HTML 注入执行脚本。
 
+## 17. `/api/task_toggle` 精确 1 字节原地替换不变式、今日快速收集安全与脏缓冲守卫（PLAN-069 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/tasks.at`、`scripts/autotasks-client.ts`。验证：`tests/default-editor/069/`（`069-v01` 与 `069-v02`）。
+
+1. **全库任务查询严格只读零写盘**：
+   - `GET /api/tasks_query` 严禁产生任何工作区或缓存磁盘写入，自动跳过点目录/点文件、符号链接与非 UTF-8 二进制文件。
+   - 严格跳过 `[0, fmEnd)` YAML Frontmatter（完整支持 UTF-8 BOM + CRLF/LF）与围栏代码块（```` ``` ```` / `~~~`），并在解析截止日期（`📅 YYYY-MM-DD` / `due:YYYY-MM-DD`）、优先级（`⏫`/`P0`、`🔼`/`P1`、`🔽`/`P2`）与 `#tag` 时严格跳过行内反引号代码段，绝不将元数据或代码示例误判为可勾选待办。
+2. **`POST /api/task_toggle` 四重安全核验与精确 1 字节恒等不变式**：
+   - 任意磁盘写入前必须依次通过四层核验，任一失败立即拒绝并返回诊断状态，保证**零磁盘写入**：
+     - ① **工作区与符号链接边界**：前置拒绝路径穿越、绝对路径、反斜杠、控制字符与点路径，经 `fs.canonical` 严格核验目标规范路径等于 `<ws_canon>/<rel>`，且经 `fs.versioned_read` 确认合法 UTF-8。
+     - ② **PLAN-044 并发版本门**：强制要求非空 `expected_version` 与磁盘当前版本严格一致；空版本或陈旧版本一律返回 `{ ok: false, status: "conflict" }`（零写盘）。
+     - ③ **精确字节偏移、UTF-8 边界与任务行结构复核**：核验 `1 <= marker_byte_offset < total_bytes - 1`、前后字节均落在合法 ASCII/UTF-8 字符边界（`ranges.cw`）、`bytes[off-1] == "["`、`bytes[off+1] == "]"`、`bytes[off]` 与 `expected_checked` 一致（`false` 必为 `" "`，`true` 必为 `"x"` 或 `"X"`），且 `off` 确实位于 Frontmatter 与围栏代码块之外的合法任务行复选框位置；任一失配返回 `{ ok: false, status: "mismatch" }`（零写盘）。
+     - ④ **精确单字节拼接与 PLAN-044 原子落盘**：仅替换 `[marker_byte_offset, marker_byte_offset + 1)` 单个 ASCII 字节（`" "` ↔ `"x"`），保证 `new_bytes.len() === old_bytes.len()` 且除 `marker_byte_offset` 处 1 字节外，文件全部字节（UTF-8 BOM、CRLF/LF、YAML Frontmatter、缩进、双链、末尾空行）**100% 逐字节恒等**，再经 `write_source_versioned_impl(..., "replace")` 原子写盘。
+3. **`POST /api/task_quick_add` 单行净化、严格日期校验与无损追加**：
+   - 正文剔除 `\r`/`\n` 及控制字符防止多行注入；空正文、非法日历日期（如 `2026-02-31`）或非法优先级一律返回 `status: "invalid"` 且**零磁盘写入**。
+   - 严格校验 `daily/` 目录与目标今日笔记均非符号链接且位于工作区内（软链 `daily/` 或软链笔记一律拒绝 `status: "out-of-scope"` 且零写盘）；既有笔记追加时完整保留原 UTF-8 BOM、CRLF/LF 行尾与全部已有字节（经 PLAN-044 `"replace"`），缺失时套用合法日模板经 PLAN-044 `"create"` 排他新建。
+4. **前端脏标签自动锁护、干净标签无脏同步与防陈旧状态**：
+   - 渲染与点击勾选前均检查 `EditorStore.tabs`：若源文档打开且 `dirty === true`，复选框强制禁用并展示琥珀色守卫徽章（`.jade-task-dirty-badge`：「文档有未保存修改 · 请先保存」），零后端请求、零磁盘写入；快速收集前同样检查今日笔记是否打开且脏，若脏则拒写并展示 `.jade-tasks-dirty-guard`（零磁盘写入）。
+   - 干净打开标签在勾选或快速收集写回成功后，立即调用 `store.BaseSyncCleanTab(path, content, expected_version)` 原地同步正文与磁盘版本，保持 `dirty === false`；单调 `querySeq` 与在途勾选锁防止陈旧行误操作；全链路经 `json.encode(s)` 与 `escapeHtml` 杜绝注入与 XSS。
+
+
 

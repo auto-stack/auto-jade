@@ -37,6 +37,7 @@ use ai_copilot: ai_status_impl, ai_assist_impl
 use canvas: canvas_list_impl, canvas_read_impl, canvas_save_impl
 use vault_health: unlinked_mentions_impl, link_mention_impl, calendar_overview_impl, periodic_note_impl, vault_health_impl
 use hybrid_search: hybrid_search_impl, workspace_replace_plan_impl, workspace_replace_commit_impl
+use tasks: tasks_query_impl, task_toggle_impl, task_quick_add_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
@@ -1006,6 +1007,29 @@ pub fn workspace_replace_plan(query str, find str, replace str, case_sensitive b
 #[api(method = "POST", path = "/api/workspace_replace_commit")]
 pub fn workspace_replace_commit(replace str, files_json str) str {
     return workspace_replace_commit_impl(replace, files_json)
+}
+
+// ---- AutoTasks 全局待办任务中心契约（PLAN-069；实现 src/back/tasks.at） ----
+
+/// 纯只读全库待办任务聚合扫描（跳过 Frontmatter 与围栏代码块，提取截止日期/优先级/标签及精确 1 字节偏移与 PLAN-044 版本，零写盘）。
+/// GET /api/tasks_query
+#[api(method = "GET", path = "/api/tasks_query")]
+pub fn tasks_query() str {
+    return tasks_query_impl()
+}
+
+/// 四重校验精确 1 字节原地勾选写回（仅替换 `[ ]` ↔ `[x]` 单字节，BOM/CRLF/Frontmatter 及其余字节 100% 逐字节恒等，经 PLAN-044 原子落盘）。
+/// POST /api/task_toggle
+#[api(method = "POST", path = "/api/task_toggle")]
+pub fn task_toggle(path str, expected_version str, marker_byte_offset int, expected_checked bool) str {
+    return task_toggle_impl(path, expected_version, marker_byte_offset, expected_checked)
+}
+
+/// 今日快速收集待办（严格校验单行正文、可选截止日期与优先级，排他新建或无损追加至今日笔记 `daily/YYYY-MM-DD.{ad,md}`，保留原 BOM/CRLF）。
+/// POST /api/task_quick_add
+#[api(method = "POST", path = "/api/task_quick_add")]
+pub fn task_quick_add(text str, due str, priority str, date_override str) str {
+    return task_quick_add_impl(text, due, priority, date_override)
 }
 
 // ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────

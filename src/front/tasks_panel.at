@@ -1,0 +1,26 @@
+// tasks_panel.at — PLAN-069 AutoTasks Global Checklist Hub full-stage workspace overlay (.jade-tasks-overlay).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape closes cleanly
+// and returns focus to .cm-content. Interactive KPI summary, Quick-Add to Today's Daily Note,
+// filter tabs, search, 1-byte lossless checkbox toggle, dirty-tab lock guard, clean-tab sync,
+// and click-to-line source jump are driven by scripts/autotasks-client.ts.
+
+use editor_store: EditorStore
+
+widget TasksOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.tasks_open {
+            div (style: "jade-tasks-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-tasks-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.TasksClose() }
+    }
+}

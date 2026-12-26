@@ -40,6 +40,7 @@ use ai_panel: AiCopilotPanel
 use canvas_panel: CanvasOverlay
 use health_calendar_panel: HealthOverlay, CalendarPopover, UnlinkedMentionsHost
 use hybrid_search_panel: HybridSearchModal
+use tasks_panel: TasksOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1440,6 +1441,8 @@ widget App {
         ActCalendarToggle, ActCalendarOpen, ActCalendarClose, ActCalendarOpenDoc(str),
         // PLAN-068：混合相关性检索引擎（BM25 + 结构化算子）与跨文件预览式安全批量替换。
         ActHybridSearchToggle, ActHybridSearchOpen, ActHybridSearchClose, ActHybridSearchOpenDoc(str),
+        // PLAN-069：AutoTasks 全局待办任务中心（1 字节无损原地勾选与今日快速收集）。
+        ActTasksToggle, ActTasksOpen, ActTasksClose, ActTasksOpenDoc(str),
     }
 
     model {
@@ -1812,6 +1815,7 @@ widget App {
         ribbon_calendar_cls => ribbon_btn_cls("jade-ribbon-calendar", .store.calendar_open)
         ribbon_health_cls => ribbon_btn_cls("jade-ribbon-health", .store.health_open)
         ribbon_hybrid_cls => ribbon_btn_cls("jade-ribbon-hybrid-search", .store.hybrid_open)
+        ribbon_tasks_cls => ribbon_btn_cls("jade-ribbon-tasks", .store.tasks_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -1920,6 +1924,8 @@ widget App {
                 checked_if: ".store.health_open")
         action (id: "view.hybrid-search", handler: .ActHybridSearchToggle, title: "高级检索与批量替换", icon: "replace", shortcut: "Ctrl+Shift+H",
                 checked_if: ".store.hybrid_open")
+        action (id: "view.tasks", handler: .ActTasksToggle, title: "AutoTasks 全局待办", icon: "check-square", shortcut: "Ctrl+Shift+L",
+                checked_if: ".store.tasks_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -1936,7 +1942,7 @@ widget App {
         action (id: "view.preview", handler: .ActSrcMode, title: "只读预览", icon: "eye", shortcut: "Ctrl+E",
                 enabled_if: ".store.tab_count > 0")
         // PLAN-053：文档大纲面板与只读阅读模式（保留编辑位置恢复）。
-        action (id: "view.outline", handler: .ActOutline, title: "文档大纲", icon: "list", shortcut: "Ctrl+Shift+L",
+        action (id: "view.outline", handler: .ActOutline, title: "文档大纲", icon: "list",
                 checked_if: ".store.outline_open")
         action (id: "view.read-mode", handler: .ActReadModeToggle, title: "阅读模式", icon: "book-open", shortcut: "Ctrl+Shift+E",
                 enabled_if: ".store.tab_count > 0")
@@ -2057,6 +2063,7 @@ widget App {
                             menubar-checkbox-item (title: "周期日历", icon: "calendar-days", checked: .store.calendar_open, shortcut: "Ctrl+Shift+D") { onclick: .ActCalendarToggle }
                             menubar-checkbox-item (title: "知识库健康巡检", icon: "shield-check", checked: .store.health_open) { onclick: .ActHealthToggle }
                             menubar-checkbox-item (title: "高级检索与批量替换", icon: "replace", checked: .store.hybrid_open, shortcut: "Ctrl+Shift+H") { onclick: .ActHybridSearchToggle }
+                            menubar-checkbox-item (title: "AutoTasks 全局待办", icon: "check-square", checked: .store.tasks_open, shortcut: "Ctrl+Shift+L") { onclick: .ActTasksToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2076,7 +2083,7 @@ widget App {
                             menubar-checkbox-item (title: "孤页清单", checked: .store.find_open && .store.find_mode == "orphans", shortcut: "Ctrl+Shift+O") { onclick: .ActFindOrphans }
                             menubar-item (title: "只读预览", icon: "eye", shortcut: "Ctrl+E", enabled: .store.tab_count > 0) { onclick: .ActSrcMode }
                             menubar-item (title: "阅读模式", icon: "book-open", shortcut: "Ctrl+Shift+E", enabled: .store.tab_count > 0) { onclick: .ActReadModeToggle }
-                            menubar-checkbox-item (title: "文档大纲", icon: "list", checked: .store.outline_open, shortcut: "Ctrl+Shift+L") { onclick: .ActOutline }
+                            menubar-checkbox-item (title: "文档大纲", icon: "list", checked: .store.outline_open) { onclick: .ActOutline }
                             menubar-item (title: "切换 Tab", shortcut: "Ctrl+D") { onclick: .ActSwitchTab }
                             menubar-item (title: "重载", icon: "refresh-cw", shortcut: "F5", enabled: .store.tab_count > 0) { onclick: .Reload }
                             menubar-item (title: "待恢复草稿", icon: "history") { onclick: .RecoverOpen }
@@ -2196,6 +2203,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_hybrid_cls) {
                             icon (name: "replace", style: "h-4 w-4") {}
                             onclick: .ActHybridSearchToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_tasks_cls) {
+                            icon (name: "check-square", style: "h-4 w-4") {}
+                            onclick: .ActTasksToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -3231,6 +3242,8 @@ widget App {
                     TemplateModal {}
                     // —— PLAN-068 混合相关性检索与跨文件安全批量替换弹层（Ctrl+Shift+H / Ribbon / 命令面板）——
                     HybridSearchModal {}
+                    // —— PLAN-069 AutoTasks 全局待办任务中心（Ctrl+Shift+L / Ribbon / 命令面板；不卸载编辑器，Escape 归还焦点）——
+                    TasksOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -5393,6 +5406,9 @@ widget App {
                 }
                 if .store.health_open {
                     store.HealthBumpRefresh()
+                }
+                if .store.tasks_open {
+                    store.TasksBumpRefresh()
                 }
             } else {
                 .stale_index_dropped = .stale_index_dropped + 1
@@ -8925,6 +8941,7 @@ widget App {
                 "view.calendar" -> { .ActCalendarOpen() }
                 "view.health" -> { .ActHealthOpen() }
                 "view.hybrid-search" -> { .ActHybridSearchOpen() }
+                "view.tasks" -> { .ActTasksOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9440,6 +9457,23 @@ widget App {
         .ActHybridSearchOpenDoc(path str) -> {
             if path != "" {
                 store.HybridSearchClose()
+                .OpenLink(path)
+            }
+        }
+
+        // ---- PLAN-069: AutoTasks 全局待办任务中心 ----
+        .ActTasksToggle -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.TasksToggle()
+        }
+        .ActTasksOpen -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.TasksOpen()
+        }
+        .ActTasksClose -> { store.TasksClose() }
+        .ActTasksOpenDoc(path str) -> {
+            if path != "" {
+                store.TasksClose()
                 .OpenLink(path)
             }
         }
