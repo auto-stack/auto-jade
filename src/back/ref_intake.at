@@ -1,0 +1,813 @@
+// PLAN-074 reference-intake provider implementation (jade.ref-intake/1).
+//
+// Authorization is parsed ONLY from the trusted policy file named by
+// AUTO_JADE_REF_INTAKE_POLICY on every request (never cached). Any policy
+// change, deletion, or byte-identical restore advances the monotonic
+// grant_epoch so stale grants never revive.
+//
+// AutoJade receives ONLY explicit note references and minimal provenance.
+// Requests carrying a non-empty `body` or `note_body` are rejected with
+// `invalid_input`; full note bodies stay in Notes.
+
+use api: RiHealthOut, RiAuthorizeOut, RiReceipt, RiReceiveOut, RiReceiptOut, RiRevokeOut
+use util
+
+type RiGrant = {
+    ok: bool
+    principal: str
+    application: str
+    library_id: str
+    root: str
+    ops: List<str>
+    book_scopes: List<str>
+}
+
+fn ri_version() str {
+    return "jade.ref-intake/1"
+}
+
+pub fn ri_health() RiHealthOut {
+    return RiHealthOut { status: "ok", interface: "jade.ref-intake/1" }
+}
+
+fn ri_empty_grant() RiGrant {
+    return RiGrant { ok: false, principal: "", application: "", library_id: "", root: "", ops: [], book_scopes: [] }
+}
+
+fn ri_policy_path() str {
+    return Env.get("AUTO_JADE_REF_INTAKE_POLICY")
+}
+
+fn ri_has_nul(s str) bool {
+    return s.contains("\u{0000}")
+}
+
+fn ri_token_ok(s str) bool {
+    if s == "" || ri_has_nul(s) {
+        return false
+    }
+    return s.byte_len() <= 512
+}
+
+fn ri_str_int(s str) int {
+    if s == "" {
+        return -1
+    }
+    var i int = 0
+    var out int = 0
+    while i < s.len() {
+        let cp int = s.char_at(i).to_codepoint()
+        if cp < 48 || cp > 57 {
+            return -1
+        }
+        out = out * 10 + (cp - 48)
+        i = i + 1
+    }
+    return out
+}
+
+fn ri_hash(s str) str {
+    // Dual-lane deterministic checksum for opaque IDs and payload signatures.
+    // Credentials never enter this hash or any receipt/locator.
+    var h1 int = 5381
+    var h2 int = 216613626
+    var i int = 0
+    while i < s.len() {
+        let cp int = s.char_at(i).to_codepoint()
+        h1 = (h1 * 131 + cp) % 1000000007
+        h2 = (h2 * 167 + cp + i) % 999999937
+        i = i + 1
+    }
+    return h1.str() + "x" + h2.str()
+}
+
+fn ri_boot_nonce() str {
+    var tag str = Env.get("AUTO_JADE_REF_INTAKE_BOOT_TAG")
+    if tag == "" {
+        var seed str = Env.get("AUTO_JADE_REF_INTAKE_BOOT")
+        if seed == "" {
+            seed = util.local_stamp() + ":" + Env.get("AUTO_HTTP_PORT") + ":" + time.now_ms().str()
+        }
+        tag = "r" + ri_hash(seed).substr(0, 12)
+        Env.set("AUTO_JADE_REF_INTAKE_BOOT_TAG", tag)
+    }
+    return tag
+}
+
+fn ri_epoch_now() str {
+    let path str = ri_policy_path()
+    if path == "" {
+        return ""
+    }
+    if !File.exists(path) || File.is_dir(path) {
+        if Env.get("AUTO_JADE_REF_INTAKE_POLICY_SEEN") != "#missing" {
+            let seq int = ri_str_int(Env.get("AUTO_JADE_REF_INTAKE_EPOCH_SEQ")) + 1
+            Env.set("AUTO_JADE_REF_INTAKE_POLICY_SEEN", "#missing")
+            Env.set("AUTO_JADE_REF_INTAKE_EPOCH_SEQ", seq.str())
+            Env.set("AUTO_JADE_REF_INTAKE_EPOCH", "rie1:" + ri_boot_nonce() + ":" + seq.str() + ":missing")
+        }
+        return ""
+    }
+    let fid str = fs.file_identity(path)
+    let sha str = Hash.file_sha256(path)
+    if sha == "" || fid == "" {
+        return ""
+    }
+    let tag str = sha + "|" + fid
+    if Env.get("AUTO_JADE_REF_INTAKE_POLICY_SEEN") != tag {
+        let seq int = ri_str_int(Env.get("AUTO_JADE_REF_INTAKE_EPOCH_SEQ")) + 1
+        Env.set("AUTO_JADE_REF_INTAKE_POLICY_SEEN", tag)
+        Env.set("AUTO_JADE_REF_INTAKE_EPOCH_SEQ", seq.str())
+        Env.set("AUTO_JADE_REF_INTAKE_EPOCH", "rie1:" + ri_boot_nonce() + ":" + seq.str() + ":" + sha.substr(0, 16))
+    }
+    return Env.get("AUTO_JADE_REF_INTAKE_EPOCH")
+}
+
+fn ri_str_list_has(arr any, needle str) bool {
+    let n int = json.len(arr)
+    var i int = 0
+    while i < n {
+        if json.as_string(json.get_at(arr, i)) == needle {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn ri_pick_library(libs any, id str) str {
+    let n int = json.len(libs)
+    var i int = 0
+    while i < n {
+        let lib = json.get_at(libs, i)
+        if json.as_string(json.get(lib, "id")) == id {
+            return json.as_string(json.get(lib, "root"))
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn ri_grant(cred str, op str) RiGrant {
+    var out RiGrant = ri_empty_grant()
+    let _ep_obs str = ri_epoch_now()
+    if cred == "" || ri_has_nul(cred) {
+        return out
+    }
+    let path str = ri_policy_path()
+    if path == "" || !File.exists(path) {
+        return out
+    }
+    let raw str = File.read_text(path)
+    if raw == "" {
+        return out
+    }
+    let root = json.parse(raw)
+    let grants = json.get(root, "grants")
+    let libs = json.get(root, "libraries")
+    let n int = json.len(grants)
+    var i int = 0
+    while i < n {
+        let g = json.get_at(grants, i)
+        if json.as_string(json.get(g, "cred")) == cred {
+            let ops_raw = json.get(g, "operations")
+            if ri_str_list_has(ops_raw, op) {
+                let principal str = json.as_string(json.get(g, "principal"))
+                let application str = json.as_string(json.get(g, "application"))
+                let library_id str = json.as_string(json.get(g, "library"))
+                let root_path str = ri_pick_library(libs, library_id)
+                if principal != "" && application != "" && library_id != "" && root_path != "" {
+                    var ops List<str> = []
+                    var oi int = 0
+                    while oi < json.len(ops_raw) {
+                        let ov str = json.as_string(json.get_at(ops_raw, oi))
+                        if ov != "" {
+                            ops.push(ov)
+                        }
+                        oi = oi + 1
+                    }
+                    let scopes_raw = json.get(g, "book_scopes")
+                    var scopes List<str> = []
+                    var si int = 0
+                    while si < json.len(scopes_raw) {
+                        let sv str = json.as_string(json.get_at(scopes_raw, si))
+                        if sv != "" {
+                            scopes.push(sv)
+                        }
+                        si = si + 1
+                    }
+                    if scopes.len() > 0 {
+                        out.ok = true
+                        out.principal = principal
+                        out.application = application
+                        out.library_id = library_id
+                        out.root = root_path
+                        out.ops = ops
+                        out.book_scopes = scopes
+                        return out
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn ri_owner_tag(g RiGrant) str {
+    return json.encode(g.principal) + ":" + json.encode(g.application) + ":" + json.encode(g.library_id)
+}
+
+fn ri_opt_field_ok(s str, max_bytes int) bool {
+    if ri_has_nul(s) {
+        return false
+    }
+    return s.byte_len() <= max_bytes
+}
+
+fn ri_body_field_present(val any) bool {
+    let enc str = json.encode(val).trim()
+    if enc == "" || enc == "null" || enc == "\"\"" {
+        return false
+    }
+    return true
+}
+
+fn ri_book_allowed(g RiGrant, book_id str) bool {
+    if book_id == "" || ri_has_nul(book_id) {
+        return false
+    }
+    let want str = "book:" + book_id
+    var i int = 0
+    while i < g.book_scopes.len() {
+        let sc str = g.book_scopes[i]
+        if sc == "*" || sc == want {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn ri_empty_receipt() RiReceipt {
+    return RiReceipt {
+        receipt_id: "",
+        intake_id: "",
+        operation_id: "",
+        state: "",
+        note_id: "",
+        book_id: "",
+        source_hash: "",
+        title: "",
+        author: "",
+        quote: "",
+        chapter: 0,
+        para_idx: -1,
+        occurrence: 0,
+        locator: "",
+        cite_ref_id: "",
+        source_state: "",
+        created_at: 0,
+        revoked_at: 0,
+        revoke_reason: ""
+    }
+}
+
+fn ri_store_dir(root str) str {
+    return root + "/.auto-jade/ref-intake/v1"
+}
+
+fn ri_store_path(root str) str {
+    return ri_store_dir(root) + "/receipts.json"
+}
+
+fn ri_ensure_store_dir(root str) bool {
+    let d1 str = root + "/.auto-jade"
+    if !File.is_dir(d1) {
+        let _r1 = File.create_dir(d1)
+    }
+    let d2 str = d1 + "/ref-intake"
+    if !File.is_dir(d2) {
+        let _r2 = File.create_dir(d2)
+    }
+    let d3 str = d2 + "/v1"
+    if !File.is_dir(d3) {
+        let _r3 = File.create_dir(d3)
+    }
+    return File.is_dir(d3)
+}
+
+fn ri_read_store(root str) str {
+    let p str = ri_store_path(root)
+    if !File.exists(p) {
+        return "{\"version\":1,\"next_seq\":1,\"receipts\":[]}"
+    }
+    if File.is_dir(p) {
+        return ""
+    }
+    let raw str = File.read_text(p)
+    if raw == "" {
+        return ""
+    }
+    let t str = raw.trim()
+    if !t.starts_with("{") || !t.ends_with("}") {
+        return ""
+    }
+    let store = json.parse(raw)
+    if json.as_int(json.get(store, "version")) != 1 {
+        return ""
+    }
+    if json.as_int(json.get(store, "next_seq")) < 1 {
+        return ""
+    }
+    let arr_enc str = json.encode(json.get(store, "receipts")).trim()
+    if !arr_enc.starts_with("[") {
+        return ""
+    }
+    return raw
+}
+
+fn ri_write_store(root str, doc str) bool {
+    if !ri_ensure_store_dir(root) {
+        return false
+    }
+    let p str = ri_store_path(root)
+    let _w = File.write_text(p, doc)
+    if !File.exists(p) {
+        return false
+    }
+    let rb str = File.read_text(p)
+    return rb == doc
+}
+
+fn ri_payload_sig(note_id str, book_id str, source_hash str, title str, author str, quote str, chapter int, para_idx int, occurrence int, locator str, cite_ref_id str, source_state str) str {
+    var canon str = "[" + json.encode(note_id) + "," + json.encode(book_id) + "," + json.encode(source_hash)
+    canon = canon + "," + json.encode(title) + "," + json.encode(author) + "," + json.encode(quote)
+    canon = canon + "," + chapter.str() + "," + para_idx.str() + "," + occurrence.str()
+    canon = canon + "," + json.encode(locator) + "," + json.encode(cite_ref_id) + "," + json.encode(source_state) + "]"
+    return canon
+}
+
+fn ri_rec_to_json(owner_tag str, payload_sig str, r RiReceipt) str {
+    var out str = "{\"owner_tag\":" + json.encode(owner_tag)
+    out = out + ",\"payload_sig\":" + json.encode(payload_sig)
+    out = out + ",\"receipt_id\":" + json.encode(r.receipt_id)
+    out = out + ",\"intake_id\":" + json.encode(r.intake_id)
+    out = out + ",\"operation_id\":" + json.encode(r.operation_id)
+    out = out + ",\"state\":" + json.encode(r.state)
+    out = out + ",\"note_id\":" + json.encode(r.note_id)
+    out = out + ",\"book_id\":" + json.encode(r.book_id)
+    out = out + ",\"source_hash\":" + json.encode(r.source_hash)
+    out = out + ",\"title\":" + json.encode(r.title)
+    out = out + ",\"author\":" + json.encode(r.author)
+    out = out + ",\"quote\":" + json.encode(r.quote)
+    out = out + ",\"chapter\":" + r.chapter.str()
+    out = out + ",\"para_idx\":" + r.para_idx.str()
+    out = out + ",\"occurrence\":" + r.occurrence.str()
+    out = out + ",\"locator\":" + json.encode(r.locator)
+    out = out + ",\"cite_ref_id\":" + json.encode(r.cite_ref_id)
+    out = out + ",\"source_state\":" + json.encode(r.source_state)
+    out = out + ",\"created_at\":" + r.created_at.str()
+    out = out + ",\"revoked_at\":" + r.revoked_at.str()
+    out = out + ",\"revoke_reason\":" + json.encode(r.revoke_reason) + "}"
+    return out
+}
+
+fn ri_rec_from_json(it any) RiReceipt {
+    return RiReceipt {
+        receipt_id: json.as_string(json.get(it, "receipt_id")),
+        intake_id: json.as_string(json.get(it, "intake_id")),
+        operation_id: json.as_string(json.get(it, "operation_id")),
+        state: json.as_string(json.get(it, "state")),
+        note_id: json.as_string(json.get(it, "note_id")),
+        book_id: json.as_string(json.get(it, "book_id")),
+        source_hash: json.as_string(json.get(it, "source_hash")),
+        title: json.as_string(json.get(it, "title")),
+        author: json.as_string(json.get(it, "author")),
+        quote: json.as_string(json.get(it, "quote")),
+        chapter: json.as_int(json.get(it, "chapter")),
+        para_idx: json.as_int(json.get(it, "para_idx")),
+        occurrence: json.as_int(json.get(it, "occurrence")),
+        locator: json.as_string(json.get(it, "locator")),
+        cite_ref_id: json.as_string(json.get(it, "cite_ref_id")),
+        source_state: json.as_string(json.get(it, "source_state")),
+        created_at: json.as_int(json.get(it, "created_at")),
+        revoked_at: json.as_int(json.get(it, "revoked_at")),
+        revoke_reason: json.as_string(json.get(it, "revoke_reason"))
+    }
+}
+
+fn ri_redact_revoked(r RiReceipt) RiReceipt {
+    var out RiReceipt = r
+    out.quote = ""
+    out.locator = ""
+    return out
+}
+
+fn ri_auth_empty(request_id str, status str) RiAuthorizeOut {
+    return RiAuthorizeOut {
+        version: ri_version(),
+        request_id: request_id,
+        status: status,
+        grant_epoch: "",
+        principal: "",
+        application: "",
+        library_id: "",
+        allowed_ops: [],
+        allowed_books: []
+    }
+}
+
+pub fn ri_authorize(cred any, version any, request_id any, scope_book_id any) RiAuthorizeOut {
+    let v str = json.as_string(version)
+    let rid str = json.as_string(request_id)
+    if v != ri_version() {
+        return ri_auth_empty(rid, "version_mismatch")
+    }
+    let c str = json.as_string(cred)
+    let g RiGrant = ri_grant(c, "ref_authorize")
+    if !g.ok {
+        return ri_auth_empty(rid, "unauthorized")
+    }
+    let epoch str = ri_epoch_now()
+    if epoch == "" {
+        return ri_auth_empty(rid, "unauthorized")
+    }
+    if !ri_token_ok(rid) {
+        return ri_auth_empty(rid, "invalid_input")
+    }
+    let sbid str = json.as_string(scope_book_id)
+    if sbid != "" {
+        if !ri_book_allowed(g, sbid) {
+            return ri_auth_empty(rid, "unauthorized")
+        }
+    }
+    return RiAuthorizeOut {
+        version: ri_version(),
+        request_id: rid,
+        status: "ok",
+        grant_epoch: epoch,
+        principal: g.principal,
+        application: g.application,
+        library_id: g.library_id,
+        allowed_ops: g.ops,
+        allowed_books: g.book_scopes
+    }
+}
+
+fn ri_receive_empty(request_id str, status str) RiReceiveOut {
+    return RiReceiveOut {
+        version: ri_version(),
+        request_id: request_id,
+        status: status,
+        grant_epoch: "",
+        idempotent_replay: false,
+        receipt: ri_empty_receipt()
+    }
+}
+
+pub fn ri_receive_ref(cred any, version any, request_id any, operation_id any, grant_epoch any, ref_payload any) RiReceiveOut {
+    let v str = json.as_string(version)
+    let rid str = json.as_string(request_id)
+    let oid str = json.as_string(operation_id)
+    let given_epoch str = json.as_string(grant_epoch)
+    if v != ri_version() {
+        return ri_receive_empty(rid, "version_mismatch")
+    }
+    let c str = json.as_string(cred)
+    let g RiGrant = ri_grant(c, "ref_receive")
+    if !g.ok {
+        return ri_receive_empty(rid, "unauthorized")
+    }
+    let epoch str = ri_epoch_now()
+    if epoch == "" {
+        return ri_receive_empty(rid, "unauthorized")
+    }
+    if !ri_token_ok(rid) || !ri_token_ok(oid) || !ri_token_ok(given_epoch) {
+        return ri_receive_empty(rid, "invalid_input")
+    }
+    if given_epoch != epoch {
+        return ri_receive_empty(rid, "stale_grant")
+    }
+    // Reject full note body fields (string, object, array, number, bool): Jade only stores authorized references & minimal provenance.
+    if ri_body_field_present(json.get(ref_payload, "body")) || ri_body_field_present(json.get(ref_payload, "note_body")) {
+        return ri_receive_empty(rid, "invalid_input")
+    }
+    let note_id str = json.as_string(json.get(ref_payload, "note_id"))
+    let book_id str = json.as_string(json.get(ref_payload, "book_id"))
+    let source_hash str = json.as_string(json.get(ref_payload, "source_hash"))
+    let title str = json.as_string(json.get(ref_payload, "title"))
+    let author str = json.as_string(json.get(ref_payload, "author"))
+    let quote str = json.as_string(json.get(ref_payload, "quote"))
+    let chapter int = json.as_int(json.get(ref_payload, "chapter"))
+    let para_idx int = json.as_int(json.get(ref_payload, "para_idx"))
+    let occurrence int = json.as_int(json.get(ref_payload, "occurrence"))
+    let locator str = json.as_string(json.get(ref_payload, "locator"))
+    let cite_ref_id str = json.as_string(json.get(ref_payload, "cite_ref_id"))
+    let source_state str = json.as_string(json.get(ref_payload, "source_state"))
+    if !ri_token_ok(note_id) || !ri_token_ok(book_id) || !ri_token_ok(source_hash) {
+        return ri_receive_empty(rid, "invalid_input")
+    }
+    if quote.trim() == "" || ri_has_nul(quote) || quote.byte_len() > 512 {
+        return ri_receive_empty(rid, "invalid_input")
+    }
+    if !ri_opt_field_ok(title, 512) || !ri_opt_field_ok(author, 512) || !ri_opt_field_ok(locator, 2048) || !ri_opt_field_ok(cite_ref_id, 512) || !ri_opt_field_ok(source_state, 64) {
+        return ri_receive_empty(rid, "invalid_input")
+    }
+    if !ri_book_allowed(g, book_id) {
+        return ri_receive_empty(rid, "unauthorized")
+    }
+    let raw str = ri_read_store(g.root)
+    if raw == "" {
+        return ri_receive_empty(rid, "store_corrupt")
+    }
+    let store = json.parse(raw)
+    let arr = json.get(store, "receipts")
+    var next_seq int = json.as_int(json.get(store, "next_seq"))
+    if next_seq <= 0 {
+        next_seq = 1
+    }
+    let owner str = ri_owner_tag(g)
+    let psig str = ri_payload_sig(note_id, book_id, source_hash, title, author, quote, chapter, para_idx, occurrence, locator, cite_ref_id, source_state)
+    let n int = json.len(arr)
+    var i int = 0
+    while i < n {
+        let it = json.get_at(arr, i)
+        if json.as_string(json.get(it, "owner_tag")) == owner && json.as_string(json.get(it, "operation_id")) == oid {
+            if json.as_string(json.get(it, "payload_sig")) != psig {
+                return ri_receive_empty(rid, "request_conflict")
+            }
+            var existing RiReceipt = ri_rec_from_json(it)
+            if existing.state == "revoked" {
+                existing = ri_redact_revoked(existing)
+            }
+            return RiReceiveOut {
+                version: ri_version(),
+                request_id: rid,
+                status: "ok",
+                grant_epoch: epoch,
+                idempotent_replay: true,
+                receipt: existing
+            }
+        }
+        i = i + 1
+    }
+    let seq int = next_seq
+    let rcpt_id str = "jade-rcpt-" + ri_hash(owner + "|" + oid + "|" + seq.str()).substr(0, 12) + "-" + seq.str()
+    let intake_id str = "jade-in-" + ri_hash(note_id + "|" + book_id + "|" + seq.str()).substr(0, 12)
+    let now_s int = time.now_ms() / 1000
+    let created RiReceipt = RiReceipt {
+        receipt_id: rcpt_id,
+        intake_id: intake_id,
+        operation_id: oid,
+        state: "active",
+        note_id: note_id,
+        book_id: book_id,
+        source_hash: source_hash,
+        title: title,
+        author: author,
+        quote: quote,
+        chapter: chapter,
+        para_idx: para_idx,
+        occurrence: occurrence,
+        locator: locator,
+        cite_ref_id: cite_ref_id,
+        source_state: source_state,
+        created_at: now_s,
+        revoked_at: 0,
+        revoke_reason: ""
+    }
+    // Recheck live grant and epoch right before write.
+    let g2 RiGrant = ri_grant(c, "ref_receive")
+    if !g2.ok || ri_epoch_now() != epoch {
+        return ri_receive_empty(rid, "unauthorized")
+    }
+    var list_json str = ""
+    var j int = 0
+    while j < n {
+        let it = json.get_at(arr, j)
+        if j > 0 {
+            list_json = list_json + ","
+        }
+        list_json = list_json + ri_rec_to_json(json.as_string(json.get(it, "owner_tag")), json.as_string(json.get(it, "payload_sig")), ri_rec_from_json(it))
+        j = j + 1
+    }
+    if n > 0 {
+        list_json = list_json + ","
+    }
+    list_json = list_json + ri_rec_to_json(owner, psig, created)
+    let doc str = "{\"version\":1,\"next_seq\":" + (seq + 1).str() + ",\"receipts\":[" + list_json + "]}"
+    if !ri_write_store(g.root, doc) {
+        return ri_receive_empty(rid, "store_write_failed")
+    }
+    return RiReceiveOut {
+        version: ri_version(),
+        request_id: rid,
+        status: "ok",
+        grant_epoch: epoch,
+        idempotent_replay: false,
+        receipt: created
+    }
+}
+
+fn ri_receipt_empty(request_id str, status str) RiReceiptOut {
+    return RiReceiptOut {
+        version: ri_version(),
+        request_id: request_id,
+        status: status,
+        grant_epoch: "",
+        receipt: ri_empty_receipt()
+    }
+}
+
+pub fn ri_receipt(cred any, version any, request_id any, receipt_id any, operation_id any) RiReceiptOut {
+    let v str = json.as_string(version)
+    let rid str = json.as_string(request_id)
+    let rcpt_id str = json.as_string(receipt_id)
+    let oid str = json.as_string(operation_id)
+    if v != ri_version() {
+        return ri_receipt_empty(rid, "version_mismatch")
+    }
+    let c str = json.as_string(cred)
+    let g RiGrant = ri_grant(c, "ref_receipt")
+    if !g.ok {
+        return ri_receipt_empty(rid, "unauthorized")
+    }
+    let epoch str = ri_epoch_now()
+    if epoch == "" {
+        return ri_receipt_empty(rid, "unauthorized")
+    }
+    if !ri_token_ok(rid) || (rcpt_id == "" && oid == "") {
+        return ri_receipt_empty(rid, "invalid_input")
+    }
+    let raw str = ri_read_store(g.root)
+    if raw == "" {
+        return ri_receipt_empty(rid, "store_corrupt")
+    }
+    let store = json.parse(raw)
+    let arr = json.get(store, "receipts")
+    let owner str = ri_owner_tag(g)
+    let n int = json.len(arr)
+    var i int = 0
+    while i < n {
+        let it = json.get_at(arr, i)
+        let it_owner str = json.as_string(json.get(it, "owner_tag"))
+        let it_rcpt str = json.as_string(json.get(it, "receipt_id"))
+        let it_op str = json.as_string(json.get(it, "operation_id"))
+        if rcpt_id != "" {
+            if it_rcpt == rcpt_id {
+                if it_owner != owner {
+                    return ri_receipt_empty(rid, "not_found")
+                }
+                if oid != "" && it_op != oid {
+                    return ri_receipt_empty(rid, "not_found")
+                }
+                var rec RiReceipt = ri_rec_from_json(it)
+                if !ri_book_allowed(g, rec.book_id) {
+                    return ri_receipt_empty(rid, "unauthorized")
+                }
+                if rec.state == "revoked" {
+                    return RiReceiptOut {
+                        version: ri_version(),
+                        request_id: rid,
+                        status: "revoked",
+                        grant_epoch: epoch,
+                        receipt: ri_redact_revoked(rec)
+                    }
+                }
+                return RiReceiptOut {
+                    version: ri_version(),
+                    request_id: rid,
+                    status: "ok",
+                    grant_epoch: epoch,
+                    receipt: rec
+                }
+            }
+        } else {
+            if it_owner == owner && it_op == oid {
+                var rec2 RiReceipt = ri_rec_from_json(it)
+                if !ri_book_allowed(g, rec2.book_id) {
+                    return ri_receipt_empty(rid, "unauthorized")
+                }
+                if rec2.state == "revoked" {
+                    return RiReceiptOut {
+                        version: ri_version(),
+                        request_id: rid,
+                        status: "revoked",
+                        grant_epoch: epoch,
+                        receipt: ri_redact_revoked(rec2)
+                    }
+                }
+                return RiReceiptOut {
+                    version: ri_version(),
+                    request_id: rid,
+                    status: "ok",
+                    grant_epoch: epoch,
+                    receipt: rec2
+                }
+            }
+        }
+        i = i + 1
+    }
+    return ri_receipt_empty(rid, "not_found")
+}
+
+fn ri_revoke_empty(request_id str, status str, receipt_id str) RiRevokeOut {
+    return RiRevokeOut {
+        version: ri_version(),
+        request_id: request_id,
+        status: status,
+        receipt_id: receipt_id,
+        already_revoked: false,
+        revoked_at: 0
+    }
+}
+
+pub fn ri_revoke(cred any, version any, request_id any, receipt_id any, reason any) RiRevokeOut {
+    let v str = json.as_string(version)
+    let rid str = json.as_string(request_id)
+    let rcpt_id str = json.as_string(receipt_id)
+    let rsn str = json.as_string(reason)
+    if v != ri_version() {
+        return ri_revoke_empty(rid, "version_mismatch", rcpt_id)
+    }
+    let c str = json.as_string(cred)
+    let g RiGrant = ri_grant(c, "ref_revoke")
+    if !g.ok {
+        return ri_revoke_empty(rid, "unauthorized", rcpt_id)
+    }
+    let epoch str = ri_epoch_now()
+    if epoch == "" {
+        return ri_revoke_empty(rid, "unauthorized", rcpt_id)
+    }
+    if !ri_token_ok(rid) || !ri_token_ok(rcpt_id) || !ri_opt_field_ok(rsn, 512) {
+        return ri_revoke_empty(rid, "invalid_input", rcpt_id)
+    }
+    let raw str = ri_read_store(g.root)
+    if raw == "" {
+        return ri_revoke_empty(rid, "store_corrupt", rcpt_id)
+    }
+    let store = json.parse(raw)
+    let arr = json.get(store, "receipts")
+    let next_seq int = json.as_int(json.get(store, "next_seq"))
+    let owner str = ri_owner_tag(g)
+    let n int = json.len(arr)
+    var found bool = false
+    var denied bool = false
+    var already bool = false
+    var rev_ts int = 0
+    var list_json str = ""
+    let now_s int = time.now_ms() / 1000
+    var i int = 0
+    while i < n {
+        let it = json.get_at(arr, i)
+        var rec RiReceipt = ri_rec_from_json(it)
+        let it_owner str = json.as_string(json.get(it, "owner_tag"))
+        let it_sig str = json.as_string(json.get(it, "payload_sig"))
+        if rec.receipt_id == rcpt_id {
+            found = true
+            if it_owner != owner || !ri_book_allowed(g, rec.book_id) {
+                denied = true
+            } else {
+                if rec.state == "revoked" {
+                    already = true
+                    rev_ts = rec.revoked_at
+                } else {
+                    rec.state = "revoked"
+                    rec.revoked_at = now_s
+                    rec.revoke_reason = rsn
+                    rev_ts = now_s
+                }
+            }
+        }
+        if i > 0 {
+            list_json = list_json + ","
+        }
+        list_json = list_json + ri_rec_to_json(it_owner, it_sig, rec)
+        i = i + 1
+    }
+    if !found {
+        return ri_revoke_empty(rid, "not_found", rcpt_id)
+    }
+    if denied {
+        return ri_revoke_empty(rid, "unauthorized", rcpt_id)
+    }
+    if !already {
+        let g2 RiGrant = ri_grant(c, "ref_revoke")
+        if !g2.ok || ri_epoch_now() != epoch {
+            return ri_revoke_empty(rid, "unauthorized", rcpt_id)
+        }
+        let doc str = "{\"version\":1,\"next_seq\":" + next_seq.str() + ",\"receipts\":[" + list_json + "]}"
+        if !ri_write_store(g.root, doc) {
+            return ri_revoke_empty(rid, "store_write_failed", rcpt_id)
+        }
+    }
+    return RiRevokeOut {
+        version: ri_version(),
+        request_id: rid,
+        status: "ok",
+        receipt_id: rcpt_id,
+        already_revoked: already,
+        revoked_at: rev_ts
+    }
+}

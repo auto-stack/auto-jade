@@ -969,3 +969,7 @@ old-carrier release 同挂；供料候选记账；027 窗 debug 路由纪律续
 PLAN-081（bootstrap）+ PLAN-001（换基自有 back）已交付归档——后者见
 [plans/archived/001-jade-edit-rebase-autoedit.md](plans/archived/001-jade-edit-rebase-autoedit.md)；
 PLAN-081 本体在 auto-down 主检出 `docs/plans/archived/081-jade-edit-bootstrap.md`。
+
+---
+
+**PLAN-074**（`jade.ref-intake/1` 授权引用接收与撤销 API，原本地 `PLAN-059` 改号集成至 `origin/main@327b79b`）已交付归档：[计划](plans/archived/074-authorized-ref-intake.md) · [规格](specs/ref-intake-provider.md) · [复审](reviews/PLAN-074-review.md) · 验证 `tests/default-editor/074/run.mjs`。
