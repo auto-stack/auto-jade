@@ -1,0 +1,73 @@
+---
+plan_id: PLAN-068
+status: drafting
+feature_name: 混合相关性检索引擎（BM25 + 结构化算子）与跨文件预览式安全批量替换
+author: [codex]
+created_at: 2026-12-26T10:45:00Z
+updated_at: 2026-12-26T10:45:00Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-067]
+affects: [auto-jade]
+supersedes_spec_components:
+  - docs/specs/name-search.md
+  - docs/specs/editor-host-capabilities.md
+  - docs/specs/editor-safety.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-25-beyond-obsidian-notion-phase3-roadmap.md#plan-068
+---
+
+# PLAN-068 · P1 · 混合相关性检索引擎（BM25 + 结构化算子）与跨文件预览式安全批量替换
+
+## 0. 变更摘要
+
+**auto-jade 牵头。** 全面超越 **Obsidian 朴素子串搜索（无相关性排序、无跨文件批量替换）** 与 **Notion 云端搜索（离线不可用、不可精确批量重构）**，同时保持与刚合入的 AutoLookup 隔离提供方（`src/back/knowledge.at`）零冲突并存：
+1. **本地 BM25 + 多字段加权混合检索引擎（`POST /api/hybrid_search`）**：支持 CJK 字符/双字切分 + 英文词元分词、BM25 相关性打分（标题/H1 3.0×、标签 2.2×、正文 1.0×）、结构化查询算子（`path:`、`tag:`、`status:`、`priority:`、`ext:ad|md`、`has:tasks`、`has:links`、`-排除词`、`"精确短语"`）、按相关性/修改时间/标题排序，以及每文档多处精确 UTF-8 字节命中片段；全程纯只读零写盘；
+2. **跨文件预览式安全批量替换（`POST /api/workspace_replace_plan` & `/api/workspace_replace_commit`）**：支持全库或限定 `path:`/`tag:` 范围检索替换，先生成带每处精确字节区间、前后预览与各文件 PLAN-044 `expected_version` 的只读替换计划；用户可逐文件勾选/排除后提交；提交时严格复核 `expected_version`、UTF-8 字符边界与原文切片匹配，自动跳过内存未保存脏标签、软链与版本已漂移文件并逐项回传详细报告，绝不静默覆盖；
+3. **统一全局搜索与重构工作台**：升级左栏搜索面板并新增 `Ctrl+Shift+H` / 命令面板「全库高级检索与批量替换」弹层，支持算子快捷胶囊、相关性分数徽章、多命中直跳源码精确行与跨文件 Diff 预览批量替换（含干净打开标签 `BaseSyncCleanTab` 无脏同步）。
+
+## 1. 目标
+
+把全库检索从“线性找词”升级为“秒级精准相关性召回 + 面向知识库大规模重构的安全批量替换引擎”。
+
+## 2. 架构方案
+
+| 模块 | 交付责任 |
+| --- | --- |
+| `src/back/hybrid_search.at` + `src/back/api.at` | 新增 `POST /api/hybrid_search`（纯只读 BM25 + CJK/ASCII 分词 + 9 类结构化算子 + 精确 UTF-8 字节命中片段，排除 dotdir/软链/非 UTF-8，零写盘）、`POST /api/workspace_replace_plan`（纯只读生成跨文件替换计划，可选跳过 Frontmatter 与围栏代码块，返回每文件 `expected_version` 与每处 `[byte_start, byte_end)` + 行号 + 前后对照片段）、`POST /api/workspace_replace_commit`（按用户勾选的文件列表逐一执行四重校验 + 逆序精确 UTF-8 字节区间拼接 + PLAN-044 原子替换，版本漂移/切片失配/软链安全跳过并逐件汇报，BOM/CRLF 与未命中字节 100% 恒等）。 |
+| `src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts` + `src/front/{app,editor_store,pkm_util}.at` + `scripts/regen-vue.mjs` | 交付 `Ctrl+Shift+H` / Ribbon 搜索重构图标 / 命令面板「高级检索与批量替换」双模工作台（`智能检索` \| `跨文件替换`）：顶部查询栏与算子快捷胶囊（`status:`、`tag:`、`path:`、`has:tasks`、`"精确短语"`）、排序切换（`相关性 BM25` \| `标题` \| `路径`）、结果卡展示 BM25 评分与高亮多命中（点击直跳对应文档精确行）、批量替换模式展示逐文件勾选 + 红删绿增对照预览 + 脏标签自动禁选守卫 + 执行汇总回执，干净打开标签实时 `BaseSyncCleanTab` 同步，`Escape` 归还焦点至 `.cm-content`。 |
+
+## 3. 详细设计
+
+### 界面设计图
+
+![PLAN-068 混合相关性检索引擎与跨文件安全批量替换设计图](attachments/designs/068-hybrid-search-and-safe-replace.jpg)
+
+### 核心规格
+- **查询语法与 BM25 排序**：支持自由词、`"精确短语"`、`-排除词`、`path:<prefix>`、`tag:<name>`、`status:<val>`、`priority:<val>`、`ext:ad|md`、`has:tasks`、`has:links`；CJK 按单字+双字 bigram、ASCII 按小写词元切分，BM25（`k1=1.2, b=0.75`）融合标题/H1/标签加权；全过程纯只读零写盘。
+- **跨文件安全批量替换不变式**：
+  - 支持开关「跳过 YAML Frontmatter 与代码块」（默认开启）与「区分大小写」；
+  - 提交前前端自动检测并禁选在 `EditorStore.tabs` 中处于 `dirty === true` 的文档（绝不覆写未保存脏缓冲）；
+  - 后端对每个勾选文件逐一复核工作区边界 + `fs.canonical` 非软链 + PLAN-044 `expected_version` + 每处 `[byte_start, byte_end)` 落在 UTF-8 边界且切片等于 `expected_match` + 非重叠逆序拼接；任何单文件失配仅跳过该文件并报告 `status: "conflict" | "mismatch"`，不影响其他合法文件；其余字节（BOM/CRLF/未命中区）100% 逐字节恒等。
+- **与既有提供方兼容**：确保合入 `origin/main` 的 `src/back/knowledge.at`（`/api/knowledge-provider/1/*`）共同编译并回归 `tests/default-editor/058/` 后端提供方用例。
+
+### 规范增量
+- SD-01 · `docs/specs/name-search.md` · 新增 §6（本地 BM25 混合相关性排序与 9 类结构化查询算子契约）。
+- SD-02 · `docs/specs/editor-host-capabilities.md` · 新增 §1.23（高级检索与跨文件预览式批量替换工作台）。
+- SD-03 · `docs/specs/editor-safety.md` · 新增 §16（跨文件批量替换四重校验、脏标签禁选与逐字节恒等不变式）。
+
+## 4. 测试设计（`tests/default-editor/068/`，每案 `wallMs <= 10000 ms`）
+- `068-v01-hybrid-search-and-replace-backend`：验证 BM25 标题/标签/正文相关性排序、CJK/英文分词、9 类算子（`path:`/`tag:`/`status:`/`priority:`/`ext:`/`has:tasks`/`has:links`/`-exclude`/`"phrase"`）、零磁盘写；验证 `workspace_replace_plan`（跳过 FM/围栏代码块）与 `workspace_replace_commit` 对含 UTF-8 BOM + CRLF 文档逐字节无损替换、过期 `expected_version` 与漂移切片安全跳过、软链/越界拒写。
+- `068-v02-hybrid-search-replace-vue`：无头 Chromium 验证 `Ctrl+Shift+H` / `Ctrl+Shift+P` 打开、结构化算子与 BM25 排序高亮点击跳行、切换跨文件批量替换生成预览、脏标签自动禁选保护（零写盘）、干净打开标签替换后无脏同步且重开保持、全流程 XSS 防护、`Escape` 归还焦点及明暗双主题截图。
+
+## 5. 执行步骤
+- [ ] T-01（work · V-01/AC-01）实现 `src/back/hybrid_search.at` + `src/back/api.at`（`hybrid_search` / `workspace_replace_plan` / `workspace_replace_commit`）。
+- [ ] T-02（work · V-02/AC-02）实现 `src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts`（混合检索 + 跨文件预览式安全批量替换工作台）。
+- [ ] T-03（work）补齐 `tests/default-editor/068/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 068`、`--plan 067` 及 `058` 知识提供方后端零回归。
+- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-068-review.md`。
+- [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-068`。
+
+## 6. 复审记录
+- 2026-12-26 · `stage: new` · PLAN-068 r1 · `outcome: pass` · `next: work`。

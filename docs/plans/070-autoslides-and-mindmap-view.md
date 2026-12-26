@@ -1,0 +1,64 @@
+---
+plan_id: PLAN-070
+status: drafting
+feature_name: AutoSlides 沉浸式演示模式与交互式文档思维导图视图（Mindmap View）
+author: [codex]
+created_at: 2026-12-26T10:45:00Z
+updated_at: 2026-12-26T10:45:00Z
+plan_revision: 1
+current_step: 0
+total_steps: 5
+depends_on: [PLAN-069]
+affects: [auto-jade]
+supersedes_spec_components:
+  - docs/specs/editor-host-capabilities.md
+new_spec_components: []
+touched_goals:
+  - docs/analysis/2026-12-25-beyond-obsidian-notion-phase3-roadmap.md#plan-070
+---
+
+# PLAN-070 · P1 · AutoSlides 沉浸式演示模式与交互式文档思维导图视图（Mindmap View）
+
+## 0. 变更摘要
+
+**auto-jade 牵头。** 打通知识沉淀到**结构化可视化思考（Mindmap）与一键分享演讲（AutoSlides）**的最后一公里，全部以纯只读内存投影运行在本地 `.md`/`.ad` 文档之上（零格式转换、零写盘、零插件）：
+1. **AutoSlides 沉浸式幻灯片演示模式（`Ctrl+Shift+M` / 顶栏与命令面板「开始演示」）**：直接按 `---` 分页线（若文档无 `---` 分页线，自动按 `## ` 二级标题智能分片；严格跳过 YAML Frontmatter 与围栏代码块内的 `---`）将当前文档实时投影为全屏现代演示文稿——**实时读取内存脏缓冲（边写边演示，零写盘）**，支持键盘 `←`/`→`/`Space`/`Home`/`End` 翻页、`O` 键全页缩略图网格总览、`N` 键展开演讲者备注（解析 `<!-- note: ... -->`）、实时演讲计时器与底部进度条、明暗双主题演示风格切换；
+2. **交互式文档思维导图视图（Mindmap View，命令面板 / 顶栏与大纲快捷入口）**：将当前文档标题层级（H1–H6）与关键列表要点实时投影为横向优雅贝塞尔树状 SVG 思维导图（纯客户端零写盘，优先读内存脏缓冲）：支持滚轮缩放/拖拽平移/适应居中、点击分支徽章展开或折叠子树、按层级配色、**点击任意导图节点瞬间跳转回源码并高亮定位到对应行**！
+
+## 1. 目标
+
+一份标准本地 `.md`/`.ad` 纯文本，一键拥有「源码 / 块级富文本 / 只读阅读 / 思维导图 / 幻灯片演示 / 出版级 PDF」六维一体形态。
+
+## 2. 架构方案
+
+| 模块 | 交付责任 |
+| --- | --- |
+| `src/front/slides_mindmap_panel.at` + `scripts/slides-mindmap-client.ts` + `src/front/{app,editor_store,pkm_util}.at` + `scripts/regen-vue.mjs` | 纯客户端零写盘双视图引擎：<br>1) **AutoSlides 解析与呈现引擎**：剥离 BOM/YAML Frontmatter，按围栏感知扫描 `---`（或无 `---` 时自动按 `## `）切分幻灯片并提取 `<!-- note: ... -->` 演讲备注，安全 HTML 转义渲染标题/列表/代码块/引用/表格/双链胶囊（防 XSS），提供全屏演示覆盖层（`.jade-slides-overlay`）、键盘导航、`O` 缩略图总览网格、`N` 演讲备注抽屉、计时器与暗/亮演示主题；<br>2) **Mindmap 树状布局引擎**：围栏感知解析当前文档标题树（H1–H6）及子列表要点（带精确 1-based 源码行号），执行确定性横向 Reingold-Tilford/紧凑层次树布局与平滑三次贝塞尔连线渲染（`.jade-mindmap-overlay`），支持滚轮缩放/平移/适应居中、子树折叠/展开（显示折叠子项计数徽章）、点击任意节点关闭导图并精确跳转定位源码行（零改写零写盘）；`Escape` 逐层关闭总览/导图/演示并归还焦点至 `.cm-content`。 |
+
+## 3. 详细设计
+
+### 界面设计图
+
+![PLAN-070 AutoSlides 沉浸式演示模式与交互式文档思维导图视图设计图](attachments/designs/070-autoslides-and-mindmap-view.jpg)
+
+### 核心规格
+- **严格纯只读零写盘**：无论在未保存脏稿还是已保存文档上启动 AutoSlides 或 Mindmap，均只消费内存快照，绝不触发任何磁盘写入或修订号递增。
+- **围栏感知与 XSS 防护**：代码块内的 `---`、`## ` 与 `<!-- note: -->` 绝不误切分页或误建导图节点；所有幻灯片与导图文本经严格 HTML 转义，杜绝 `<script>`/`<img onerror>` 注入。
+- **导图精准跳源与 `Escape` 优先级**：点击任意 Mindmap 节点调用源码精确行定位并柔和提示，保持文档 `dirty` 状态与原有字节完全不变；`Escape` 优先退出缩略图总览，再退出全屏演示/导图，归还焦点至 `.cm-content`。
+
+### 规范增量
+- SD-01 · `docs/specs/editor-host-capabilities.md` · 新增 §1.25（AutoSlides 沉浸式幻灯片演示模式与交互式文档思维导图视图）。
+
+## 4. 测试设计（`tests/default-editor/070/`，每案 `wallMs <= 10000 ms`）
+- `070-v01-slides-mindmap-parser-unit`：独立单元测试验证 `---` 分页与 `## ` 自动分页、跳过 BOM/Frontmatter 与代码块内伪 `---`/伪 `#` 标题、`<!-- note: ... -->` 演讲备注提取、Mindmap 跳级标题树+子列表行号映射与 XSS 转义。
+- `070-v02-slides-and-mindmap-vue`：无头 Chromium 验证 `Ctrl+Shift+M` / 命令面板打开 AutoSlides 演示（实时反映未保存脏改动）、键盘翻页/`O` 缩略图跳页/`N` 演讲备注显示/暗亮切换；验证打开 Mindmap 思维导图、折叠/展开分支、缩放复位、点击节点关闭导图并精准定位到源码目标行（零写盘零改修订）、`Escape` 归还焦点及明暗双主题截图。
+
+## 5. 执行步骤
+- [ ] T-01（work · V-01/AC-01）实现纯客户端 AutoSlides 分页/演讲备注引擎与全屏演示 UI（含缩略图总览、计时器、键盘导航与暗亮切换）。
+- [ ] T-02（work · V-02/AC-02）实现 Mindmap 树状布局引擎与交互式思维导图视图（缩放平移、折叠展开与点击跳源精确行定位）。
+- [ ] T-03（work）补齐 `tests/default-editor/070/`、明暗截图与 SD-01，确认 `--plan 070` 与 `--plan 068`/`069` 零回归。
+- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-070-review.md`。
+- [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-070`。
+
+## 6. 复审记录
+- 2026-12-26 · `stage: new` · PLAN-070 r1 · `outcome: pass` · `next: work`。
