@@ -65,12 +65,13 @@ touched_goals:
 - `076-v02-autoquery-live-vue`：无头 Chromium 验证：① 打开含 ```` ```autoquery ```` 块的笔记并切至预览/阅读模式，自动水合渲染活表格与 KPI 指标卡且点击文档行直达打开目标笔记、源文档零修改零脏标；② 错误语法块渲染琥珀色诊断卡且含恶意 XSS Frontmatter 零执行；③ 通过 `Ctrl+Shift+X` / Ribbon / 命令面板打开无代码查询构建器（验证互斥与 `.cm-content` 失焦接管），调整筛选条件实时刷新右侧预览，点击「插入查询块到当前文档」插入源码后单步 `Ctrl+Z` 完整撤销，`Escape` 归还焦点及明暗双主题截图。
 
 ## 5. 执行步骤
-- [x] T-01（work · V-01/AC-01）实现 `src/back/autoquery.at` + `src/back/api.at`（声明式 DSL 解析与纯只读多视图求值/聚合引擎）。
-- [x] T-02（work · V-02/AC-02）实现 `src/front/autoquery_panel.at` + `scripts/autoquery-client.ts`（预览/阅读/分屏内嵌活视图水合器 + 无代码可视化查询构建器、焦点隔离与互斥）。
-- [x] T-03（work）补齐 `tests/default-editor/076/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 076` 连续 2 轮全绿及 `--plan 074`/`075` 零回归。
+- [ ] T-01（work · V-01/AC-01）实现 `src/back/autoquery.at` + `src/back/api.at`（声明式 DSL 解析与纯只读多视图求值/聚合引擎）。（因终审 `F-04` 重开定向修复）
+- [ ] T-02（work · V-02/AC-02）实现 `src/front/autoquery_panel.at` + `scripts/autoquery-client.ts`（预览/阅读/分屏内嵌活视图水合器 + 无代码可视化查询构建器、焦点隔离与互斥）。（因终审 `F-01`/`F-02`/`F-03` 重开定向修复）
+- [ ] T-03（work）补齐 `tests/default-editor/076/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 076` 连续 2 轮全绿及 `--plan 074`/`075` 零回归。（待补充 `F-01`–`F-04` 回归断言并复跑）
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-076-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-076`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-076 r1 · `outcome: pass` · `next: work`。
 - 2026-12-26 · `stage: work` · PLAN-076 r1 · `outcome: execution_done` · `next: review` · T-01..T-03 全部交付并完成验证：`src/back/autoquery.at` + `src/back/api.at`（`POST /api/autoquery_eval` 纯只读声明式 DSL + 结构化 JSON 多视图求值/聚合引擎，严格零写盘），`src/front/{autoquery_panel,app,editor_store,pkm_util}.at`（`app.at` = 9258 行 `< 9500`）+ `scripts/{autoquery-client.ts,regen-vue.mjs}`（内嵌 ```` ```autoquery ```` 活视图水合器 + 无代码可视化查询构建器、焦点隔离与全浮层双向互斥），SD-01（`docs/specs/editor-host-capabilities.md` §1.31）与 SD-02（`docs/specs/editor-safety.md` §22）；`--plan 076` 连续 2 轮 2/2 PASS（Round 1: `076-v01` 72/72 `216 ms`, `076-v02` 29/29 `5906 ms`；Round 2: `076-v01` 72/72 `202 ms`, `076-v02` 29/29 `4048 ms`，均 `<= 10000 ms`），相邻回归 `--plan 075`（82/82 `524 ms` + 35/35 `5338 ms`）与 `--plan 074`（62/62 `278 ms` + 27/27 `4615 ms`）均 2/2 PASS；3 张实景截图（`v02-autoquery-embed-dark.png`、`v01-autoquery-dark.png`、`v01-autoquery-light.png`）已生成并逐张目检通过。
+- 2026-12-26 · `stage: review` · PLAN-076 r1 · `reviewed_commit: 21da313` · `outcome: needs_fix` · 独立终审检出 4 条可复现阻断缺陷（`F-01`：`scripts/autoquery-client.ts` `isExternalModalFocused` 漏检外部 `<input>`/`<textarea>`/`<select>`、`cmd_open`/`doc_find_open` 与 `alertdialog`，导致侧栏 `<input>` 按 `Escape` 被劫持误关构建器；`F-02`：`openDocAtLine` 调用不存在的 `bridge.revealOffset` 且未传 `reveal=true`，长文档跳源第 66 行时视口停在 `scrollTop=0`；`F-03`：`insertDslBlockIntoEditor` 未 `JSON.parse` `bridge.getSelection(key)` 返回字符串，导致忽略光标位置始终追加至文末；`F-04`：`src/back/autoquery.at` `aq_extract_line_tags` 无条件剥离行首 `#`，静默丢弃行首行内 `#tag`）；其余核心指标通过（`--plan 076` 连续 2 轮 2/2 PASS、`--plan 075`/`074` 零回归、16/16 浮层互斥、全量 XSS/零写盘与 3 张实机截图通过）；重开 T-01/T-02/T-03，详见 [PLAN-076-review.md](../reviews/PLAN-076-review.md) · `next: work`。
