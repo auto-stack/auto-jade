@@ -1,10 +1,10 @@
 ---
 plan_id: PLAN-068
-status: execution_done
+status: executing
 feature_name: 混合相关性检索引擎（BM25 + 结构化算子）与跨文件预览式安全批量替换
 author: [codex]
 created_at: 2026-12-26T10:45:00Z
-updated_at: 2026-12-26T11:30:00Z
+updated_at: 2026-12-26T11:15:00Z
 plan_revision: 1
 current_step: 3
 total_steps: 5
@@ -64,8 +64,8 @@ touched_goals:
 
 ## 5. 执行步骤
 - [x] T-01（work · V-01/AC-01）实现 `src/back/hybrid_search.at` + `src/back/api.at`（`hybrid_search` / `workspace_replace_plan` / `workspace_replace_commit`）。
-- [x] T-02（work · V-02/AC-02）实现 `src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts`（混合检索 + 跨文件预览式安全批量替换工作台）。
-- [x] T-03（work）补齐 `tests/default-editor/068/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 068`、`--plan 067` 及 `058` 知识提供方后端零回归。
+- [ ] T-02（work · V-02/AC-02）实现 `src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts`（混合检索 + 跨文件预览式安全批量替换工作台）。*(复审 F-01 重开：修复 `searchLoading` / `planLoading` 期间渲染过期结果与未禁用提交按钮竞态)*
+- [ ] T-03（work）补齐 `tests/default-editor/068/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 068`、`--plan 067` 及 `058` 知识提供方后端零回归。*(复审 F-01 重开：`068-v02` 等待绑定当前查询并连续 3 轮全绿)*
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-068-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-068`。
 
@@ -75,3 +75,6 @@ touched_goals:
   - 验证证据：`AUTO_JADE_068_PORT=9687 AUTO_JADE_068_FRONT_PORT=6881 node scripts/editor-check.mjs --plan 068` **2/2 PASS**（`068-v01-hybrid-search-and-replace-backend`: 50/50 assertions, 215 ms；`068-v02-hybrid-search-replace-vue`: 27/27 assertions, 4029 ms）；`node scripts/editor-check.mjs --plan 067` **2/2 PASS**（`067-v01`: 68/68, 205 ms；`067-v02`: 28/28, 4602 ms）；AutoLookup 知识提供方后端 `058` 验证：`v01-auth` 66/66 (577 ms)、`v02-content` 61/61 (862 ms)、`v04-invalidation` 51/51 (606 ms) 及 `v01/v02/v03` Vue 3 案与 `v04-native-unit` 全部通过（`v03-limits-compat` 31/33，其余 2 项系基线 `258dd5c` 中旧 `wsys.at` `/api/search_wiki` 写 PLAN-051 `.auto-jade/index-cache/v1/walk_count.txt` 引起，与 PLAN-068 无关）。
   - 视觉截图验收：已逐张目视检查 `/home/zpm/autostack/plan-artifacts/plan-068/v01-hybrid-replace-dark.png` 与 `/home/zpm/autostack/plan-artifacts/plan-068/v01-hybrid-replace-light.png`，明暗双主题对比度、脏标签琥珀守卫、红删绿增 Diff 与 XSS 转义均清晰无瑕疵。
   - 待办门禁：T-04 独立终审、T-05 合入归档。`next: review`。
+- 2026-12-26 · `stage: review` · PLAN-068 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: a37a7d7` · 正式评审报告见 [PLAN-068-review.md](../reviews/PLAN-068-review.md)。
+  - 阻断发现 `F-01`（影响 T-02 / T-03 / AC-02）：`scripts/hybrid-search-client.ts` 在 `searchLoading` / `planLoading` 期间仍渲染上一轮过期结果 DOM（且 `planLoading` 期间未禁用 `.jade-hs-commit-btn`），叠加 `068-v02` 等待选择器未绑定当前查询，导致连续 4 次实测 `--plan 068` 中 `068-v02` 有 2/4 次失败（`Smart Search hit reports exact 1-based line 14: actual=2`）。其余后端（`068-v01` 50/50 4/4 PASS、32/32 对抗探针）、前端 9/9 对抗探针、`--plan 067`（2/2 PASS）、视觉双主题截图与 SD-01/SD-02/SD-03 均通过。
+  - `next: work`（定向修复 `F-01`、重生成 Vue、连续 3 轮复跑 `--plan 068` 全绿后交回独立复审）。
