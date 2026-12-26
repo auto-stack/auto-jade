@@ -1439,3 +1439,7 @@ src/back/api.at           /api 契约（自有 Auto 源，与实现同 commit—
   路径），不留在代码注释里埋伏。
 - 旧 jade-garden 冻结零改动（功能池）；其 vue 专属组件迁 AutoUI/BP 属
   后续批（design 30 §6 判定），不在本仓 v0 面。
+
+## 8. 外部受权引用接入（PLAN-074 · `jade.ref-intake/1`）
+
+`src/back/ref_intake.at` 与 `/api/ref-intake/1/{health,authorize,receive-ref,receipt,revoke}` 为 AutoReader 等外部受权应用提供带 scope 授权、幂等回执与撤销的引用交接接口（原本地 `PLAN-059`，集成至 `origin/main@327b79b` 时改号 `PLAN-074`）。详见 [specs/ref-intake-provider.md](specs/ref-intake-provider.md)。

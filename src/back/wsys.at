@@ -267,6 +267,10 @@ pub fn path_exists(path str) bool {
 
 /// 环境变量读（未设 = ""）
 pub fn env_lookup(name str) str {
+    let nl str = name.lower()
+    if nl.starts_with("auto_jade_knowledge_") || nl.starts_with("auto_jade_ref_intake_") {
+        return ""
+    }
     return Env.get(name)
 }
 

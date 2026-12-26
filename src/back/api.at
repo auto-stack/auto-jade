@@ -45,6 +45,7 @@ use snapshots: snapshots_list_impl, snapshot_create_impl, snapshot_diff_impl, sn
 use citations: citations_index_impl, citation_add_bib_impl, citation_create_note_impl
 use autoquery: autoquery_eval_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
+use ref_intake: ri_health, ri_authorize, ri_receive_ref, ri_receipt, ri_revoke
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
 /// 这些类型只用于 `/api/knowledge-provider/1/*`；旧编辑器接口保持原形。
@@ -97,6 +98,72 @@ pub type KpRevealOut = {
     source: str
     grant_epoch: str
     receipt: KpRevealReceipt
+}
+
+/// PLAN-074：AutoReader 等外部受权应用向 AutoJade 交接引用与最小出处的版本化契约（原本地 PLAN-059）。
+pub type RiHealthOut = {
+    status: str
+    interface: str
+}
+
+pub type RiAuthorizeOut = {
+    version: str
+    request_id: str
+    status: str
+    grant_epoch: str
+    principal: str
+    application: str
+    library_id: str
+    allowed_ops: []str
+    allowed_books: []str
+}
+
+pub type RiReceipt = {
+    receipt_id: str
+    intake_id: str
+    operation_id: str
+    state: str
+    note_id: str
+    book_id: str
+    source_hash: str
+    title: str
+    author: str
+    quote: str
+    chapter: int
+    para_idx: int
+    occurrence: int
+    locator: str
+    cite_ref_id: str
+    source_state: str
+    created_at: int
+    revoked_at: int
+    revoke_reason: str
+}
+
+pub type RiReceiveOut = {
+    version: str
+    request_id: str
+    status: str
+    grant_epoch: str
+    idempotent_replay: bool
+    receipt: RiReceipt
+}
+
+pub type RiReceiptOut = {
+    version: str
+    request_id: str
+    status: str
+    grant_epoch: str
+    receipt: RiReceipt
+}
+
+pub type RiRevokeOut = {
+    version: str
+    request_id: str
+    status: str
+    receipt_id: str
+    already_revoked: bool
+    revoked_at: int
 }
 
 /// 工作区根（AUTO_JADE_WORKSPACE 优先——fixture 隔离通道；AUTO_PROJECT_DIR
@@ -1202,4 +1269,31 @@ pub fn knowledge_provider_lookup(cred any, version any, request_id any, source a
 #[api(method = "POST", path = "/api/knowledge-provider/1/reveal")]
 pub fn knowledge_provider_reveal(cred any, version any, request_id any, grant_epoch any, source any, reference any) KpRevealOut {
     return kp_reveal(cred, version, request_id, grant_epoch, source, reference)
+}
+
+// ── PLAN-074 · jade.ref-intake/1 ─────────────────────────────────────────
+
+#[api(method = "POST", path = "/api/ref-intake/1/health")]
+pub fn ref_intake_health() RiHealthOut {
+    return ri_health()
+}
+
+#[api(method = "POST", path = "/api/ref-intake/1/authorize")]
+pub fn ref_intake_authorize(cred any, version any, request_id any, scope_book_id any) RiAuthorizeOut {
+    return ri_authorize(cred, version, request_id, scope_book_id)
+}
+
+#[api(method = "POST", path = "/api/ref-intake/1/receive-ref")]
+pub fn ref_intake_receive_ref(cred any, version any, request_id any, operation_id any, grant_epoch any, ref_payload any) RiReceiveOut {
+    return ri_receive_ref(cred, version, request_id, operation_id, grant_epoch, ref_payload)
+}
+
+#[api(method = "POST", path = "/api/ref-intake/1/receipt")]
+pub fn ref_intake_receipt(cred any, version any, request_id any, receipt_id any, operation_id any) RiReceiptOut {
+    return ri_receipt(cred, version, request_id, receipt_id, operation_id)
+}
+
+#[api(method = "POST", path = "/api/ref-intake/1/revoke")]
+pub fn ref_intake_revoke(cred any, version any, request_id any, receipt_id any, reason any) RiRevokeOut {
+    return ri_revoke(cred, version, request_id, receipt_id, reason)
 }
