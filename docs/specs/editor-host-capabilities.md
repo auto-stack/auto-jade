@@ -421,6 +421,19 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoFlash 复习舞台与多行块级问答语法留待后续批次评估。
 
+### 1.29 AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴（PLAN-074 · SD-01）
+
+> 状态：**已交付（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成）**。权威实现：`auto-jade` `src/back/{snapshots,api}.at`、`src/front/{snapshots_panel,history_panel,editor_store,pkm_util,app}.at`、`scripts/{autosnap-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/074/`（`074-v01-snapshots-backend`、`074-v02-autosnap-timeline-vue`）。
+
+| 能力 | Vue 轨（`SnapshotsOverlay` / `autosnap.ts`） | 后端契约（`src/back/snapshots.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| AutoSnap 三栏时间轴工作台（`.jade-snap-overlay`） | 支持左侧 Ribbon 相机图标（`.jade-ribbon-snapshots`）、`Ctrl+Shift+Y`、视图菜单「知识库安全快照 (AutoSnap)」、命令面板 `Ctrl+Shift+P` 及右栏本地版本历史页签「整库快照」按钮唤起；顶栏内置里程碑备注输入、`+ 创建快照` 按钮、快照数/去重占用与相对最新 `+A ~M -D` KPI 胶囊及关闭钮；与其他全部主区浮层双向互斥，开启即离焦 `.cm-content` 并聚焦 `.jade-snap-shell`，`Escape` 关闭并归还焦点至 `.cm-content` | `GET /api/snapshots_list` 纯只读枚举 `.auto-jade/snapshots/v1/manifests/*.json`（最新在前），统计去重 blob 占用与相对实时工作区 Delta；`POST /api/snapshot_create(label)` 扫描规范非软链 UTF-8 `.md`/`.ad`/`.canvas`，按 SHA-256 去重写入 `blobs/<sha256>` 并校验后原子落盘 manifest；`POST /api/snapshot_delete(snap_id)` 删除清单并安全 GC 无引用 blob | 缺失快照目录时 `snapshots_list` 零建目录零写盘；创建与浏览快照对工作区文档 100% 零写入；损坏 manifest 计数隔离不崩溃；全链路 `escapeHtml` 防 XSS |
+| 多文件实时对比与行级可视化 Diff | 中栏展示变动文件筛选胶囊（`全部`/`新增`/`修改`/`删除`）、文件名搜索与 `A`/`M`/`D` 徽章及增删行数；右栏展示选中文档 `✓ SHA-256 校验通过`（或损坏阻断告警）徽章与双边行号彩色统一 Diff（红删绿增） | `POST /api/snapshot_diff(snap_id, compare_snap_id, file_path)` 纯只读对比快照与实时工作区（或两份快照），按需核验 blob SHA-256（`blob_verified`/`blob_corrupt`）并输出确定性行级 Diff（`context`/`del`/`add` + `old_line`/`new_line`） | 篡改/缺失 blob 拒绝返回未验证正文；全部 JSON 字符串经 `json.encode` 序列化 |
+| 双路径安全选择性恢复与脏标签保护 | 右栏提供「恢复为新副本」与「安全恢复到当前文件」双按钮；若目标文档在编辑器中存在未保存脏标签，自动展示醒目警告横幅并禁用覆盖恢复；干净打开标签覆盖恢复后通过 `BaseSyncCleanTab` 无脏实时同步并刷新文件树与链接索引 | `POST /api/snapshot_restore_file(snap_id, path, mode, target_path, expected_version)` 写盘前重算校验 blob SHA-256 与路径安全：`copy` 走 PLAN-044 `create`（`O_EXCL`）排他新建非冲突副本；`overwrite` 对既有文件强校验 `expected_version` 并先写入 PLAN-055 本地历史再原子替换（保 BOM/CRLF），对已删文件安全重建父目录并排他新建 | 严禁静默覆盖既有文件、并发冲突文件或内存脏标签；`overwrite` 覆盖前自动保留 PLAN-055 历史使恢复本身可逆 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoSnap 时间轴工作台留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

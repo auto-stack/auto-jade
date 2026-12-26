@@ -4,9 +4,9 @@ status: approved
 feature_name: AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴
 author: [codex]
 created_at: 2026-12-26T14:48:00Z
-updated_at: 2026-12-26T14:48:00Z
+updated_at: 2026-12-26T15:21:00Z
 plan_revision: 1
-current_step: 1
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-073]
 affects: [auto-jade]
@@ -61,11 +61,12 @@ touched_goals:
 - `074-v02-autosnap-timeline-vue`：无头 Chromium 验证 `Ctrl+Shift+Y` / Ribbon / 命令面板打开与互斥、开启即离焦 `.cm-content` 防按键泄漏、创建命名快照、修改/删除文件后时间轴实时显示 `A`/`M`/`D` 变动与彩色行级 Diff、点击「恢复为新副本」排他创建副本、内存脏标签拦截「安全恢复到当前文件」、干净打开标签执行安全恢复后无脏实时同步、XSS 快照备注与文档内容严格转义、`Escape` 归还焦点及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/snapshots.at` + `src/back/api.at`（内容寻址去重快照、多文件/行级 Diff、双路径安全恢复与 GC）。
-- [ ] T-02（work · V-02/AC-02）实现 `src/front/snapshots_panel.at` + `scripts/autosnap-client.ts`（三栏时间轴与彩色 Diff 工作台、焦点隔离与互斥），并从 `app.at` 抽取纯函数至 `pkm_util.at` 保持 `app.at < 9500` 行。
-- [ ] T-03（work）补齐 `tests/default-editor/074/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 074` 连续 2 轮全绿及 `--plan 072`/`073` 零回归。
+- [x] T-01（work · V-01/AC-01）实现 `src/back/snapshots.at` + `src/back/api.at`（内容寻址去重快照、多文件/行级 Diff、双路径安全恢复与 GC）。
+- [x] T-02（work · V-02/AC-02）实现 `src/front/snapshots_panel.at` + `scripts/autosnap-client.ts`（三栏时间轴与彩色 Diff 工作台、焦点隔离与互斥），并从 `app.at` 抽取纯函数至 `pkm_util.at` 保持 `app.at < 9500` 行。
+- [x] T-03（work）补齐 `tests/default-editor/074/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 074` 连续 2 轮全绿及 `--plan 072`/`073` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-074-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-074`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-074 r1 · `outcome: pass` · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-074 r1 · `outcome: pass` · `next: review` · 交付 `src/back/snapshots.at` + `src/back/api.at`（5 端点）、`src/front/{snapshots_panel,history_panel,editor_store,pkm_util,app}.at` + `scripts/{autosnap-client.ts,regen-vue.mjs}`（`app.at` 瘦身至 9219 行）、`tests/default-editor/074/` 与规范 §1.29/§20；验证 `--plan 074` 连续 2 轮全绿（Run 1: `074-v01` 62/62 in 256 ms, `074-v02` 27/27 in 4708 ms；Run 2: `074-v01` 62/62 in 358 ms, `074-v02` 27/27 in 4986 ms）、`--plan 073`（47/47 + 36/36）与 `--plan 072`（57/57 + 31/31）零回归，明暗双主题截图验收通过。

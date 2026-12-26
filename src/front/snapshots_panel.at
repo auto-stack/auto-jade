@@ -1,0 +1,25 @@
+// snapshots_panel.at — PLAN-074 AutoSnap Content-Addressed Vault Snapshots & Visual Multi-File Diff Stage
+// (.jade-snap-overlay -> .jade-snap-host).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape closes cleanly
+// and returns focus to .cm-content. Driven by scripts/autosnap-client.ts.
+
+use editor_store: EditorStore
+
+widget SnapshotsOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.snapshots_open {
+            div (style: "jade-snap-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-snap-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.SnapshotsClose() }
+    }
+}

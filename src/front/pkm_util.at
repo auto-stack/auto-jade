@@ -102,6 +102,7 @@ pub fn cmd_catalog() List {
         { id: "view.pulse", title: "打开写作热力图与知识仪表盘 (AutoPulse)", shortcut: "Ctrl+Shift+U", keywords: "pulse autopulse heatmap analytics stats streak hubs tags 热力图 统计 仪表盘 打卡 连续写作 枢纽 复盘" },
         { id: "file.migrate", title: "知识资产迁移、静态站导出与孤儿附件清理 (AutoMigrate)", shortcut: "", keywords: "migrate automigrate notion obsidian import export static site html orphan assets trash 迁移 导入 导出 静态站 孤儿 附件 清理 回收站" },
         { id: "view.flashcards", title: "打开间隔重复闪卡复习 (AutoFlash)", shortcut: "Ctrl+Shift+R", keywords: "flashcards autoflash sm2 spaced repetition anki cloze deck review 闪卡 间隔重复 复习 挖空 记忆 卡组" },
+        { id: "view.snapshots", title: "打开知识库安全快照与多文件 Diff 时间轴 (AutoSnap)", shortcut: "Ctrl+Shift+Y", keywords: "snapshots autosnap backup diff timeline restore sha256 快照 时光机 差异 对比 恢复 备份 历史" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
         { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },
@@ -767,4 +768,337 @@ pub fn titles_rows_of(pages List) List {
         i = i + 1
     }
     return out
+}
+
+// ---- PLAN-074: Extracted pure impact, lifecycle, editor-gate, history & find helpers from app.at ----
+
+pub fn rename_impact_text(pages List, stem str) str {
+    var n int = 0
+    var m int = 0
+    var i int = 0
+    while i < pages.len() {
+        var page = pages[i]
+        var links List = page.links
+        var hit int = 0
+        var k int = 0
+        while k < links.len() {
+            var lnk = links[k]
+            var t str = lnk.target
+            if t == stem {
+                hit = hit + 1
+            }
+            k = k + 1
+        }
+        if hit > 0 {
+            n = n + 1
+            m = m + hit
+        }
+        i = i + 1
+    }
+    if n == 0 {
+        return "无入链"
+    }
+    return "将改写 " + n.str() + " 页 " + m.str() + " 处链接"
+}
+
+pub fn dangling_impact(pages List, stem str) str {
+    var m int = 0
+    var i int = 0
+    while i < pages.len() {
+        var page = pages[i]
+        var links List = page.links
+        var k int = 0
+        while k < links.len() {
+            var lnk = links[k]
+            var t str = lnk.target
+            if t == stem {
+                m = m + 1
+            }
+            k = k + 1
+        }
+        i = i + 1
+    }
+    if m == 0 {
+        return "无入链"
+    }
+    return m.str() + " 处入链将变为悬空"
+}
+
+pub fn tabs_impact_text(tabs List, path str) str {
+    var m int = 0
+    var i int = 0
+    while i < tabs.len() {
+        var t = tabs[i]
+        var tp str = t.path
+        if tp == path {
+            m = m + 1
+        }
+        i = i + 1
+    }
+    if m == 0 {
+        return "无打开标签页"
+    }
+    return m.str() + " 个标签页将关闭，未保存修改将丢弃"
+}
+
+pub fn wanted_rows_of(pages List) List {
+    var flat List = []
+    var i int = 0
+    while i < pages.len() {
+        var page = pages[i]
+        var links List = page.links
+        var k int = 0
+        while k < links.len() {
+            var lnk = links[k]
+            var ex bool = lnk.exists
+            if !ex {
+                var t str = lnk.target
+                flat.push(t)
+            }
+            k = k + 1
+        }
+        i = i + 1
+    }
+    var out List = []
+    var f2 int = 0
+    while f2 < flat.len() {
+        var target str = flat[f2]
+        var seen bool = false
+        var j int = 0
+        while j < f2 {
+            var tj str = flat[j]
+            if tj == target {
+                seen = true
+            }
+            j = j + 1
+        }
+        if !seen {
+            var n int = 0
+            var j2 int = 0
+            while j2 < flat.len() {
+                var t3 str = flat[j2]
+                if t3 == target {
+                    n = n + 1
+                }
+                j2 = j2 + 1
+            }
+            out.push({ target: target, count: n, label: target + "（" + n.str() + "）" })
+        }
+        f2 = f2 + 1
+    }
+    return out
+}
+
+pub fn orphan_rows_of(pages List) List {
+    var tps List = []
+    var j int = 0
+    while j < pages.len() {
+        var other = pages[j]
+        var olinks List = other.links
+        var k int = 0
+        while k < olinks.len() {
+            var lnk = olinks[k]
+            var tp str = lnk.target_path
+            if tp != "" {
+                tps.push(tp)
+            }
+            k = k + 1
+        }
+        j = j + 1
+    }
+    var out List = []
+    var i int = 0
+    while i < pages.len() {
+        var page = pages[i]
+        var ppath str = page.path
+        var links List = page.links
+        var outd int = links.len()
+        if outd == 0 {
+            var ind int = 0
+            var m int = 0
+            while m < tps.len() {
+                var tp2 str = tps[m]
+                if tp2 == ppath {
+                    ind = ind + 1
+                }
+                m = m + 1
+            }
+            if ind == 0 {
+                out.push({ path: ppath })
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub fn lc_impact_rows_of(text str) List {
+    var out List = []
+    if text == "" {
+        return out
+    }
+    var lines = text.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i]
+        if ln != "" {
+            var f = ln.split("|")
+            var k str = f[0]
+            if k == "S" {
+                if f.len() >= 3 {
+                    var st str = f[1]
+                    var rs str = f[2]
+                    if st == "ok" {
+                        out.push({ label: "方案可行" })
+                    } else {
+                        out.push({ label: "方案被拒绝：" + rs })
+                    }
+                }
+            } else {
+                if k == "M" {
+                    var o1 str = f[1]
+                    var n1 str = f[2]
+                    out.push({ label: "移动：" + o1 + " → " + n1 })
+                } else {
+                    if k == "D" {
+                        var o2 str = f[1]
+                        out.push({ label: "移入回收站：" + o2 })
+                    } else {
+                        if k == "E" {
+                            var fl str = f[1]
+                            var o3 str = f[4]
+                            var n3 str = f[5]
+                            out.push({ label: "改写链接：" + fl + "「" + o3 + "」→「" + n3 + "」" })
+                        } else {
+                            out.push({ label: "问题：" + ln })
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub fn lc_impact_desc_of(text str, kind str, changed bool) str {
+    var cnt int = 0
+    if text != "" {
+        var lines = text.split("\n")
+        var i int = 0
+        while i < lines.len() {
+            var ln str = lines[i]
+            if ln != "" {
+                var f = ln.split("|")
+                if f[0] == "S" {
+                    if f.len() >= 3 { cnt = cnt + 1 }
+                } else {
+                    cnt = cnt + 1
+                }
+            }
+            i = i + 1
+        }
+    }
+    var head str = "将执行 " + kind + "（影响 " + cnt.str() + " 项）"
+    if changed {
+        head = "文件在预览之后有变化——以下是重新分析的影响面。" + head
+    }
+    return head
+}
+
+pub fn lc_impact_ok_of(text str) bool {
+    return text.starts_with("S|ok")
+}
+
+pub fn trash_purge_desc_of(rows List) str {
+    return "将永久删除回收站内全部 " + rows.len().str() + " 项"
+}
+
+pub fn trash_paths_of(rows List) List {
+    var out List = []
+    var i int = 0
+    while i < rows.len() {
+        var r = rows[i]
+        out.push(r.path)
+        i = i + 1
+    }
+    return out
+}
+
+pub fn source_of(body str) str {
+    return body
+}
+
+pub fn can_write_edit_of(tab_count int, src_show bool, rich_mode bool, active_ro str) bool {
+    if tab_count <= 0 {
+        return false
+    }
+    if !src_show && !rich_mode {
+        return false
+    }
+    return active_ro == ""
+}
+
+pub fn rich_key_of(key str, uid int) str {
+    return key + "#rich-" + uid.str()
+}
+
+pub fn can_read_edit_of(tab_count int, src_show bool, read_mode bool, preview bool) bool {
+    if tab_count <= 0 {
+        return false
+    }
+    return src_show || read_mode || preview
+}
+
+pub fn preview_key_of(key str, rev int) str {
+    return key + "#" + rev.str()
+}
+
+pub fn read_key_of(key str, rev int) str {
+    return "read:" + key + "#" + rev.str()
+}
+
+pub fn hist_format_bytes(b int) str {
+    if b < 1024 {
+        return b.str() + " B"
+    }
+    if b < 1048576 {
+        var kb10 int = (b * 10) / 1024
+        var whole int = kb10 / 10
+        var frac int = kb10 - whole * 10
+        return whole.str() + "." + frac.str() + " KiB"
+    }
+    var mb10 int = (b * 10) / 1048576
+    var mwhole int = mb10 / 10
+    var mfrac int = mb10 - mwhole * 10
+    return mwhole.str() + "." + mfrac.str() + " MiB"
+}
+
+pub fn hist_short_time(at str) str {
+    if at.len() >= 16 {
+        return at.substr(11, 5)
+    }
+    if at == "" {
+        return "--:--"
+    }
+    return at
+}
+
+pub fn doc_find_counter_of(cur int, total int) str {
+    return cur.str() + " / " + total.str()
+}
+
+pub fn doc_replace_can_run_of(tab_count int, src_show bool, preview bool, active_ro str, q str, total int) bool {
+    if tab_count <= 0 { return false }
+    if !src_show || preview { return false }
+    if active_ro != "" { return false }
+    if q == "" { return false }
+    return total > 0
+}
+
+pub fn doc_find_toggle_cls(active bool) str {
+    if active {
+        return "h-6 px-1.5 text-[11px] rounded bg-primary text-primary-foreground shrink-0"
+    }
+    return "h-6 px-1.5 text-[11px] rounded text-muted-foreground hover:bg-muted shrink-0"
 }

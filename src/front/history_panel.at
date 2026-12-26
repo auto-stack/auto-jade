@@ -8,7 +8,7 @@ use editor_store: EditorStore
 style history_meta = "text-[11px] text-muted-foreground"
 
 widget HistoryPanel {
-    msg { Toggle }
+    msg { Toggle, OpenSnapshots }
 
     view {
         col (style: "w-full shrink-0 border-b border-border bg-muted/30") {
@@ -21,9 +21,13 @@ widget HistoryPanel {
                     style: "text-[11px] h-5 px-1 text-muted-foreground ml-auto"
                 }
             }
-            row (style: "h-5 items-center px-2 pb-1 w-full") {
+            row (style: "h-6 items-center gap-1.5 px-2 pb-1 w-full") {
                 text "${.store.history_count} / ${.store.history_max_per_doc} 版本 · ${.store.history_bytes_label}" {
                     style: history_meta
+                }
+                button (text: "整库快照", variant: "ghost") {
+                    onclick: .OpenSnapshots
+                    style: "jade-history-open-snapshots text-[10px] h-5 px-1.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 shrink-0 ml-auto"
                 }
             }
         }
@@ -31,5 +35,6 @@ widget HistoryPanel {
 
     on {
         .Toggle -> { store.HistoryToggle() }
+        .OpenSnapshots -> { store.SnapshotsOpen() }
     }
 }

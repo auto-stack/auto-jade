@@ -980,6 +980,9 @@ store EditorStore {
         // —— PLAN-073: AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎（零污染原文） ——
         var flashcards_open bool = false
         var flashcards_refresh_seq int = 0
+        // —— PLAN-074: AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴 ——
+        var snapshots_open bool = false
+        var snapshots_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1074,6 +1077,8 @@ store EditorStore {
         MigrateOpen, MigrateClose, MigrateToggle, MigrateBumpRefresh,
         // PLAN-073: AutoFlash Spaced Repetition Deck & Isolated SM-2 Engine
         FlashcardsOpen, FlashcardsClose, FlashcardsToggle, FlashcardsBumpRefresh,
+        // PLAN-074: AutoSnap Vault Snapshots & Visual Multi-File Diff Timeline
+        SnapshotsOpen, SnapshotsClose, SnapshotsToggle, SnapshotsBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6436,6 +6441,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .pub_open = true
             .pub_result_ok = false
             .pub_result_path = ""
@@ -6572,6 +6578,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .graph_open = true
             .graph_refresh_seq = .graph_refresh_seq + 1
         }
@@ -6659,6 +6666,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .base_open = true
             .base_refresh_seq = .base_refresh_seq + 1
         }
@@ -6716,6 +6724,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .tpl_mode = if mode == "new" { "new" } else { "insert" }
             .tpl_open = true
             .tpl_refresh_seq = .tpl_refresh_seq + 1
@@ -6765,6 +6774,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .canvas_open = true
             .canvas_refresh_seq = .canvas_refresh_seq + 1
         }
@@ -6802,6 +6812,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .health_open = true
             .health_refresh_seq = .health_refresh_seq + 1
         }
@@ -6829,6 +6840,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .calendar_open = true
             .calendar_refresh_seq = .calendar_refresh_seq + 1
         }
@@ -6860,6 +6872,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .hybrid_open = true
             .hybrid_refresh_seq = .hybrid_refresh_seq + 1
         }
@@ -6897,6 +6910,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .tasks_open = true
             .tasks_refresh_seq = .tasks_refresh_seq + 1
         }
@@ -6936,6 +6950,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .slides_open = true
             .slides_refresh_seq = .slides_refresh_seq + 1
         }
@@ -6974,6 +6989,7 @@ store EditorStore {
             .pulse_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .mindmap_open = true
             .mindmap_refresh_seq = .mindmap_refresh_seq + 1
         }
@@ -7014,6 +7030,7 @@ store EditorStore {
             .mindmap_open = false
             .migrate_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .pulse_open = true
             .pulse_refresh_seq = .pulse_refresh_seq + 1
         }
@@ -7054,6 +7071,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .flashcards_open = false
+            .snapshots_open = false
             .migrate_open = true
             .migrate_refresh_seq = .migrate_refresh_seq + 1
         }
@@ -7094,6 +7112,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .snapshots_open = false
             .flashcards_open = true
             .flashcards_refresh_seq = .flashcards_refresh_seq + 1
         }
@@ -7115,6 +7134,47 @@ store EditorStore {
 
         .FlashcardsBumpRefresh -> {
             .flashcards_refresh_seq = .flashcards_refresh_seq + 1
+        }
+
+        // ---- PLAN-074: AutoSnap Vault Snapshots & Visual Multi-File Diff Timeline ----
+
+        .SnapshotsOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = false
+            .canvas_open = false
+            .health_open = false
+            .calendar_open = false
+            .hybrid_open = false
+            .pub_open = false
+            .tpl_open = false
+            .tasks_open = false
+            .slides_open = false
+            .mindmap_open = false
+            .pulse_open = false
+            .migrate_open = false
+            .flashcards_open = false
+            .snapshots_open = true
+            .snapshots_refresh_seq = .snapshots_refresh_seq + 1
+        }
+
+        .SnapshotsClose -> {
+            if .snapshots_open {
+                .snapshots_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .SnapshotsToggle -> {
+            if .snapshots_open {
+                store.SnapshotsClose()
+            } else {
+                store.SnapshotsOpen()
+            }
+        }
+
+        .SnapshotsBumpRefresh -> {
+            .snapshots_refresh_seq = .snapshots_refresh_seq + 1
         }
     }
 }

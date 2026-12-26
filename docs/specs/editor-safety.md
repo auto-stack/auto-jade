@@ -481,6 +481,23 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - SM-2 易度因子以整数定点 `ease_x100` 存储并强制钳位于 `[130, 350]`（默认 `250`），四档评分（重来重置 `reps=0, iv=1`、困难温和增长、良好 `1 → 6 → round(iv * EF)`、简单奖励增长）全程采用无浮点误差整数算术与 Howard Hinnant 纯整数日历日期加减。
    - 若 `<user_data_dir>/flashcards-sm2.json` 发生截断、语法损坏、非对象根或版本不匹配，`flashcards_query` 绝不崩溃、绝不覆盖工作区，立即安全回退为空进度并返回 `corrupt: true` 与可读中文诊断；前端通过全量 `escapeHtml`、单调 `loadSeq`、在途 `reviewing` 锁与外部输入框/模态守卫确保零 XSS 与零按键劫持。
 
+## 20. AutoSnap 内容寻址快照隔离、SHA-256 完整性校验、损坏降级与恢复安全契约（PLAN-074 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/snapshots.at`、`scripts/autosnap-client.ts`。验证：`tests/default-editor/074/`（`074-v01` 与 `074-v02`）。
+
+1. **零 `.git` 污染与只读零写盘不变式**：
+   - 全部快照数据唯一落盘于 `<ws_root>/.auto-jade/snapshots/v1/`（`blobs/<sha256>` 与 `manifests/<snap_id>.json`），零外部 `git` 依赖；每次读写均核验路径前缀 `.auto-jade/snapshots/v1/{blobs,manifests}` 为工作区规范非符号链接目录。
+   - `GET /api/snapshots_list` 与 `POST /api/snapshot_diff` 严格只读：当 `.auto-jade/snapshots/v1/` 不存在时绝不建目录、绝不写盘；`POST /api/snapshot_create` 与 `POST /api/snapshot_delete` 绝不对用户工作区任意文档执行任何写入或删除。
+2. **路径边界、SHA-256 去重与篡改阻断**：
+   - 快照捕获与恢复目标严格限制在工作区规范非符号链接 UTF-8 `.md`/`.ad`/`.canvas` 文档内（经 `fs.canonical` 校验等于 `<ws_canon>/<norm>`），拒绝 `..`、绝对路径、反斜杠、控制字符、点目录/点文件（`.auto-jade/`、`.git/`、`.hidden/`）、符号链接与非 UTF-8 文件；`snap_id` 强制匹配 `[A-Za-z0-9_-]{1,96}`。
+   - 写入 blob 时核验落盘文件 SHA-256 与字节长度一致；读取差异或执行任意恢复（`copy` / `overwrite`）前必须重算 blob SHA-256 与 manifest 记录一致，任何截断/缺失/篡改均返回 `blob_verified: false, blob_corrupt: true`（恢复返回 `status: "blob-corrupt"`）并零写盘阻断。
+   - 损坏或截断的 manifest 由 `snapshots_list` 隔离计入 `corrupt_count` 而不影响其余有效快照；`snapshot_delete` 在检测到仍有损坏 manifest 存在时主动跳过 blob GC（`gc_skipped: true`），防止误删可能仍被损坏清单引用的内容块。
+3. **PLAN-044 乐观锁、PLAN-055 可逆历史与前端脏标签保护**：
+   - `mode: "copy"` 严格走 PLAN-044 `write_source_versioned_impl(..., "create")`（`O_EXCL` 排他新建），绝不覆写既有文件；省略 `target_path` 时自动生成不冲突的 `<stem>.snap-<short>.<ext>`。
+   - `mode: "overwrite"` 恢复磁盘既有文件时强制要求非空且匹配磁盘现值的 `expected_version`（缺失或过时返回 `{ ok: false, status: "conflict" }` 且零写盘），通过 `write_source_versioned_impl(..., "replace")` 先将覆写前版本两阶段暂存提交至 PLAN-055 本地版本历史后再原子替换，逐字节保真还原 UTF-8 BOM 与 CRLF；对已从工作区删除的文件则核验祖先目录非符号链接后排他新建。
+   - 前端在检测到所选文件处于打开且未保存脏标签状态时强制禁用「安全恢复到当前文件」并展示显式告警，绝不静默覆盖内存未保存修改；对干净打开标签通过 `BaseSyncCleanTab` 无脏实时同步；焦点隔离、外部输入/模态守卫与全量 `escapeHtml` 杜绝按键泄漏与 XSS。
+
+
 
 
 

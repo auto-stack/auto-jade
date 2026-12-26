@@ -1,0 +1,31 @@
+{
+  "plan": "074",
+  "cases": [
+    {
+      "id": "074-v01-snapshots-backend",
+      "plan": "074",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: Content-addressed vault snapshots (GET /api/snapshots_list missing-store zero-write read-only & corrupt manifest isolation; POST /api/snapshot_create capturing .md/.ad/.canvas skipping dotdirs/symlinks/non-UTF-8 with SHA-256 deduplication & zero workspace doc writes; POST /api/snapshot_diff read-only multi-file classification, unified line diff, snapshot-to-snapshot compare & tampered blob detection; POST /api/snapshot_restore_file copy O_EXCL & overwrite PLAN-044 optimistic lock + PLAN-055 history staging + BOM/CRLF byte fidelity + deleted recreation; POST /api/snapshot_delete manifest removal & safe orphan blob GC)",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/074/v01-snapshots-backend.test.mjs"],
+      "expected_assertions": 62,
+      "result_file": "tests/default-editor/074/.results/074-v01-snapshots-backend.json"
+    },
+    {
+      "id": "074-v02-autosnap-timeline-vue",
+      "plan": "074",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium E2E test for AutoSnap 3-column timeline & visual multi-file diff stage: Ctrl+Shift+Y / Ribbon (.jade-ribbon-snapshots) / Command Palette / HistoryPanel opening, focus & keystroke isolation, named snapshot creation, live A/M/D delta KPI & filter/search, verified SHA-256 badge & color-coded unified diff, restore-as-copy, clean tab live overwrite sync via BaseSyncCleanTab (zero dirty), dirty tab overwrite blocking banner, XSS escaping, inline delete confirmation, overlay mutual exclusion (Ctrl+Shift+R), Escape returning focus to .cm-content, and genuine Dark + Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/074/v02-autosnap-timeline-vue.test.mjs"],
+      "expected_assertions": 27,
+      "result_file": "tests/default-editor/074/.results/074-v02-autosnap-timeline-vue.json"
+    }
+  ]
+}

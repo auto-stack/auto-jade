@@ -41,6 +41,7 @@ use tasks: tasks_query_impl, task_toggle_impl, task_quick_add_impl
 use pulse: vault_pulse_impl
 use migrate: migrate_preview_impl, migrate_import_impl, export_static_site_impl, orphan_assets_impl, orphan_assets_trash_impl
 use flashcards: flashcards_query_impl, flashcard_review_impl, flashcard_reset_impl
+use snapshots: snapshots_list_impl, snapshot_create_impl, snapshot_diff_impl, snapshot_restore_file_impl, snapshot_delete_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
@@ -1102,6 +1103,43 @@ pub fn flashcard_review(card_id str, rating int, date_override str) str {
 #[api(method = "POST", path = "/api/flashcard_reset")]
 pub fn flashcard_reset(card_id str) str {
     return flashcard_reset_impl(card_id)
+}
+
+// ---- AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴契约（PLAN-074；实现 src/back/snapshots.at） ----
+
+/// 纯只读枚举 `.auto-jade/snapshots/v1/manifests/*.json`（最新在前、缺失零建目录零写盘、损坏 manifest 隔离计数、去重存储占用与实时工作区 Delta 汇总）。
+/// GET /api/snapshots_list
+#[api(method = "GET", path = "/api/snapshots_list")]
+pub fn snapshots_list() str {
+    return snapshots_list_impl()
+}
+
+/// 创建工作区内容寻址去重快照（捕获规范非软链 UTF-8 `.md`/`.ad`/`.canvas`，SHA-256 校验落盘，严格零写工作区文档）。
+/// POST /api/snapshot_create
+#[api(method = "POST", path = "/api/snapshot_create")]
+pub fn snapshot_create(label str) str {
+    return snapshot_create_impl(label)
+}
+
+/// 纯只读多文件与行级统一 Diff（对比快照与实时工作区或两份快照，按需核验 blob SHA-256 并返回确定性行级 Diff）。
+/// POST /api/snapshot_diff
+#[api(method = "POST", path = "/api/snapshot_diff")]
+pub fn snapshot_diff(snap_id str, compare_snap_id str, file_path str) str {
+    return snapshot_diff_impl(snap_id, compare_snap_id, file_path)
+}
+
+/// 双路径安全选择性恢复（写盘前强校验路径与 blob SHA-256；`copy` 排他新建副本；`overwrite` 强校验 `expected_version` + 暂存 PLAN-055 历史再原子替换，已删文件排他重建）。
+/// POST /api/snapshot_restore_file
+#[api(method = "POST", path = "/api/snapshot_restore_file")]
+pub fn snapshot_restore_file(snap_id str, path str, mode str, target_path str, expected_version str) str {
+    return snapshot_restore_file_impl(snap_id, path, mode, target_path, expected_version)
+}
+
+/// 删除指定快照清单并安全 GC 无引用 blob（存在损坏清单时跳过 GC 防误删，绝不触碰工作区文档）。
+/// POST /api/snapshot_delete
+#[api(method = "POST", path = "/api/snapshot_delete")]
+pub fn snapshot_delete(snap_id str) str {
+    return snapshot_delete_impl(snap_id)
 }
 
 // ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────

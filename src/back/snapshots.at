@@ -1,0 +1,2102 @@
+// back/snapshots.at — PLAN-074 AutoSnap Content-Addressed Vault Snapshots & Visual Multi-File Diff.
+//
+// Invariants:
+//   - Zero `.git` pollution: all snapshot state lives exclusively inside
+//     `<ws_root>/.auto-jade/snapshots/v1/{blobs/<sha256>, manifests/<snap_id>.json}`.
+//   - GET /api/snapshots_list & POST /api/snapshot_diff are 100% READ-ONLY:
+//       * Missing `.auto-jade/snapshots/v1/` returns empty list (`corrupt_count: 0`,
+//         `storage_bytes: 0`) with ZERO directory creation and ZERO disk writes.
+//       * Corrupt or unreadable manifests are gracefully isolated (`corrupt_count`++)
+//         without crashing or hiding valid snapshots.
+//   - POST /api/snapshot_create:
+//       * Verifies canonical non-symlink `.auto-jade/snapshots/v1/{blobs,manifests}`.
+//       * Walks canonical non-symlink UTF-8 `.md`, `.ad`, `.canvas` workspace documents
+//         (strictly skipping dotdirs/dotfiles, symlinks, and non-UTF-8 files).
+//       * Writes deduplicated content blobs by SHA-256 (`blobs/<sha256>`), verifies
+//         written blob SHA-256 & byte size, and atomically commits `manifests/<snap_id>.json`.
+//       * Performs STRICT ZERO writes to any workspace document.
+//   - POST /api/snapshot_restore_file:
+//       * Strictly validates `snap_id`, workspace-relative canonical non-symlink `path`
+//         (no `..`, no dot segments, only `.md`/`.ad`/`.canvas`), and re-verifies blob
+//         SHA-256 & byte size against manifest BEFORE any write.
+//       * mode == "copy": exclusively creates a new file via PLAN-044 `create` (`O_EXCL`),
+//         auto-generating a non-colliding `<stem>.snap-<short>.<ext>` if `target_path` is empty,
+//         never overwriting existing files.
+//       * mode == "overwrite":
+//           - Existing file on disk: REQUIRES matching `expected_version` (PLAN-044 optimistic
+//             lock -> returns `{ ok: false, status: "conflict" }` with ZERO writes if stale/empty)
+//             and stages pre-overwrite content into PLAN-055 `history.at` via `versioned_save`
+//             before atomic `replace` (preserving exact raw bytes including BOM/CRLF).
+//           - Deleted file on disk: safely ensures canonical non-symlink parent dirs inside
+//             workspace and recreates exclusively via PLAN-044 `create`.
+//   - POST /api/snapshot_delete:
+//       * Deletes ONLY `manifests/<snap_id>.json` and runs safe blob GC for blobs unreferenced
+//         by remaining valid manifests (skips GC if any corrupt manifest remains so referenced
+//         data is never accidentally deleted). NEVER touches workspace documents.
+//   - All JSON string serialization uses `json.encode(...)` (RFC 8259).
+
+use wsys
+use util
+use ranges: blen, cw
+use versioned_save: write_source_versioned_impl
+
+// ===== Data Types =====
+
+type SnFileEntry = {
+    path: str
+    sha256: str
+    bytes: int
+}
+
+type SnWsFile = {
+    path: str
+    sha256: str
+    bytes: int
+    version: str
+}
+
+type SnManifest = {
+    snap_id: str
+    label: str
+    created_at_ms: int
+    created_at: str
+    file_count: int
+    total_bytes: int
+    files: List<SnFileEntry>
+}
+
+type SnDiffLine = {
+    kind: str
+    old_line: int
+    new_line: int
+    text: str
+}
+
+type SnDiffResult = {
+    added_lines: int
+    deleted_lines: int
+    context_lines: int
+    lines: List<SnDiffLine>
+}
+
+// ===== JSON & String Helpers =====
+
+fn sn_bool_str(b bool) str {
+    if b { return "true" }
+    return "false"
+}
+
+fn sn_json_str(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc
+    }
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return "\"" + r + "\""
+}
+
+fn sn_err_json(status str, msg str) str {
+    return "{\"ok\":false,\"status\":" + sn_json_str(status) + ",\"error\":" + sn_json_str(msg) + "}"
+}
+
+fn sn_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn sn_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn sn_is_digit_byte(ch str) bool {
+    return blen(ch) == 1 && ch >= "0" && ch <= "9"
+}
+
+fn sn_all_digits(s str) bool {
+    if s == "" { return false }
+    var n int = blen(s)
+    var i int = 0
+    while i < n {
+        if !sn_is_digit_byte(s.sub(i, i + 1)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn sn_is_pure_ascii(s str) bool {
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c < 1 || c > 127 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn sn_has_control_or_backslash(s str) bool {
+    if s.contains("\\") { return true }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn sn_is_safe_snap_id(s str) bool {
+    var n int = blen(s)
+    if n < 1 || n > 96 {
+        return false
+    }
+    var i int = 0
+    while i < n {
+        var ch str = s.sub(i, i + 1)
+        if blen(ch) != 1 { return false }
+        var cp int = ch.char_at(0).to_codepoint()
+        var ok bool = false
+        if cp >= 48 && cp <= 57 { ok = true }
+        if cp >= 65 && cp <= 90 { ok = true }
+        if cp >= 97 && cp <= 122 { ok = true }
+        if cp == 45 || cp == 95 { ok = true }
+        if !ok { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn sn_is_valid_sha256(s str) bool {
+    if blen(s) != 64 { return false }
+    var i int = 0
+    while i < 64 {
+        var ch str = s.sub(i, i + 1)
+        if blen(ch) != 1 { return false }
+        var cp int = ch.char_at(0).to_codepoint()
+        var ok bool = (cp >= 48 && cp <= 57) || (cp >= 97 && cp <= 102)
+        if !ok { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn sn_sanitize_label(raw str) str {
+    var out str = ""
+    var n int = raw.len()
+    var i int = 0
+    while i < n {
+        var cp int = raw.char_at(i).to_codepoint()
+        if cp >= 32 && cp != 127 {
+            out = out + raw.slice(i, i + 1)
+        }
+        i = i + 1
+    }
+    var trimmed str = out.trim()
+    if trimmed.len() > 120 {
+        trimmed = trimmed.slice(0, 120).trim()
+    }
+    if trimmed == "" {
+        var ts str = util.local_stamp()
+        if ts == "" {
+            return "手动快照"
+        }
+        return "手动快照 " + ts
+    }
+    return trimmed
+}
+
+fn sn_doc_ext(fname str) str {
+    var n int = fname.len()
+    if n >= 4 {
+        var tail3 str = fname.slice(n - 3, n)
+        if sn_is_pure_ascii(tail3) {
+            var low3 str = tail3.lower()
+            if low3 == ".md" { return "md" }
+            if low3 == ".ad" { return "ad" }
+        }
+    }
+    if n >= 8 {
+        var tail7 str = fname.slice(n - 7, n)
+        if sn_is_pure_ascii(tail7) {
+            if tail7.lower() == ".canvas" { return "canvas" }
+        }
+    }
+    return ""
+}
+
+fn sn_doc_stem_of_name(fname str) str {
+    var fx str = sn_doc_ext(fname)
+    if fx == "md" || fx == "ad" {
+        return fname.slice(0, fname.len() - 3)
+    }
+    if fx == "canvas" {
+        return fname.slice(0, fname.len() - 7)
+    }
+    return ""
+}
+
+fn sn_validate_doc_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" { return "" }
+    if sn_has_control_or_backslash(raw) || sn_has_control_or_backslash(t) { return "" }
+    if t.starts_with("/") || t.ends_with("/") { return "" }
+    if t.contains(":") { return "" }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." { return "" }
+        if seg.starts_with(".") { return "" }
+        i = i + 1
+    }
+    var last str = segs[segs.len() - 1]
+    var fx str = sn_doc_ext(last)
+    if fx == "" { return "" }
+    if sn_doc_stem_of_name(last) == "" { return "" }
+    return t
+}
+
+fn sn_parent_rel(norm str) str {
+    var segs = norm.split("/")
+    if segs.len() < 2 { return "" }
+    var out str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        if i > 0 { out = out + "/" }
+        var seg str = segs[i]
+        out = out + seg
+        i = i + 1
+    }
+    return out
+}
+
+fn sn_basename(norm str) str {
+    var segs = norm.split("/")
+    var last str = segs[segs.len() - 1]
+    return last
+}
+
+// ===== Directory Listing & Canonical Security Guards =====
+
+fn sn_dir_names(dir str) List<str> {
+    var out List<str> = []
+    if dir == "" || !File.exists(dir) || !File.is_dir(dir) {
+        return out
+    }
+    var raw str = ""
+    var ok bool = true
+    try {
+        raw = fs.read_dir(dir)
+    } catch (e) {
+        ok = false
+    }
+    if !ok || raw.len() < 2 {
+        return out
+    }
+    var inner str = raw.substr(1, raw.len() - 2)
+    inner = inner.replace("\"", "")
+    var parts = inner.split(",")
+    var i int = 0
+    while i < parts.len() {
+        var n str = parts[i].trim()
+        if n != "" {
+            out.push(n)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn sn_file_sha(path str) str {
+    var out str = ""
+    try {
+        out = Hash.file_sha256(path).lower()
+    } catch (e) {
+        out = ""
+    }
+    return out
+}
+
+fn sn_store_root() str {
+    return wsys.root_dir() + "/.auto-jade/snapshots/v1"
+}
+
+fn sn_blobs_dir() str {
+    return sn_store_root() + "/blobs"
+}
+
+fn sn_manifests_dir() str {
+    return sn_store_root() + "/manifests"
+}
+
+fn sn_store_prefixes() List<str> {
+    var out List<str> = []
+    out.push(".auto-jade")
+    out.push(".auto-jade/snapshots")
+    out.push(".auto-jade/snapshots/v1")
+    out.push(".auto-jade/snapshots/v1/blobs")
+    out.push(".auto-jade/snapshots/v1/manifests")
+    return out
+}
+
+/// Strictly read-only verification of `.auto-jade/snapshots/v1/{blobs,manifests}`.
+/// Returns: "ok" | "missing" | "unsafe". NEVER creates directories or writes files.
+fn sn_verify_store_readonly() str {
+    var ws_canon str = sn_slash_norm(fs.canonical(wsys.root_dir()))
+    if ws_canon == "" { return "unsafe" }
+    var prefixes List<str> = sn_store_prefixes()
+    var i int = 0
+    while i < prefixes.len() {
+        var rel str = prefixes[i]
+        var full str = wsys.root_dir() + "/" + rel
+        if !File.exists(full) {
+            // Check if a dangling symlink exists at this path
+            var maybe_c str = sn_slash_norm(fs.canonical(full))
+            if maybe_c != "" && maybe_c != ws_canon + "/" + rel {
+                return "unsafe"
+            }
+            return "missing"
+        }
+        if !File.is_dir(full) {
+            return "unsafe"
+        }
+        var c str = sn_slash_norm(fs.canonical(full))
+        if c == "" || c != ws_canon + "/" + rel {
+            return "unsafe"
+        }
+        i = i + 1
+    }
+    return "ok"
+}
+
+/// Verifies every existing segment along `.auto-jade/snapshots/v1/{blobs,manifests}` is
+/// canonical non-symlink inside workspace, creating missing segments safely.
+fn sn_ensure_store_dirs() str {
+    var ws_canon str = sn_slash_norm(fs.canonical(wsys.root_dir()))
+    if ws_canon == "" { return "unsafe" }
+    var prefixes List<str> = sn_store_prefixes()
+    var i int = 0
+    while i < prefixes.len() {
+        var rel str = prefixes[i]
+        var full str = wsys.root_dir() + "/" + rel
+        if File.exists(full) {
+            if !File.is_dir(full) {
+                return "unsafe"
+            }
+            var c str = sn_slash_norm(fs.canonical(full))
+            if c == "" || c != ws_canon + "/" + rel {
+                return "unsafe"
+            }
+        } else {
+            var ok bool = true
+            try {
+                fs.create_dir(full)
+            } catch (e) {
+                ok = false
+            }
+            if !ok || !File.is_dir(full) {
+                return "failed"
+            }
+            var c2 str = sn_slash_norm(fs.canonical(full))
+            if c2 == "" || c2 != ws_canon + "/" + rel {
+                return "unsafe"
+            }
+        }
+        i = i + 1
+    }
+    return "ok"
+}
+
+fn sn_verify_existing_doc(norm str) str {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) { return "not-found" }
+    if File.is_dir(full) { return "is-dir" }
+    var ws_canon str = sn_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = sn_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" { return "out-of-scope" }
+    if file_canon != ws_canon + "/" + norm { return "out-of-scope" }
+    return "ok"
+}
+
+fn sn_verify_ancestors_for_create(norm str) str {
+    var ws_canon str = sn_slash_norm(fs.canonical(wsys.root_dir()))
+    if ws_canon == "" { return "out-of-scope" }
+    var segs = norm.split("/")
+    var acc str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        var seg str = segs[i]
+        if acc == "" { acc = seg } else { acc = acc + "/" + seg }
+        var anc_full str = wsys.resolve_path(acc)
+        if File.exists(anc_full) {
+            if !File.is_dir(anc_full) { return "out-of-scope" }
+            var anc_canon str = sn_slash_norm(fs.canonical(anc_full))
+            if anc_canon == "" || anc_canon != ws_canon + "/" + acc { return "out-of-scope" }
+        }
+        i = i + 1
+    }
+    var full str = wsys.resolve_path(norm)
+    if File.exists(full) {
+        var tc str = sn_slash_norm(fs.canonical(full))
+        if tc != "" && tc != ws_canon + "/" + norm { return "out-of-scope" }
+        return "exists"
+    }
+    var mc str = sn_slash_norm(fs.canonical(full))
+    if mc != "" && mc != ws_canon + "/" + norm { return "out-of-scope" }
+    return "ok"
+}
+
+fn sn_ensure_doc_parent_dirs(norm str) str {
+    var ws_canon str = sn_slash_norm(fs.canonical(wsys.root_dir()))
+    if ws_canon == "" { return "out-of-scope" }
+    var segs = norm.split("/")
+    var acc str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        var seg str = segs[i]
+        if acc == "" { acc = seg } else { acc = acc + "/" + seg }
+        var anc_full str = wsys.resolve_path(acc)
+        if File.exists(anc_full) {
+            if !File.is_dir(anc_full) { return "out-of-scope" }
+            var ac str = sn_slash_norm(fs.canonical(anc_full))
+            if ac == "" || ac != ws_canon + "/" + acc { return "out-of-scope" }
+        } else {
+            var ok bool = true
+            try {
+                fs.create_dir(anc_full)
+            } catch (e) {
+                ok = false
+            }
+            if !ok || !File.is_dir(anc_full) { return "failed" }
+            var ac2 str = sn_slash_norm(fs.canonical(anc_full))
+            if ac2 == "" || ac2 != ws_canon + "/" + acc { return "out-of-scope" }
+        }
+        i = i + 1
+    }
+    return "ok"
+}
+
+fn sn_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+/// Scans all canonical non-symlink UTF-8 `.md`, `.ad`, `.canvas` files in the workspace.
+/// Sorted deterministically by relative path. Strictly read-only.
+fn sn_collect_workspace_files() List<SnWsFile> {
+    var out List<SnWsFile> = []
+    var ws str = wsys.root_dir()
+    var tj str = fs.tree(ws, 8)
+    var segs List<str> = tj.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = sn_decode_tree_id(head[0])
+                var norm str = sn_validate_doc_path(rel)
+                if norm != "" && sn_verify_existing_doc(norm) == "ok" {
+                    var full str = wsys.resolve_path(norm)
+                    var vr str = fs.versioned_read(full)
+                    var env List<str> = sn_split_env(vr)
+                    if env[0] == "ok" {
+                        var sz int = util.file_size(full)
+                        var sha str = sn_file_sha(full)
+                        if sz >= 0 && sn_is_valid_sha256(sha) {
+                            out.push(SnWsFile { path: norm, sha256: sha, bytes: sz, version: env[1] })
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    // Insertion sort by path
+    var a int = 1
+    while a < out.len() {
+        var cur SnWsFile = out[a]
+        var b int = a - 1
+        while b >= 0 && out[b].path > cur.path {
+            out[b + 1] = out[b]
+            b = b - 1
+        }
+        out[b + 1] = cur
+        a = a + 1
+    }
+    return out
+}
+
+// ===== Safe Strict JSON Parsers (for Manifest Files) =====
+
+fn sn_is_ws_byte(ch str) bool {
+    return ch == " " || ch == "\t" || ch == "\n" || ch == "\r"
+}
+
+fn sn_validate_json_container(src str, open_ch str, close_ch str) bool {
+    var t str = src.trim()
+    var slen int = blen(t)
+    if slen < 2 { return false }
+    if t.sub(0, 1) != open_ch || t.sub(slen - 1, slen) != close_ch {
+        return false
+    }
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var brace int = 0
+    var bracket int = 0
+    var closed_root bool = false
+    while i < slen {
+        var w int = cw(t, i)
+        if w <= 0 { w = 1 }
+        var ch str = t.sub(i, i + w)
+        if closed_root { return false }
+        if in_str {
+            if esc { esc = false }
+            else if ch == "\\" { esc = true }
+            else if ch == "\"" { in_str = false }
+        } else {
+            if ch == "\"" { in_str = true }
+            else if ch == "{" { brace = brace + 1 }
+            else if ch == "}" {
+                brace = brace - 1
+                if brace < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            } else if ch == "[" { bracket = bracket + 1 }
+            else if ch == "]" {
+                bracket = bracket - 1
+                if bracket < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            }
+        }
+        i = i + w
+    }
+    return !in_str && brace == 0 && bracket == 0 && closed_root
+}
+
+fn sn_extract_raw_field(obj_str str, field str) str {
+    var s str = obj_str.trim()
+    var slen int = blen(s)
+    if slen < 2 || s.sub(0, 1) != "{" || s.sub(slen - 1, slen) != "}" {
+        return ""
+    }
+    var i int = 1
+    var limit int = slen - 1
+    while i < limit {
+        while i < limit && (sn_is_ws_byte(s.sub(i, i + 1)) || s.sub(i, i + 1) == ",") {
+            i = i + 1
+        }
+        if i >= limit { break }
+        if s.sub(i, i + 1) != "\"" { return "" }
+        var kstart int = i + 1
+        i = i + 1
+        var esc bool = false
+        while i < limit {
+            var w int = cw(s, i)
+            if w <= 0 { w = 1 }
+            var ch str = s.sub(i, i + w)
+            if esc { esc = false }
+            else if ch == "\\" { esc = true }
+            else if ch == "\"" { break }
+            i = i + w
+        }
+        if i >= limit { return "" }
+        var key str = s.sub(kstart, i)
+        i = i + 1
+        while i < limit && sn_is_ws_byte(s.sub(i, i + 1)) { i = i + 1 }
+        if i >= limit || s.sub(i, i + 1) != ":" { return "" }
+        i = i + 1
+        while i < limit && sn_is_ws_byte(s.sub(i, i + 1)) { i = i + 1 }
+        if i >= limit { return "" }
+        var vstart int = i
+        var fc str = s.sub(i, i + 1)
+        if fc == "\"" {
+            i = i + 1
+            var vesc bool = false
+            while i < limit {
+                var vw int = cw(s, i)
+                if vw <= 0 { vw = 1 }
+                var vch str = s.sub(i, i + vw)
+                if vesc { vesc = false }
+                else if vch == "\\" { vesc = true }
+                else if vch == "\"" {
+                    i = i + 1
+                    break
+                }
+                i = i + vw
+            }
+        } else if fc == "{" || fc == "[" {
+            var depth int = 0
+            var vin_str bool = false
+            var vesc2 bool = false
+            while i < limit {
+                var vw2 int = cw(s, i)
+                if vw2 <= 0 { vw2 = 1 }
+                var vch2 str = s.sub(i, i + vw2)
+                if vin_str {
+                    if vesc2 { vesc2 = false }
+                    else if vch2 == "\\" { vesc2 = true }
+                    else if vch2 == "\"" { vin_str = false }
+                } else {
+                    if vch2 == "\"" { vin_str = true }
+                    else if vch2 == "{" || vch2 == "[" { depth = depth + 1 }
+                    else if vch2 == "}" || vch2 == "]" {
+                        depth = depth - 1
+                        if depth == 0 {
+                            i = i + 1
+                            break
+                        }
+                    }
+                }
+                i = i + vw2
+            }
+        } else {
+            while i < limit && s.sub(i, i + 1) != "," && !sn_is_ws_byte(s.sub(i, i + 1)) {
+                i = i + 1
+            }
+        }
+        var raw_val str = s.sub(vstart, i).trim()
+        if key == field {
+            return raw_val
+        }
+    }
+    return ""
+}
+
+fn sn_unquote_json_str(raw str) str {
+    var t str = raw.trim()
+    if t == "" { return "" }
+    var out str = ""
+    try {
+        var p = json.parse(t)
+        out = json.as_string(p)
+        return out
+    } catch (e) {
+        out = ""
+    }
+    return ""
+}
+
+fn sn_split_json_objects(arr_src str) List<str> {
+    var out List<str> = []
+    if !sn_validate_json_container(arr_src, "[", "]") {
+        out.push("err")
+        return out
+    }
+    var t str = arr_src.trim()
+    var inner str = t.sub(1, blen(t) - 1)
+    out.push("ok")
+    var slen int = blen(inner)
+    var i int = 0
+    while i < slen {
+        while i < slen && (sn_is_ws_byte(inner.sub(i, i + 1)) || inner.sub(i, i + 1) == ",") {
+            i = i + 1
+        }
+        if i >= slen { break }
+        if inner.sub(i, i + 1) != "{" {
+            var bad List<str> = []
+            bad.push("err")
+            return bad
+        }
+        var start int = i
+        var in_str bool = false
+        var esc bool = false
+        var depth int = 0
+        while i < slen {
+            var w int = cw(inner, i)
+            if w <= 0 { w = 1 }
+            var ch str = inner.sub(i, i + w)
+            if in_str {
+                if esc { esc = false }
+                else if ch == "\\" { esc = true }
+                else if ch == "\"" { in_str = false }
+            } else {
+                if ch == "\"" { in_str = true }
+                else if ch == "{" { depth = depth + 1 }
+                else if ch == "}" {
+                    depth = depth - 1
+                    if depth == 0 {
+                        i = i + 1
+                        break
+                    }
+                }
+            }
+            i = i + w
+        }
+        if depth != 0 {
+            var bad2 List<str> = []
+            bad2.push("err")
+            return bad2
+        }
+        out.push(inner.sub(start, i))
+    }
+    return out
+}
+
+// ===== Manifest Load / Parse / Serialize =====
+
+type SnManifestLoad = {
+    ok: bool
+    status: str
+    manifest: SnManifest
+}
+
+fn sn_empty_manifest() SnManifest {
+    var ef List<SnFileEntry> = []
+    return SnManifest {
+        snap_id: "",
+        label: "",
+        created_at_ms: 0,
+        created_at: "",
+        file_count: 0,
+        total_bytes: 0,
+        files: ef
+    }
+}
+
+fn sn_load_manifest(snap_id str) SnManifestLoad {
+    if !sn_is_safe_snap_id(snap_id) {
+        return SnManifestLoad { ok: false, status: "invalid-id", manifest: sn_empty_manifest() }
+    }
+    var mdir str = sn_manifests_dir()
+    var mdir_canon str = sn_slash_norm(fs.canonical(mdir))
+    var mp str = mdir + "/" + snap_id + ".json"
+    if !File.exists(mp) {
+        return SnManifestLoad { ok: false, status: "not-found", manifest: sn_empty_manifest() }
+    }
+    if File.is_dir(mp) {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var mp_canon str = sn_slash_norm(fs.canonical(mp))
+    if mdir_canon == "" || mp_canon == "" || mp_canon != mdir_canon + "/" + snap_id + ".json" {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var vr str = fs.versioned_read(mp)
+    var env List<str> = sn_split_env(vr)
+    if env[0] != "ok" {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var raw str = env[3]
+    var parsed_ok bool = true
+    try {
+        var _p = json.parse(raw)
+        if !sn_validate_json_container(raw, "{", "}") {
+            parsed_ok = false
+        }
+    } catch (e) {
+        parsed_ok = false
+    }
+    if !parsed_ok {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var ver_raw str = sn_extract_raw_field(raw, "version")
+    if ver_raw != "1" {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var sid_raw str = sn_extract_raw_field(raw, "snap_id")
+    var sid str = sn_unquote_json_str(sid_raw)
+    if sid != snap_id {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var lbl_raw str = sn_extract_raw_field(raw, "label")
+    if lbl_raw == "" || !lbl_raw.starts_with("\"") {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var lbl str = sn_unquote_json_str(lbl_raw)
+    var cms_raw str = sn_extract_raw_field(raw, "created_at_ms")
+    if !sn_all_digits(cms_raw) {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var cms int = util.parse_int(cms_raw)
+    var cat_raw str = sn_extract_raw_field(raw, "created_at")
+    var cat str = ""
+    if cat_raw != "" && cat_raw.starts_with("\"") {
+        cat = sn_unquote_json_str(cat_raw)
+    }
+    var files_raw str = sn_extract_raw_field(raw, "files")
+    var objs List<str> = sn_split_json_objects(files_raw)
+    if objs.len() == 0 || objs[0] != "ok" {
+        return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+    }
+    var entries List<SnFileEntry> = []
+    var total_b int = 0
+    var i int = 1
+    while i < objs.len() {
+        var obj str = objs[i]
+        var p_raw str = sn_extract_raw_field(obj, "path")
+        var s_raw str = sn_extract_raw_field(obj, "sha256")
+        var b_raw str = sn_extract_raw_field(obj, "bytes")
+        if p_raw == "" || s_raw == "" || !sn_all_digits(b_raw) {
+            return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+        }
+        var fp str = sn_unquote_json_str(p_raw)
+        var fsha str = sn_unquote_json_str(s_raw)
+        var fb int = util.parse_int(b_raw)
+        if sn_validate_doc_path(fp) != fp || !sn_is_valid_sha256(fsha) || fb < 0 {
+            return SnManifestLoad { ok: false, status: "corrupt", manifest: sn_empty_manifest() }
+        }
+        entries.push(SnFileEntry { path: fp, sha256: fsha, bytes: fb })
+        total_b = total_b + fb
+        i = i + 1
+    }
+    // Sort entries by path for deterministic lookups
+    var a int = 1
+    while a < entries.len() {
+        var cur SnFileEntry = entries[a]
+        var b int = a - 1
+        while b >= 0 && entries[b].path > cur.path {
+            entries[b + 1] = entries[b]
+            b = b - 1
+        }
+        entries[b + 1] = cur
+        a = a + 1
+    }
+    return SnManifestLoad {
+        ok: true,
+        status: "ok",
+        manifest: SnManifest {
+            snap_id: sid,
+            label: lbl,
+            created_at_ms: cms,
+            created_at: cat,
+            file_count: entries.len(),
+            total_bytes: total_b,
+            files: entries
+        }
+    }
+}
+
+fn sn_serialize_manifest(m SnManifest) str {
+    var out str = "{\"version\":1"
+    out = out + ",\"snap_id\":" + sn_json_str(m.snap_id)
+    out = out + ",\"label\":" + sn_json_str(m.label)
+    out = out + ",\"created_at_ms\":" + m.created_at_ms.str()
+    out = out + ",\"created_at\":" + sn_json_str(m.created_at)
+    out = out + ",\"file_count\":" + m.file_count.str()
+    out = out + ",\"total_bytes\":" + m.total_bytes.str()
+    out = out + ",\"files\":["
+    var i int = 0
+    while i < m.files.len() {
+        if i > 0 { out = out + "," }
+        var f SnFileEntry = m.files[i]
+        out = out + "{\"path\":" + sn_json_str(f.path)
+        out = out + ",\"sha256\":" + sn_json_str(f.sha256)
+        out = out + ",\"bytes\":" + f.bytes.str() + "}"
+        i = i + 1
+    }
+    out = out + "]}\n"
+    return out
+}
+
+// ===== Blob Verification & Reading =====
+
+type SnBlobRead = {
+    ok: bool
+    verified: bool
+    corrupt: bool
+    content: str
+    error: str
+}
+
+fn sn_read_verified_blob(sha str, expected_bytes int) SnBlobRead {
+    if !sn_is_valid_sha256(sha) {
+        return SnBlobRead { ok: false, verified: false, corrupt: true, content: "", error: "无效的 SHA-256 哈希" }
+    }
+    var bdir str = sn_blobs_dir()
+    var bdir_canon str = sn_slash_norm(fs.canonical(bdir))
+    var bp str = bdir + "/" + sha
+    if !File.exists(bp) || File.is_dir(bp) {
+        return SnBlobRead { ok: false, verified: false, corrupt: true, content: "", error: "快照数据块缺失，无法读取或恢复" }
+    }
+    var bp_canon str = sn_slash_norm(fs.canonical(bp))
+    if bdir_canon == "" || bp_canon == "" || bp_canon != bdir_canon + "/" + sha {
+        return SnBlobRead { ok: false, verified: false, corrupt: true, content: "", error: "快照数据块路径越界或为符号链接，已拒绝" }
+    }
+    var actual_sha str = sn_file_sha(bp)
+    if actual_sha != sha {
+        return SnBlobRead { ok: false, verified: false, corrupt: true, content: "", error: "快照数据块 SHA-256 校验失败（内容已损坏或被篡改）" }
+    }
+    if expected_bytes >= 0 {
+        var actual_sz int = util.file_size(bp)
+        if actual_sz != expected_bytes {
+            return SnBlobRead { ok: false, verified: false, corrupt: true, content: "", error: "快照数据块字节长度与清单不匹配" }
+        }
+    }
+    var vr str = fs.versioned_read(bp)
+    var env List<str> = sn_split_env(vr)
+    if env[0] != "ok" {
+        return SnBlobRead { ok: false, verified: false, corrupt: true, content: "", error: "快照数据块不是合法 UTF-8 文本" }
+    }
+    return SnBlobRead { ok: true, verified: true, corrupt: false, content: env[3], error: "" }
+}
+
+// ===== Deterministic Line-by-Line Unified Diff Engine =====
+
+fn sn_split_lines(text str) List<str> {
+    var out List<str> = []
+    if text == "" {
+        return out
+    }
+    var clean str = text
+    // Strip trailing single newline so final empty element doesn't create phantom line
+    if clean.ends_with("\r\n") {
+        clean = clean.slice(0, clean.len() - 2)
+    } else if clean.ends_with("\n") {
+        clean = clean.slice(0, clean.len() - 1)
+    }
+    if clean == "" && text != "" {
+        out.push("")
+        return out
+    }
+    var raw = clean.split("\n")
+    var i int = 0
+    while i < raw.len() {
+        var ln str = raw[i]
+        if ln.ends_with("\r") {
+            ln = ln.slice(0, ln.len() - 1)
+        }
+        out.push(ln)
+        i = i + 1
+    }
+    return out
+}
+
+fn sn_compute_diff(old_text str, new_text str) SnDiffResult {
+    var a List<str> = sn_split_lines(old_text)
+    var b List<str> = sn_split_lines(new_text)
+    var n int = a.len()
+    var m int = b.len()
+
+    var lines List<SnDiffLine> = []
+    var added int = 0
+    var deleted int = 0
+    var ctx int = 0
+
+    // Strip common prefix
+    var pref int = 0
+    while pref < n && pref < m && a[pref] == b[pref] {
+        lines.push(SnDiffLine { kind: "context", old_line: pref + 1, new_line: pref + 1, text: a[pref] })
+        ctx = ctx + 1
+        pref = pref + 1
+    }
+
+    // Strip common suffix
+    var suf int = 0
+    while suf < (n - pref) && suf < (m - pref) && a[n - 1 - suf] == b[m - 1 - suf] {
+        suf = suf + 1
+    }
+
+    var n2 int = n - pref - suf
+    var m2 int = m - pref - suf
+
+    if n2 > 0 && m2 > 0 {
+        if n2 <= 260 && m2 <= 260 {
+            var stride int = m2 + 1
+            var total int = (n2 + 1) * stride
+            var dp List<int> = []
+            var z int = 0
+            while z < total {
+                dp.push(0)
+                z = z + 1
+            }
+            var i int = n2 - 1
+            while i >= 0 {
+                var j int = m2 - 1
+                while j >= 0 {
+                    var idx int = i * stride + j
+                    if a[pref + i] == b[pref + j] {
+                        dp[idx] = dp[(i + 1) * stride + (j + 1)] + 1
+                    } else {
+                        var d1 int = dp[(i + 1) * stride + j]
+                        var d2 int = dp[i * stride + (j + 1)]
+                        if d1 >= d2 { dp[idx] = d1 } else { dp[idx] = d2 }
+                    }
+                    j = j - 1
+                }
+                i = i - 1
+            }
+            var ci int = 0
+            var cj int = 0
+            while ci < n2 {
+                if cj < m2 {
+                    if a[pref + ci] == b[pref + cj] {
+                        lines.push(SnDiffLine { kind: "context", old_line: pref + ci + 1, new_line: pref + cj + 1, text: a[pref + ci] })
+                        ctx = ctx + 1
+                        ci = ci + 1
+                        cj = cj + 1
+                    } else if dp[(ci + 1) * stride + cj] >= dp[ci * stride + (cj + 1)] {
+                        lines.push(SnDiffLine { kind: "del", old_line: pref + ci + 1, new_line: 0, text: a[pref + ci] })
+                        deleted = deleted + 1
+                        ci = ci + 1
+                    } else {
+                        lines.push(SnDiffLine { kind: "add", old_line: 0, new_line: pref + cj + 1, text: b[pref + cj] })
+                        added = added + 1
+                        cj = cj + 1
+                    }
+                } else {
+                    lines.push(SnDiffLine { kind: "del", old_line: pref + ci + 1, new_line: 0, text: a[pref + ci] })
+                    deleted = deleted + 1
+                    ci = ci + 1
+                }
+            }
+            while cj < m2 {
+                lines.push(SnDiffLine { kind: "add", old_line: 0, new_line: pref + cj + 1, text: b[pref + cj] })
+                added = added + 1
+                cj = cj + 1
+            }
+        } else {
+            var li int = 0
+            while li < n2 {
+                lines.push(SnDiffLine { kind: "del", old_line: pref + li + 1, new_line: 0, text: a[pref + li] })
+                deleted = deleted + 1
+                li = li + 1
+            }
+            var lj int = 0
+            while lj < m2 {
+                lines.push(SnDiffLine { kind: "add", old_line: 0, new_line: pref + lj + 1, text: b[pref + lj] })
+                added = added + 1
+                lj = lj + 1
+            }
+        }
+    } else if n2 > 0 {
+        var di int = 0
+        while di < n2 {
+            lines.push(SnDiffLine { kind: "del", old_line: pref + di + 1, new_line: 0, text: a[pref + di] })
+            deleted = deleted + 1
+            di = di + 1
+        }
+    } else if m2 > 0 {
+        var aj int = 0
+        while aj < m2 {
+            lines.push(SnDiffLine { kind: "add", old_line: 0, new_line: pref + aj + 1, text: b[pref + aj] })
+            added = added + 1
+            aj = aj + 1
+        }
+    }
+
+    // Re-attach common suffix
+    var si int = 0
+    while si < suf {
+        var ai int = n - suf + si
+        var bi int = m - suf + si
+        lines.push(SnDiffLine { kind: "context", old_line: ai + 1, new_line: bi + 1, text: a[ai] })
+        ctx = ctx + 1
+        si = si + 1
+    }
+
+    return SnDiffResult {
+        added_lines: added,
+        deleted_lines: deleted,
+        context_lines: ctx,
+        lines: lines
+    }
+}
+
+// ===== Delta Summary Helper =====
+
+type SnDeltaCount = {
+    added: int
+    modified: int
+    deleted: int
+    unchanged: int
+}
+
+fn sn_find_entry(files List<SnFileEntry>, path str) int {
+    var i int = 0
+    while i < files.len() {
+        if files[i].path == path { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fn sn_find_ws_file(files List<SnWsFile>, path str) int {
+    var i int = 0
+    while i < files.len() {
+        if files[i].path == path { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fn sn_compute_delta_vs_ws(snap_files List<SnFileEntry>, ws_files List<SnWsFile>) SnDeltaCount {
+    var added int = 0
+    var modified int = 0
+    var deleted int = 0
+    var unchanged int = 0
+    var i int = 0
+    while i < snap_files.len() {
+        var sf SnFileEntry = snap_files[i]
+        var wi int = sn_find_ws_file(ws_files, sf.path)
+        if wi < 0 {
+            deleted = deleted + 1
+        } else if ws_files[wi].sha256 == sf.sha256 {
+            unchanged = unchanged + 1
+        } else {
+            modified = modified + 1
+        }
+        i = i + 1
+    }
+    var j int = 0
+    while j < ws_files.len() {
+        var wf SnWsFile = ws_files[j]
+        if sn_find_entry(snap_files, wf.path) < 0 {
+            added = added + 1
+        }
+        j = j + 1
+    }
+    return SnDeltaCount { added: added, modified: modified, deleted: deleted, unchanged: unchanged }
+}
+
+// ===== Endpoint 1: GET /api/snapshots_list =====
+
+pub fn snapshots_list_impl() str {
+    var st str = sn_verify_store_readonly()
+    if st == "missing" {
+        return "{\"ok\":true,\"snapshots\":[],\"corrupt_count\":0,\"corrupt_files\":[],\"storage_bytes\":0,\"blob_count\":0,\"latest_delta\":{\"added\":0,\"modified\":0,\"deleted\":0,\"unchanged\":0}}"
+    }
+    if st != "ok" {
+        return sn_err_json("unsafe-store", "快照目录包含符号链接或越界路径，已拒绝读取")
+    }
+
+    var mdir str = sn_manifests_dir()
+    var names List<str> = sn_dir_names(mdir)
+    var snaps List<SnManifest> = []
+    var corrupt_count int = 0
+    var corrupt_files List<str> = []
+
+    var i int = 0
+    while i < names.len() {
+        var fname str = names[i]
+        if fname.ends_with(".json") && !fname.starts_with(".") {
+            var stem str = fname.slice(0, fname.len() - 5)
+            var loaded SnManifestLoad = sn_load_manifest(stem)
+            if loaded.ok {
+                snaps.push(loaded.manifest)
+            } else {
+                corrupt_count = corrupt_count + 1
+                corrupt_files.push(fname)
+            }
+        }
+        i = i + 1
+    }
+
+    // Sort newest-first (created_at_ms DESC, tie-break snap_id DESC)
+    var a int = 1
+    while a < snaps.len() {
+        var cur SnManifest = snaps[a]
+        var b int = a - 1
+        while b >= 0 {
+            var prev SnManifest = snaps[b]
+            var swap bool = false
+            if prev.created_at_ms < cur.created_at_ms {
+                swap = true
+            } else if prev.created_at_ms == cur.created_at_ms && prev.snap_id < cur.snap_id {
+                swap = true
+            }
+            if swap {
+                snaps[b + 1] = prev
+                b = b - 1
+            } else {
+                break
+            }
+        }
+        snaps[b + 1] = cur
+        a = a + 1
+    }
+
+    // Deduplicated blob storage bytes & count
+    var bdir str = sn_blobs_dir()
+    var bdir_canon str = sn_slash_norm(fs.canonical(bdir))
+    var bnames List<str> = sn_dir_names(bdir)
+    var storage_bytes int = 0
+    var blob_count int = 0
+    var bi int = 0
+    while bi < bnames.len() {
+        var bn str = bnames[bi]
+        if sn_is_valid_sha256(bn) {
+            var bp str = bdir + "/" + bn
+            if File.exists(bp) && !File.is_dir(bp) {
+                var bc str = sn_slash_norm(fs.canonical(bp))
+                if bc != "" && bc == bdir_canon + "/" + bn {
+                    var sz int = util.file_size(bp)
+                    if sz >= 0 {
+                        storage_bytes = storage_bytes + sz
+                        blob_count = blob_count + 1
+                    }
+                }
+            }
+        }
+        bi = bi + 1
+    }
+
+    // Scan live workspace files once to compute live delta summaries
+    var ws_files List<SnWsFile> = sn_collect_workspace_files()
+    var latest_delta SnDeltaCount = SnDeltaCount { added: 0, modified: 0, deleted: 0, unchanged: 0 }
+
+    var snaps_json str = "["
+    var si int = 0
+    while si < snaps.len() {
+        if si > 0 { snaps_json = snaps_json + "," }
+        var sm SnManifest = snaps[si]
+        var d SnDeltaCount = sn_compute_delta_vs_ws(sm.files, ws_files)
+        if si == 0 {
+            latest_delta = d
+        }
+        snaps_json = snaps_json + "{\"snap_id\":" + sn_json_str(sm.snap_id)
+        snaps_json = snaps_json + ",\"label\":" + sn_json_str(sm.label)
+        snaps_json = snaps_json + ",\"created_at_ms\":" + sm.created_at_ms.str()
+        snaps_json = snaps_json + ",\"created_at\":" + sn_json_str(sm.created_at)
+        snaps_json = snaps_json + ",\"file_count\":" + sm.file_count.str()
+        snaps_json = snaps_json + ",\"total_bytes\":" + sm.total_bytes.str()
+        snaps_json = snaps_json + ",\"delta\":{\"added\":" + d.added.str()
+        snaps_json = snaps_json + ",\"modified\":" + d.modified.str()
+        snaps_json = snaps_json + ",\"deleted\":" + d.deleted.str()
+        snaps_json = snaps_json + ",\"unchanged\":" + d.unchanged.str() + "}}"
+        si = si + 1
+    }
+    snaps_json = snaps_json + "]"
+
+    var cf_json str = "["
+    var ci int = 0
+    while ci < corrupt_files.len() {
+        if ci > 0 { cf_json = cf_json + "," }
+        cf_json = cf_json + sn_json_str(corrupt_files[ci])
+        ci = ci + 1
+    }
+    cf_json = cf_json + "]"
+
+    var out str = "{\"ok\":true,\"snapshots\":" + snaps_json
+    out = out + ",\"corrupt_count\":" + corrupt_count.str()
+    out = out + ",\"corrupt_files\":" + cf_json
+    out = out + ",\"storage_bytes\":" + storage_bytes.str()
+    out = out + ",\"blob_count\":" + blob_count.str()
+    out = out + ",\"latest_delta\":{\"added\":" + latest_delta.added.str()
+    out = out + ",\"modified\":" + latest_delta.modified.str()
+    out = out + ",\"deleted\":" + latest_delta.deleted.str()
+    out = out + ",\"unchanged\":" + latest_delta.unchanged.str() + "}}"
+    return out
+}
+
+// ===== Endpoint 2: POST /api/snapshot_create =====
+
+pub fn snapshot_create_impl(label str) str {
+    var st str = sn_ensure_store_dirs()
+    if st != "ok" {
+        return sn_err_json("unsafe-store", "无法初始化快照目录（存在符号链接或权限不足）")
+    }
+
+    var safe_label str = sn_sanitize_label(label)
+    var ws_files List<SnWsFile> = sn_collect_workspace_files()
+    var bdir str = sn_blobs_dir()
+    var bdir_canon str = sn_slash_norm(fs.canonical(bdir))
+    var mdir str = sn_manifests_dir()
+    var mdir_canon str = sn_slash_norm(fs.canonical(mdir))
+    if bdir_canon == "" || mdir_canon == "" {
+        return sn_err_json("unsafe-store", "快照存储目录规范路径解析失败")
+    }
+
+    var now_ms int = 0
+    try { now_ms = time.now_ms() } catch (e) { now_ms = 0 }
+    var created_at str = util.local_stamp()
+    var uid_raw str = str.uuid().replace("-", "")
+    var uid8 str = uid_raw
+    if uid8.len() > 8 { uid8 = uid8.slice(0, 8) }
+    var snap_id str = "snap-" + now_ms.str() + "-" + uid8
+    if File.exists(mdir + "/" + snap_id + ".json") {
+        var uid2 str = str.uuid().replace("-", "")
+        if uid2.len() > 8 { uid2 = uid2.slice(0, 8) }
+        snap_id = "snap-" + now_ms.str() + "-" + uid2
+    }
+
+    var entries List<SnFileEntry> = []
+    var total_bytes int = 0
+    var written_blobs int = 0
+    var reused_blobs int = 0
+
+    var i int = 0
+    while i < ws_files.len() {
+        var wf SnWsFile = ws_files[i]
+        var full str = wsys.resolve_path(wf.path)
+        var vr str = fs.versioned_read(full)
+        var env List<str> = sn_split_env(vr)
+        if env[0] == "ok" {
+            var content str = env[3]
+            var sha str = sn_file_sha(full)
+            var sz int = util.file_size(full)
+            if sn_is_valid_sha256(sha) && sz >= 0 {
+                var blob_path str = bdir + "/" + sha
+                var need_write bool = true
+                if File.exists(blob_path) && !File.is_dir(blob_path) {
+                    var bc str = sn_slash_norm(fs.canonical(blob_path))
+                    if bc == bdir_canon + "/" + sha && sn_file_sha(blob_path) == sha && util.file_size(blob_path) == sz {
+                        need_write = false
+                        reused_blobs = reused_blobs + 1
+                    }
+                }
+                if need_write {
+                    var tmp_name str = sha + ".tmp." + uid8 + "." + i.str()
+                    var tmp_path str = bdir + "/" + tmp_name
+                    var wok bool = true
+                    try {
+                        File.write_text(tmp_path, content)
+                    } catch (ew) {
+                        wok = false
+                    }
+                    if !wok || !File.exists(tmp_path) {
+                        return sn_err_json("blob-write-failed", "写入快照数据块失败：" + wf.path)
+                    }
+                    var tmp_sha str = sn_file_sha(tmp_path)
+                    var tmp_sz int = util.file_size(tmp_path)
+                    if tmp_sha != sha || tmp_sz != sz {
+                        try { fs.delete(tmp_path) } catch (ed) {}
+                        return sn_err_json("blob-verify-failed", "快照数据块写入后 SHA-256 校验不匹配：" + wf.path)
+                    }
+                    try {
+                        fs.rename(tmp_path, blob_path)
+                    } catch (er) {
+                        try { File.write_text(blob_path, content) } catch (ew2) {}
+                        try { fs.delete(tmp_path) } catch (ed2) {}
+                    }
+                    if !File.exists(blob_path) || sn_file_sha(blob_path) != sha || util.file_size(blob_path) != sz {
+                        return sn_err_json("blob-verify-failed", "快照数据块落盘复核失败：" + wf.path)
+                    }
+                    written_blobs = written_blobs + 1
+                }
+                entries.push(SnFileEntry { path: wf.path, sha256: sha, bytes: sz })
+                total_bytes = total_bytes + sz
+            }
+        }
+        i = i + 1
+    }
+
+    var manifest SnManifest = SnManifest {
+        snap_id: snap_id,
+        label: safe_label,
+        created_at_ms: now_ms,
+        created_at: created_at,
+        file_count: entries.len(),
+        total_bytes: total_bytes,
+        files: entries
+    }
+    var mjson str = sn_serialize_manifest(manifest)
+    var mp_tmp str = mdir + "/" + snap_id + ".json.tmp." + uid8
+    var mp_final str = mdir + "/" + snap_id + ".json"
+    var mw_ok bool = true
+    try {
+        File.write_text(mp_tmp, mjson)
+    } catch (em) {
+        mw_ok = false
+    }
+    if !mw_ok || !File.exists(mp_tmp) {
+        return sn_err_json("manifest-write-failed", "写入快照清单失败")
+    }
+    try {
+        fs.rename(mp_tmp, mp_final)
+    } catch (erm) {
+        try { File.write_text(mp_final, mjson) } catch (em2) {}
+        try { fs.delete(mp_tmp) } catch (ed3) {}
+    }
+    var verify_m SnManifestLoad = sn_load_manifest(snap_id)
+    if !verify_m.ok {
+        return sn_err_json("manifest-verify-failed", "快照清单落盘读回校验失败")
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"snap_id\":" + sn_json_str(snap_id)
+    out = out + ",\"label\":" + sn_json_str(safe_label)
+    out = out + ",\"created_at_ms\":" + now_ms.str()
+    out = out + ",\"created_at\":" + sn_json_str(created_at)
+    out = out + ",\"file_count\":" + entries.len().str()
+    out = out + ",\"total_bytes\":" + total_bytes.str()
+    out = out + ",\"written_blobs\":" + written_blobs.str()
+    out = out + ",\"reused_blobs\":" + reused_blobs.str() + "}"
+    return out
+}
+
+// ===== Endpoint 3: POST /api/snapshot_diff =====
+
+fn sn_append_unique_sorted(xs List<str>, item str) List<str> {
+    var i int = 0
+    while i < xs.len() {
+        if xs[i] == item { return xs }
+        i = i + 1
+    }
+    xs.push(item)
+    return xs
+}
+
+fn sn_sort_strings(xs List<str>) List<str> {
+    var a int = 1
+    while a < xs.len() {
+        var cur str = xs[a]
+        var b int = a - 1
+        while b >= 0 && xs[b] > cur {
+            xs[b + 1] = xs[b]
+            b = b - 1
+        }
+        xs[b + 1] = cur
+        a = a + 1
+    }
+    return xs
+}
+
+pub fn snapshot_diff_impl(snap_id str, compare_snap_id str, file_path str) str {
+    if !sn_is_safe_snap_id(snap_id) {
+        return sn_err_json("invalid-id", "非法快照 ID")
+    }
+    var cmp_id str = compare_snap_id.trim()
+    if cmp_id != "" && !sn_is_safe_snap_id(cmp_id) {
+        return sn_err_json("invalid-compare-id", "非法对比快照 ID")
+    }
+    var norm_fp str = ""
+    if file_path.trim() != "" {
+        norm_fp = sn_validate_doc_path(file_path)
+        if norm_fp == "" {
+            return sn_err_json("invalid-path", "非法文件路径")
+        }
+    }
+
+    var st str = sn_verify_store_readonly()
+    if st == "missing" {
+        return sn_err_json("not-found", "尚未创建任何快照")
+    }
+    if st != "ok" {
+        return sn_err_json("unsafe-store", "快照目录包含符号链接或越界路径，已拒绝读取")
+    }
+
+    var base_load SnManifestLoad = sn_load_manifest(snap_id)
+    if !base_load.ok {
+        return sn_err_json(base_load.status, "无法加载指定快照清单")
+    }
+    var base_m SnManifest = base_load.manifest
+    var base_files List<SnFileEntry> = base_m.files
+
+    var target_kind str = "workspace"
+    var target_entries List<SnFileEntry> = []
+    var ws_files List<SnWsFile> = []
+
+    if cmp_id != "" {
+        target_kind = "snapshot"
+        var cmp_load SnManifestLoad = sn_load_manifest(cmp_id)
+        if !cmp_load.ok {
+            return sn_err_json(cmp_load.status, "无法加载对比快照清单")
+        }
+        target_entries = cmp_load.manifest.files
+    } else {
+        ws_files = sn_collect_workspace_files()
+        var wi int = 0
+        while wi < ws_files.len() {
+            var wf SnWsFile = ws_files[wi]
+            target_entries.push(SnFileEntry { path: wf.path, sha256: wf.sha256, bytes: wf.bytes })
+            wi = wi + 1
+        }
+    }
+
+    // Union of all paths
+    var all_paths List<str> = []
+    var bi int = 0
+    while bi < base_files.len() {
+        var bf0 SnFileEntry = base_files[bi]
+        all_paths = sn_append_unique_sorted(all_paths, bf0.path)
+        bi = bi + 1
+    }
+    var ti int = 0
+    while ti < target_entries.len() {
+        var tf0 SnFileEntry = target_entries[ti]
+        all_paths = sn_append_unique_sorted(all_paths, tf0.path)
+        ti = ti + 1
+    }
+    all_paths = sn_sort_strings(all_paths)
+
+    var added_cnt int = 0
+    var modified_cnt int = 0
+    var deleted_cnt int = 0
+    var unchanged_cnt int = 0
+
+    var files_json str = "["
+    var pi int = 0
+    var changed_stat_budget int = 80
+    while pi < all_paths.len() {
+        var p str = all_paths[pi]
+        var a_idx int = sn_find_entry(base_files, p)
+        var b_idx int = sn_find_entry(target_entries, p)
+        var fstatus str = "unchanged"
+        var old_sha str = ""
+        var new_sha str = ""
+        var old_b int = 0
+        var new_b int = 0
+        var add_l int = 0
+        var del_l int = 0
+        var f_blob_corrupt bool = false
+
+        if a_idx >= 0 {
+            var ae SnFileEntry = base_files[a_idx]
+            old_sha = ae.sha256
+            old_b = ae.bytes
+        }
+        if b_idx >= 0 {
+            var be SnFileEntry = target_entries[b_idx]
+            new_sha = be.sha256
+            new_b = be.bytes
+        }
+
+        if a_idx < 0 && b_idx >= 0 {
+            fstatus = "added"
+            added_cnt = added_cnt + 1
+            if changed_stat_budget > 0 && new_b <= 262144 {
+                changed_stat_budget = changed_stat_budget - 1
+                var ntxt str = ""
+                if target_kind == "workspace" {
+                    var vrn str = fs.versioned_read(wsys.resolve_path(p))
+                    var en List<str> = sn_split_env(vrn)
+                    if en[0] == "ok" { ntxt = en[3] }
+                } else {
+                    var brn SnBlobRead = sn_read_verified_blob(new_sha, new_b)
+                    if brn.ok { ntxt = brn.content } else { f_blob_corrupt = true }
+                }
+                if !f_blob_corrupt {
+                    add_l = sn_split_lines(ntxt).len()
+                }
+            }
+        } else if a_idx >= 0 && b_idx < 0 {
+            fstatus = "deleted"
+            deleted_cnt = deleted_cnt + 1
+            if changed_stat_budget > 0 && old_b <= 262144 {
+                changed_stat_budget = changed_stat_budget - 1
+                var bro SnBlobRead = sn_read_verified_blob(old_sha, old_b)
+                if bro.ok {
+                    del_l = sn_split_lines(bro.content).len()
+                } else {
+                    f_blob_corrupt = true
+                }
+            }
+        } else if old_sha != new_sha {
+            fstatus = "modified"
+            modified_cnt = modified_cnt + 1
+            if changed_stat_budget > 0 && old_b <= 262144 && new_b <= 262144 {
+                changed_stat_budget = changed_stat_budget - 1
+                var bro2 SnBlobRead = sn_read_verified_blob(old_sha, old_b)
+                if !bro2.ok {
+                    f_blob_corrupt = true
+                } else {
+                    var ntxt2 str = ""
+                    var tok2 bool = true
+                    if target_kind == "workspace" {
+                        var vrn2 str = fs.versioned_read(wsys.resolve_path(p))
+                        var en2 List<str> = sn_split_env(vrn2)
+                        if en2[0] == "ok" { ntxt2 = en2[3] } else { tok2 = false }
+                    } else {
+                        var brn2 SnBlobRead = sn_read_verified_blob(new_sha, new_b)
+                        if brn2.ok { ntxt2 = brn2.content } else { tok2 = false; f_blob_corrupt = true }
+                    }
+                    if tok2 {
+                        var dr_sum SnDiffResult = sn_compute_diff(bro2.content, ntxt2)
+                        add_l = dr_sum.added_lines
+                        del_l = dr_sum.deleted_lines
+                    }
+                }
+            }
+        } else {
+            fstatus = "unchanged"
+            unchanged_cnt = unchanged_cnt + 1
+        }
+
+        if pi > 0 { files_json = files_json + "," }
+        files_json = files_json + "{\"path\":" + sn_json_str(p)
+        files_json = files_json + ",\"status\":" + sn_json_str(fstatus)
+        files_json = files_json + ",\"old_sha256\":" + sn_json_str(old_sha)
+        files_json = files_json + ",\"new_sha256\":" + sn_json_str(new_sha)
+        files_json = files_json + ",\"old_bytes\":" + old_b.str()
+        files_json = files_json + ",\"new_bytes\":" + new_b.str()
+        files_json = files_json + ",\"added_lines\":" + add_l.str()
+        files_json = files_json + ",\"deleted_lines\":" + del_l.str()
+        files_json = files_json + ",\"blob_corrupt\":" + sn_bool_str(f_blob_corrupt) + "}"
+        pi = pi + 1
+    }
+    files_json = files_json + "]"
+
+    // Optional detailed line-by-line diff for `norm_fp`
+    var has_detail bool = false
+    var detail_json str = "null"
+    var top_verified bool = false
+    var top_corrupt bool = false
+    var top_lines_json str = "[]"
+
+    if norm_fp != "" {
+        has_detail = true
+        var da_idx int = sn_find_entry(base_files, norm_fp)
+        var db_idx int = sn_find_entry(target_entries, norm_fp)
+        var in_snap bool = da_idx >= 0
+        var exists_disk bool = false
+        var cur_ver str = ""
+        var d_old_sha str = ""
+        var d_new_sha str = ""
+        var d_old_b int = 0
+        var d_new_b int = 0
+        var d_status str = "unchanged"
+        var old_text str = ""
+        var new_text str = ""
+        var b_verified bool = false
+        var b_corrupt bool = false
+        var d_err str = ""
+
+        if da_idx >= 0 {
+            var dae SnFileEntry = base_files[da_idx]
+            d_old_sha = dae.sha256
+            d_old_b = dae.bytes
+            var br SnBlobRead = sn_read_verified_blob(d_old_sha, d_old_b)
+            if br.ok {
+                b_verified = true
+                b_corrupt = false
+                old_text = br.content
+            } else {
+                b_verified = false
+                b_corrupt = true
+                d_err = br.error
+            }
+        }
+
+        if target_kind == "workspace" {
+            var wi_d int = sn_find_ws_file(ws_files, norm_fp)
+            if wi_d >= 0 {
+                var wfd SnWsFile = ws_files[wi_d]
+                exists_disk = true
+                cur_ver = wfd.version
+                d_new_sha = wfd.sha256
+                d_new_b = wfd.bytes
+                var vrd str = fs.versioned_read(wsys.resolve_path(norm_fp))
+                var end List<str> = sn_split_env(vrd)
+                if end[0] == "ok" {
+                    new_text = end[3]
+                    cur_ver = end[1]
+                }
+            }
+        } else {
+            if db_idx >= 0 {
+                var dbe SnFileEntry = target_entries[db_idx]
+                d_new_sha = dbe.sha256
+                d_new_b = dbe.bytes
+                var br2 SnBlobRead = sn_read_verified_blob(d_new_sha, d_new_b)
+                if br2.ok {
+                    new_text = br2.content
+                    if !in_snap {
+                        b_verified = true
+                    }
+                } else {
+                    b_verified = false
+                    b_corrupt = true
+                    d_err = br2.error
+                }
+            }
+        }
+
+        if da_idx < 0 && db_idx >= 0 {
+            d_status = "added"
+        } else if da_idx >= 0 && db_idx < 0 {
+            d_status = "deleted"
+        } else if da_idx >= 0 && db_idx >= 0 {
+            if d_old_sha != d_new_sha { d_status = "modified" } else { d_status = "unchanged" }
+        } else {
+            d_status = "not-found"
+        }
+
+        top_verified = b_verified
+        top_corrupt = b_corrupt
+
+        var d_add_l int = 0
+        var d_del_l int = 0
+        var lines_sb str = "["
+        if !b_corrupt && d_status != "not-found" {
+            var dr SnDiffResult = sn_compute_diff(old_text, new_text)
+            d_add_l = dr.added_lines
+            d_del_l = dr.deleted_lines
+            var li int = 0
+            while li < dr.lines.len() {
+                if li > 0 { lines_sb = lines_sb + "," }
+                var dl SnDiffLine = dr.lines[li]
+                lines_sb = lines_sb + "{\"kind\":" + sn_json_str(dl.kind)
+                lines_sb = lines_sb + ",\"old_line\":" + dl.old_line.str()
+                lines_sb = lines_sb + ",\"new_line\":" + dl.new_line.str()
+                lines_sb = lines_sb + ",\"text\":" + sn_json_str(dl.text) + "}"
+                li = li + 1
+            }
+        }
+        lines_sb = lines_sb + "]"
+        top_lines_json = lines_sb
+
+        detail_json = "{\"path\":" + sn_json_str(norm_fp)
+        detail_json = detail_json + ",\"status\":" + sn_json_str(d_status)
+        detail_json = detail_json + ",\"in_snapshot\":" + sn_bool_str(in_snap)
+        detail_json = detail_json + ",\"exists_on_disk\":" + sn_bool_str(exists_disk)
+        detail_json = detail_json + ",\"current_version\":" + sn_json_str(cur_ver)
+        detail_json = detail_json + ",\"old_sha256\":" + sn_json_str(d_old_sha)
+        detail_json = detail_json + ",\"new_sha256\":" + sn_json_str(d_new_sha)
+        detail_json = detail_json + ",\"old_bytes\":" + d_old_b.str()
+        detail_json = detail_json + ",\"new_bytes\":" + d_new_b.str()
+        detail_json = detail_json + ",\"blob_verified\":" + sn_bool_str(b_verified)
+        detail_json = detail_json + ",\"blob_corrupt\":" + sn_bool_str(b_corrupt)
+        detail_json = detail_json + ",\"error\":" + sn_json_str(d_err)
+        detail_json = detail_json + ",\"added_lines\":" + d_add_l.str()
+        detail_json = detail_json + ",\"deleted_lines\":" + d_del_l.str()
+        detail_json = detail_json + ",\"lines\":" + lines_sb + "}"
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"snap_id\":" + sn_json_str(base_m.snap_id)
+    out = out + ",\"label\":" + sn_json_str(base_m.label)
+    out = out + ",\"created_at_ms\":" + base_m.created_at_ms.str()
+    out = out + ",\"created_at\":" + sn_json_str(base_m.created_at)
+    out = out + ",\"compare_snap_id\":" + sn_json_str(cmp_id)
+    out = out + ",\"target_kind\":" + sn_json_str(target_kind)
+    out = out + ",\"summary\":{\"added\":" + added_cnt.str()
+    out = out + ",\"modified\":" + modified_cnt.str()
+    out = out + ",\"deleted\":" + deleted_cnt.str()
+    out = out + ",\"unchanged\":" + unchanged_cnt.str()
+    out = out + ",\"changed\":" + (added_cnt + modified_cnt + deleted_cnt).str() + "}"
+    out = out + ",\"files\":" + files_json
+    out = out + ",\"blob_verified\":" + sn_bool_str(top_verified)
+    out = out + ",\"blob_corrupt\":" + sn_bool_str(top_corrupt)
+    if has_detail {
+        out = out + ",\"diff_lines\":" + top_lines_json
+        out = out + ",\"file_detail\":" + detail_json
+    } else {
+        out = out + ",\"diff_lines\":[],\"file_detail\":null"
+    }
+    out = out + "}"
+    return out
+}
+
+// ===== Endpoint 4: POST /api/snapshot_restore_file =====
+
+fn sn_auto_copy_path(norm_path str, short_tag str) str {
+    var parent str = sn_parent_rel(norm_path)
+    var base str = sn_basename(norm_path)
+    var fx str = sn_doc_ext(base)
+    var stem str = sn_doc_stem_of_name(base)
+    var prefix str = ""
+    if parent != "" { prefix = parent + "/" }
+    var cand str = prefix + stem + ".snap-" + short_tag + "." + fx
+    if !File.exists(wsys.resolve_path(cand)) {
+        return cand
+    }
+    var n int = 2
+    while n <= 99 {
+        var c2 str = prefix + stem + ".snap-" + short_tag + "-" + n.str() + "." + fx
+        if !File.exists(wsys.resolve_path(c2)) {
+            return c2
+        }
+        n = n + 1
+    }
+    return ""
+}
+
+pub fn snapshot_restore_file_impl(snap_id str, path str, mode str, target_path str, expected_version str) str {
+    var m str = mode.trim()
+    if m != "copy" && m != "overwrite" {
+        return sn_err_json("invalid-mode", "恢复模式必须为 copy 或 overwrite")
+    }
+    if !sn_is_safe_snap_id(snap_id) {
+        return sn_err_json("invalid-id", "非法快照 ID")
+    }
+    var norm_path str = sn_validate_doc_path(path)
+    if norm_path == "" {
+        return sn_err_json("invalid-path", "非法恢复源路径（禁止越界、点路径或不支持的后缀）")
+    }
+
+    var st str = sn_verify_store_readonly()
+    if st == "missing" {
+        return sn_err_json("not-found", "尚未创建任何快照")
+    }
+    if st != "ok" {
+        return sn_err_json("unsafe-store", "快照目录包含符号链接或越界路径，已拒绝恢复")
+    }
+
+    var loaded SnManifestLoad = sn_load_manifest(snap_id)
+    if !loaded.ok {
+        return sn_err_json(loaded.status, "快照清单缺失或已损坏")
+    }
+    var m_files List<SnFileEntry> = loaded.manifest.files
+    var idx int = sn_find_entry(m_files, norm_path)
+    if idx < 0 {
+        return sn_err_json("file-not-in-snapshot", "该文件不在指定快照中")
+    }
+    var entry SnFileEntry = m_files[idx]
+
+    // CRITICAL: Verify blob SHA-256 & byte size against manifest BEFORE any write!
+    var blob SnBlobRead = sn_read_verified_blob(entry.sha256, entry.bytes)
+    if !blob.ok {
+        return "{\"ok\":false,\"status\":\"blob-corrupt\",\"blob_verified\":false,\"blob_corrupt\":true,\"error\":" + sn_json_str(blob.error) + "}"
+    }
+    var snap_content str = blob.content
+
+    if m == "copy" {
+        var dest str = ""
+        if target_path.trim() != "" {
+            dest = sn_validate_doc_path(target_path)
+            if dest == "" {
+                return sn_err_json("invalid-target-path", "副本目标路径非法（禁止越界、点路径或不支持的后缀）")
+            }
+        } else {
+            var short_tag str = entry.sha256.slice(0, 6)
+            dest = sn_auto_copy_path(norm_path, short_tag)
+            if dest == "" {
+                return sn_err_json("exists", "无法生成不冲突的副本文件名")
+            }
+        }
+        var anc_chk str = sn_verify_ancestors_for_create(dest)
+        if anc_chk == "exists" {
+            return sn_err_json("exists", "目标副本文件已存在，拒绝覆盖：" + dest)
+        }
+        if anc_chk != "ok" {
+            return sn_err_json("out-of-scope", "目标副本路径包含符号链接或越界")
+        }
+        var mk_res str = sn_ensure_doc_parent_dirs(dest)
+        if mk_res != "ok" {
+            return sn_err_json(mk_res, "创建副本父目录失败")
+        }
+        var wraw str = write_source_versioned_impl(dest, "", snap_content, "create")
+        var wenv List<str> = sn_split_env(wraw)
+        if wenv[0] != "saved" {
+            return sn_err_json(wenv[0], "排他新建副本失败：" + wenv[2])
+        }
+        var written_sha str = sn_file_sha(wsys.resolve_path(dest))
+        if written_sha != entry.sha256 {
+            return sn_err_json("verify-failed", "副本写盘后 SHA-256 校验不匹配")
+        }
+        var out_c str = "{\"ok\":true,\"status\":\"restored-copy\",\"mode\":\"copy\""
+        out_c = out_c + ",\"snap_id\":" + sn_json_str(snap_id)
+        out_c = out_c + ",\"source_path\":" + sn_json_str(norm_path)
+        out_c = out_c + ",\"restored_path\":" + sn_json_str(dest)
+        out_c = out_c + ",\"version\":" + sn_json_str(wenv[1])
+        out_c = out_c + ",\"sha256\":" + sn_json_str(entry.sha256)
+        out_c = out_c + ",\"bytes\":" + entry.bytes.str()
+        out_c = out_c + ",\"blob_verified\":true}"
+        return out_c
+    }
+
+    // mode == "overwrite"
+    var full str = wsys.resolve_path(norm_path)
+    if File.exists(full) {
+        var ex_chk str = sn_verify_existing_doc(norm_path)
+        if ex_chk != "ok" {
+            return sn_err_json("out-of-scope", "目标路径包含符号链接或越界，已拒绝覆盖")
+        }
+        var pre_raw str = fs.versioned_read(full)
+        var pre_env List<str> = sn_split_env(pre_raw)
+        if pre_env[0] != "ok" {
+            return sn_err_json("conflict", "无法读取目标文件当前版本，已拒绝覆盖")
+        }
+        var cur_ver str = pre_env[1]
+        var exp_v str = expected_version.trim()
+        if exp_v == "" || exp_v != cur_ver {
+            var c_out str = "{\"ok\":false,\"status\":\"conflict\""
+            c_out = c_out + ",\"error\":" + sn_json_str("磁盘文件已被修改或缺少 expected_version，已拒绝覆盖")
+            c_out = c_out + ",\"current_version\":" + sn_json_str(cur_ver) + "}"
+            return c_out
+        }
+        // PLAN-044 optimistic lock replace + PLAN-055 automatic pre-overwrite history staging!
+        var wraw2 str = write_source_versioned_impl(norm_path, exp_v, snap_content, "replace")
+        var wenv2 List<str> = sn_split_env(wraw2)
+        if wenv2[0] == "saved" || wenv2[0] == "no-change" {
+            var st_label str = "restored-overwrite"
+            if wenv2[0] == "no-change" { st_label = "no-change" }
+            var out_o str = "{\"ok\":true,\"status\":" + sn_json_str(st_label) + ",\"mode\":\"overwrite\""
+            out_o = out_o + ",\"snap_id\":" + sn_json_str(snap_id)
+            out_o = out_o + ",\"source_path\":" + sn_json_str(norm_path)
+            out_o = out_o + ",\"restored_path\":" + sn_json_str(norm_path)
+            out_o = out_o + ",\"version\":" + sn_json_str(wenv2[1])
+            out_o = out_o + ",\"history_note\":" + sn_json_str(wenv2[2])
+            out_o = out_o + ",\"sha256\":" + sn_json_str(entry.sha256)
+            out_o = out_o + ",\"bytes\":" + entry.bytes.str()
+            out_o = out_o + ",\"blob_verified\":true"
+            out_o = out_o + ",\"content\":" + sn_json_str(snap_content) + "}"
+            return out_o
+        }
+        var err_o str = "{\"ok\":false,\"status\":" + sn_json_str(wenv2[0])
+        err_o = err_o + ",\"error\":" + sn_json_str(wenv2[2])
+        err_o = err_o + ",\"current_version\":" + sn_json_str(cur_ver) + "}"
+        return err_o
+    }
+
+    // Deleted file on disk -> safely ensure canonical parent dirs and recreate exclusively via PLAN-044 create
+    var anc_chk2 str = sn_verify_ancestors_for_create(norm_path)
+    if anc_chk2 != "ok" {
+        return sn_err_json("out-of-scope", "重建路径包含符号链接或越界，已拒绝恢复")
+    }
+    var mk_res2 str = sn_ensure_doc_parent_dirs(norm_path)
+    if mk_res2 != "ok" {
+        return sn_err_json(mk_res2, "创建父目录失败")
+    }
+    var wraw3 str = write_source_versioned_impl(norm_path, "", snap_content, "create")
+    var wenv3 List<str> = sn_split_env(wraw3)
+    if wenv3[0] != "saved" {
+        return sn_err_json(wenv3[0], "重建已删除文件失败：" + wenv3[2])
+    }
+    var out_r str = "{\"ok\":true,\"status\":\"restored-recreated\",\"mode\":\"overwrite\""
+    out_r = out_r + ",\"snap_id\":" + sn_json_str(snap_id)
+    out_r = out_r + ",\"source_path\":" + sn_json_str(norm_path)
+    out_r = out_r + ",\"restored_path\":" + sn_json_str(norm_path)
+    out_r = out_r + ",\"version\":" + sn_json_str(wenv3[1])
+    out_r = out_r + ",\"history_note\":\"\""
+    out_r = out_r + ",\"sha256\":" + sn_json_str(entry.sha256)
+    out_r = out_r + ",\"bytes\":" + entry.bytes.str()
+    out_r = out_r + ",\"blob_verified\":true"
+    out_r = out_r + ",\"content\":" + sn_json_str(snap_content) + "}"
+    return out_r
+}
+
+// ===== Endpoint 5: POST /api/snapshot_delete =====
+
+fn sn_str_in_list(xs List<str>, val str) bool {
+    var i int = 0
+    while i < xs.len() {
+        if xs[i] == val { return true }
+        i = i + 1
+    }
+    return false
+}
+
+pub fn snapshot_delete_impl(snap_id str) str {
+    if !sn_is_safe_snap_id(snap_id) {
+        return sn_err_json("invalid-id", "非法快照 ID")
+    }
+    var st str = sn_verify_store_readonly()
+    if st == "missing" {
+        return sn_err_json("not-found", "快照不存在")
+    }
+    if st != "ok" {
+        return sn_err_json("unsafe-store", "快照目录包含符号链接或越界路径，已拒绝删除")
+    }
+
+    var mdir str = sn_manifests_dir()
+    var mdir_canon str = sn_slash_norm(fs.canonical(mdir))
+    var mp str = mdir + "/" + snap_id + ".json"
+    if !File.exists(mp) || File.is_dir(mp) {
+        return sn_err_json("not-found", "快照不存在")
+    }
+    var mp_canon str = sn_slash_norm(fs.canonical(mp))
+    if mdir_canon == "" || mp_canon == "" || mp_canon != mdir_canon + "/" + snap_id + ".json" {
+        return sn_err_json("unsafe-store", "快照清单路径包含符号链接，已拒绝删除")
+    }
+
+    try {
+        fs.delete(mp)
+    } catch (ed) {}
+    if File.exists(mp) {
+        return sn_err_json("delete-failed", "删除快照清单失败")
+    }
+
+    // Safe GC sweep: gather all SHA-256 hashes referenced by remaining valid manifests.
+    // If any corrupt manifest remains, skip blob GC to avoid deleting potentially referenced blobs.
+    var rem_names List<str> = sn_dir_names(mdir)
+    var ref_shas List<str> = []
+    var corrupt_remaining int = 0
+    var i int = 0
+    while i < rem_names.len() {
+        var fnm str = rem_names[i]
+        if fnm.ends_with(".json") && !fnm.starts_with(".") {
+            var stem str = fnm.slice(0, fnm.len() - 5)
+            var ld SnManifestLoad = sn_load_manifest(stem)
+            if ld.ok {
+                var ld_files List<SnFileEntry> = ld.manifest.files
+                var j int = 0
+                while j < ld_files.len() {
+                    var lfe SnFileEntry = ld_files[j]
+                    var sh str = lfe.sha256
+                    if !sn_str_in_list(ref_shas, sh) {
+                        ref_shas.push(sh)
+                    }
+                    j = j + 1
+                }
+            } else {
+                corrupt_remaining = corrupt_remaining + 1
+            }
+        }
+        i = i + 1
+    }
+
+    var gc_removed int = 0
+    var gc_freed_bytes int = 0
+    var gc_skipped bool = false
+
+    if corrupt_remaining > 0 {
+        gc_skipped = true
+    } else {
+        var bdir str = sn_blobs_dir()
+        var bdir_canon str = sn_slash_norm(fs.canonical(bdir))
+        var bnames List<str> = sn_dir_names(bdir)
+        var bi int = 0
+        while bi < bnames.len() {
+            var bn str = bnames[bi]
+            if sn_is_valid_sha256(bn) && !sn_str_in_list(ref_shas, bn) {
+                var bp str = bdir + "/" + bn
+                if File.exists(bp) && !File.is_dir(bp) {
+                    var bc str = sn_slash_norm(fs.canonical(bp))
+                    if bc != "" && bc == bdir_canon + "/" + bn {
+                        var bsz int = util.file_size(bp)
+                        try { fs.delete(bp) } catch (ebd) {}
+                        if !File.exists(bp) {
+                            gc_removed = gc_removed + 1
+                            if bsz > 0 { gc_freed_bytes = gc_freed_bytes + bsz }
+                        }
+                    }
+                }
+            }
+            bi = bi + 1
+        }
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"snap_id\":" + sn_json_str(snap_id)
+    out = out + ",\"gc_removed\":" + gc_removed.str()
+    out = out + ",\"gc_freed_bytes\":" + gc_freed_bytes.str()
+    out = out + ",\"gc_skipped\":" + sn_bool_str(gc_skipped)
+    out = out + ",\"corrupt_remaining\":" + corrupt_remaining.str() + "}"
+    return out
+}

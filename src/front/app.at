@@ -23,7 +23,7 @@
 
 use editor_store: EditorStore
 use doc_format: strip_doc_ext, doc_ext_of, doc_fmt_label_of, file_label_of, doc_fmt_of
-use pkm_util: show_ribbon_of, show_left_panel_of, show_right_panel_of, left_panel_cls_of, right_panel_cls_of, editor_stage_cls_of, sidebar_tab_cls, ribbon_btn_cls, typo_lh_label_of, typo_opt_cls, cmd_catalog, cmd_fuzzy_score, cmd_filter, split_toggle_btn_cls, split_mode_cls, split_sync_cls, search_regex_cls, tab_is_pinned, split_render_key_of, ws_display_name, rename_effective_path, rename_current_title, expand_ancestors_of, tab_is_open, outline_is_collapsed, outline_toggle_collapsed, outline_indent_cls, outline_rows_build, anchor_amb_rows_build, str_to_int, env_parse, backlink_rows_of, outlink_rows_of, mentions_of, push_recent, recents_rekey, lc_recents_rekey, lc_remap_one, recents_split, recents_join, titles_rows_of
+use pkm_util: show_ribbon_of, show_left_panel_of, show_right_panel_of, left_panel_cls_of, right_panel_cls_of, editor_stage_cls_of, sidebar_tab_cls, ribbon_btn_cls, typo_lh_label_of, typo_opt_cls, cmd_catalog, cmd_fuzzy_score, cmd_filter, split_toggle_btn_cls, split_mode_cls, split_sync_cls, search_regex_cls, tab_is_pinned, split_render_key_of, ws_display_name, rename_effective_path, rename_current_title, expand_ancestors_of, tab_is_open, outline_is_collapsed, outline_toggle_collapsed, outline_indent_cls, outline_rows_build, anchor_amb_rows_build, str_to_int, env_parse, backlink_rows_of, outlink_rows_of, mentions_of, push_recent, recents_rekey, lc_recents_rekey, lc_remap_one, recents_split, recents_join, titles_rows_of, rename_impact_text, dangling_impact, tabs_impact_text, wanted_rows_of, orphan_rows_of, lc_impact_rows_of, lc_impact_desc_of, lc_impact_ok_of, trash_purge_desc_of, trash_paths_of, source_of, can_write_edit_of, rich_key_of, can_read_edit_of, preview_key_of, read_key_of, hist_format_bytes, hist_short_time, doc_find_counter_of, doc_replace_can_run_of, doc_find_toggle_cls
 use status_bar: StatusBar
 use console_panel: ConsolePanel
 use backlinks_panel: BacklinksPanel
@@ -45,6 +45,7 @@ use slides_mindmap_panel: SlidesOverlay, MindmapOverlay
 use pulse_panel: PulseOverlay
 use migrate_panel: MigrateOverlay
 use flashcards_panel: FlashcardsOverlay
+use snapshots_panel: SnapshotsOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -910,298 +911,9 @@ fn new_path_preview(title str, format str) str {
     return stem + ".ad"
 }
 
-/// 重命名影响面预览纯函数（PLAN-006 T-02）——link_pages 全页面出链扫
-/// target == stem **精确相等**（G3 同口径；与 back rewrite_links 匹配语
-/// 义一致）。返回「将改写 N 页 M 处链接」/「无入链」。**仅弹层显示用**
-/// ：真实改写在 back 单事务（rename_page），此处计数 = 预览非权威；与
-/// back 覆盖差（walk depth 4 同源 collect_ad_pages——一致）。
-fn rename_impact_text(pages List, stem str) str {
-    var n int = 0
-    var m int = 0
-    var i int = 0
-    while i < pages.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再取字段。
-        var page = pages[i]
-        var links List = page.links
-        var hit int = 0
-        var k int = 0
-        while k < links.len() {
-            var lnk = links[k]
-            var t str = lnk.target
-            if t == stem {
-                hit = hit + 1
-            }
-            k = k + 1
-        }
-        if hit > 0 {
-            n = n + 1
-            m = m + hit
-        }
-        i = i + 1
-    }
-    if n == 0 {
-        return "无入链"
-    }
-    return "将改写 " + n.str() + " 页 " + m.str() + " 处链接"
-}
+// PLAN-074: Pure impact, lifecycle, editor-gate, history & find helpers moved to src/front/pkm_util.at.
 
-/// 删除影响面预览纯函数（PLAN-007 T-03；SD-701 悬空化语义的弹层防
-/// 线）——link_pages 全页面出链扫 target == stem **精确相等**（rename_
-/// impact 同口径；入链 = 他档出链指向被删档 stem）。返回「N 处入链将
-/// 变为悬空」/「无入链」。**仅弹层显示用**：删除本身在 back 单事务
-///（delete_page）且**不改写源文**——此处计数 = 删除后果预告非权威。
-fn dangling_impact(pages List, stem str) str {
-    var m int = 0
-    var i int = 0
-    while i < pages.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再取字段。
-        var page = pages[i]
-        var links List = page.links
-        var k int = 0
-        while k < links.len() {
-            var lnk = links[k]
-            var t str = lnk.target
-            if t == stem {
-                m = m + 1
-            }
-            k = k + 1
-        }
-        i = i + 1
-    }
-    if m == 0 {
-        return "无入链"
-    }
-    return m.str() + " 处入链将变为悬空"
-}
-
-/// tab 关闭面预览纯函数（PLAN-007 T-03）——tabs 全扫 path == 目标
-///（tab 身份 = path——Open 已开即激活，同名档至多一 tab）。返回
-///「M 个标签页将关闭，未保存修改将丢弃」/「无打开标签页」。未保存
-/// 修改丢弃警示 = 关闭面语义（RemoveAt 直接弃——CloseTab 确认弹层
-/// 不涉，删除场景档已消失无处可存）。
-fn tabs_impact_text(tabs List, path str) str {    var m int = 0
-    var i int = 0
-    while i < tabs.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再取字段。
-        var t = tabs[i]
-        var tp str = t.path
-        if tp == path {
-            m = m + 1
-        }
-        i = i + 1
-    }
-    if m == 0 {
-        return "无打开标签页"
-    }
-    return m.str() + " 个标签页将关闭，未保存修改将丢弃"
-}
-
-/// 悬空目标聚合行纯函数（PLAN-008 T-03；wanted 模式数据面——rename_
-/// impact/dangling_impact 纯函数族同构第三实例）：link_pages 全页面
-/// 出链扫 exists=false → 按 target 聚合计数（行 = {target,count,label}
-/// ——label 派生期拼接 `{target}（{n}）`，双段插值 avoidance）。
-/// **PLAN-023 平面计数**（T-02——022 orphan_rows_of 平面化同构先例）：
-/// pass1 平面收全部悬空 target（flat 含重复，O(L)——不去重）；pass2
-/// 按 flat 序首现判定去重 + 同值计数一次装配（O(D×L)——原 pass2 每
-/// distinct target 全页全链重扫 O(D×P×L̄) 收口）。行序 = flat 首现序
-/// ≡ 原 first-seen 扫描序（同一 flat 序的首现）；count = 悬空链实例数
-///（原 pass2 计数同义）——行集/行序/行形状/label 公式零变化（无
-/// List 元素定址写，「未证形态」规避延续）。**纯派生零 back 增量**
-///（wanted 面语义：link_pages 已知答案上聚合——SD-801）。
-fn wanted_rows_of(pages List) List {
-    var flat List = []
-    var i int = 0
-    while i < pages.len() {
-        var page = pages[i]
-        var links List = page.links
-        var k int = 0
-        while k < links.len() {
-            var lnk = links[k]
-            var ex bool = lnk.exists
-            if !ex {
-                var t str = lnk.target
-                flat.push(t)
-            }
-            k = k + 1
-        }
-        i = i + 1
-    }
-    var out List = []
-    var f2 int = 0
-    while f2 < flat.len() {
-        var target str = flat[f2]
-        var seen bool = false
-        var j int = 0
-        while j < f2 {
-            var tj str = flat[j]
-            if tj == target {
-                seen = true
-            }
-            j = j + 1
-        }
-        if !seen {
-            var n int = 0
-            var j2 int = 0
-            while j2 < flat.len() {
-                var t3 str = flat[j2]
-                if t3 == target {
-                    n = n + 1
-                }
-                j2 = j2 + 1
-            }
-            out.push({ target: target, count: n, label: target + "（" + n.str() + "）" })
-        }
-        f2 = f2 + 1
-    }
-    return out
-}
-
-/// 孤页行集（PLAN-020 T-01；SD-2001 孤页半——find 第五模式 orphans
-/// 数据面；wanted_rows_of 聚合族同构第四实例）：link_pages 双零判定的
-/// 完全孤岛页——出度 = 自身 links.len()（**悬空链接计入出链度**：有链
-/// 即非孤，SD-2001 定文）；入度 = 他档出链扫 target_path 精确命中计数
-///（**resolved 面**：悬空 target_path="" 不计入[卫语句——backlink_
-/// rows_of 同族]；自链接排除 j != i——SD-302 同语义：自链计入出链不
-/// 计入反链）。双零 → 行 {path}（pages 原序 = walk 序）。**PLAN-022
-/// 单趟化**（SD-2201——原无条件 O(P²×L̄) 全扫收口）：平面预收一趟全页
-/// resolved target_path（O(L)，tp != "" 卫原样——悬空不入表）+ 守卫
-/// 前置仅零出链候选页对平面表计 ind（O(C×L)）；自链排除等价 =
-/// outd==0 ⇒ 自身 links.len()==0 ⇒ 平面表零自贡献（原 j != i 卫的守
-/// 卫前置副产品）。**纯派生零
-/// back 增量**（孤页清单 = 图谱门控的清单替代——知识健康第二切面）。
-/// ⚠ D-20②：元素先拷局部再取字段；⚠ D-30①：参数名 pages 避开模型名
-///（link_pages——vue codegen 阴影面）。
-fn orphan_rows_of(pages List) List {
-    // 平面预收：一趟收集全部 resolved target_path（O(L)）。
-    var tps List = []
-    var j int = 0
-    while j < pages.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再取字段。
-        var other = pages[j]
-        var olinks List = other.links
-        var k int = 0
-        while k < olinks.len() {
-            var lnk = olinks[k]
-            var tp str = lnk.target_path
-            if tp != "" {
-                tps.push(tp)
-            }
-            k = k + 1
-        }
-        j = j + 1
-    }
-    var out List = []
-    var i int = 0
-    while i < pages.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再取字段。
-        var page = pages[i]
-        var ppath str = page.path
-        var links List = page.links
-        var outd int = links.len()
-        // 守卫前置：仅零出链候选页扫平面表计入度（C×L）。
-        if outd == 0 {
-            var ind int = 0
-            var m int = 0
-            while m < tps.len() {
-                var tp2 str = tps[m]
-                if tp2 == ppath {
-                    ind = ind + 1
-                }
-                m = m + 1
-            }
-            if ind == 0 {
-                out.push({ path: ppath })
-            }
-        }
-        i = i + 1
-    }
-    return out
-}
-
-// 影响面记录（lc_impact_b 行集："S|status|reason"、"M|old|new"、
-// "D|old|trash"、"E|file|start|end|old|new"、"P|problem"）→ 展示行
-// （label 预拼供视图直读；未知行型原样显示）。
-fn lc_impact_rows_of(text str) List {
-    var out List = []
-    if text == "" {
-        return out
-    }
-    var lines = text.split("\n")
-    var i int = 0
-    while i < lines.len() {
-        var ln str = lines[i]
-        if ln != "" {
-            var f = ln.split("|")
-            var k str = f[0]
-            if k == "S" {
-                if f.len() >= 3 {
-                    var st str = f[1]
-                    var rs str = f[2]
-                    if st == "ok" {
-                        out.push({ label: "方案可行" })
-                    } else {
-                        out.push({ label: "方案被拒绝：" + rs })
-                    }
-                }
-            } else {
-                if k == "M" {
-                    var o1 str = f[1]
-                    var n1 str = f[2]
-                    out.push({ label: "移动：" + o1 + " → " + n1 })
-                } else {
-                    if k == "D" {
-                        var o2 str = f[1]
-                        out.push({ label: "移入回收站：" + o2 })
-                    } else {
-                        if k == "E" {
-                            var fl str = f[1]
-                            var o3 str = f[4]
-                            var n3 str = f[5]
-                            out.push({ label: "改写链接：" + fl + "「" + o3 + "」→「" + n3 + "」" })
-                        } else {
-                            out.push({ label: "问题：" + ln })
-                        }
-                    }
-                }
-            }
-        }
-        i = i + 1
-    }
-    return out
-}
-
-/// 影响面预览弹层摘要与可确认位（PLAN-047 T-02；模块纯函数——computed
-/// 委托，trash_purge_desc_of 同族形态）。
-/// 摘要：操作类型 + 条目数；预览后文件有变化时前置提示。
-fn lc_impact_desc_of(text str, kind str, changed bool) str {
-    var cnt int = lc_impact_rows_of(text).len()
-    var head str = "将执行 " + kind + "（影响 " + cnt.str() + " 项）"
-    if changed {
-        head = "文件在预览之后有变化——以下是重新分析的影响面。" + head
-    }
-    return head
-}
-
-/// 预览可确认（方案行 S|ok）；拒绝态只可取消。
-fn lc_impact_ok_of(text str) bool {
-    return text.starts_with("S|ok")
-}
-
-/// 清空回收站强确认文案（PLAN-016 T-02；M 本地派生——trash_rows 现算
-/// 长度。⚠ 模块纯函数形态（computed 委托——deldir_files_preview 同族；
-/// T-02 实勘：computed 表达式内联 `+` 串接不发射——vm 快照描述节点缺
-/// 失，单函数调用为在册唯一形态）。
-fn trash_purge_desc_of(rows List) str {
-    return "将永久删除回收站内全部 " + rows.len().str() + " 项"
-}
-
-/// 移动目录弹层·目标同名预览行（PLAN-019 T-02；SD-1901 front 半——
-/// G1 预览行）：源目录名（trim 后末段）+ 目标父目录（trim）→ 目标同名
-/// 目录判定（dirs_of 本地派生零 fetch——D-28② 规避在册形态；仅显示，
-/// 权威在 back 单事务合并）。命中 = 提示行文本（checkbox 语义引导）；
-/// 未命中/源空 = ""（行恒渲染空文本——deldir 预览行同款）。⚠ D-30①：
-/// 参数名避开模型字段名（ft_nodes/movedir_src/movedir_dst——vue codegen
-/// 阴影面）；D-33②：computed 单函数调用形态。
+/// 移动目录弹层·目标同名预览行（PLAN-019 T-02；依赖本地 dir_trim/dirs_of）。
 fn movedir_preview_text(nodes List, src str, dst str) str {
     var s str = dir_trim(src)
     if s == "" {
@@ -1217,7 +929,6 @@ fn movedir_preview_text(nodes List, src str, dst str) str {
     var ds List = dirs_of(nodes)
     var i int = 0
     while i < ds.len() {
-        // ⚠ D-20②：列表元素先拷局部变量再比较。
         var d str = ds[i]
         if d == target {
             return "目标已有同名目录：" + target + "（可用「合并移动」并入）"
@@ -1227,127 +938,20 @@ fn movedir_preview_text(nodes List, src str, dst str) str {
     return ""
 }
 
-
-/// 回收站条目路径抽取（PLAN-019 T-02；恢复全部循环的元素安全通道——
-/// handler 内模型 List 直索引未证，call-arg 形过桥[.ft_nodes →
-/// paths_under 同款已证形态]；D-20② 元素先拷局部变量再取字段）。
-fn trash_paths_of(rows List) List {
-    var out List = []
-    var i int = 0
-    while i < rows.len() {
-        var r = rows[i]
-        out.push(r.path)
-        i = i + 1
-    }
-    return out
-}
-
-/// 移动目录弹层·目标同名 bool（PLAN-019 T-03；movedir_preview_text 同源
-/// 判定——bool computed 判别面：vm 弹层 content 流条件节点实勘载体）。
 fn dir_conflict_of(nodes List, src str, dst str) bool {
     return movedir_preview_text(nodes, src, dst) != ""
 }
 
-/// PLAN-043：源码控件值 = 完整原文，逐字节直通（computed 单函数调用形态）。
-fn source_of(body str) str {
-    return body
-}
-
-/// PLAN-048 / PLAN-052：编辑写命令（撤销/重做）启用门——必须有打开页、处于源码或受限保真富文本态且非只读。
-fn can_write_edit_of(tab_count int, src_show bool, rich_mode bool, active_ro str) bool {
-    if tab_count <= 0 {
-        return false
-    }
-    if !src_show && !rich_mode {
-        return false
-    }
-    return active_ro == ""
-}
-
-/// PLAN-052：富文本受限保真模式实例键（按 key+uid 绑定，切页/重载换实例，同页编辑不重挂载）。
-fn rich_key_of(key str, uid int) str {
-    return key + "#rich-" + uid.str()
-}
-
-/// PLAN-048：编辑读命令（复制/全选）启用门——必须有打开页且处于源码态（只读源码仍允许复制与全选）。
-fn can_read_edit_of(tab_count int, src_show bool, read_mode bool, preview bool) bool {
-    if tab_count <= 0 {
-        return false
-    }
-    return src_show || read_mode || preview
-}
-
-/// PLAN-043：预览实例身份。
-fn preview_key_of(key str, rev int) str {
-    return key + "#" + rev.str()
-}
-
-/// PLAN-053：阅读模式实例身份（与 preview_key 区分，避免 Vue 同 key 警告）。
-fn read_key_of(key str, rev int) str {
-    return "read:" + key + "#" + rev.str()
-}
-
-/// PLAN-055：字节数人类可读格式化（B / KiB / MiB）。
-fn hist_format_bytes(b int) str {
-    if b < 1024 {
-        return b.str() + " B"
-    }
-    if b < 1048576 {
-        var kb10 int = (b * 10) / 1024
-        var whole int = kb10 / 10
-        var frac int = kb10 - whole * 10
-        return whole.str() + "." + frac.str() + " KiB"
-    }
-    var mb10 int = (b * 10) / 1048576
-    var mwhole int = mb10 / 10
-    var mfrac int = mb10 - mwhole * 10
-    return mwhole.str() + "." + mfrac.str() + " MiB"
-}
-
-/// PLAN-055：时间戳短显示（YYYY-MM-DDTHH:MM:SS -> HH:MM）。
-fn hist_short_time(at str) str {
-    if at.len() >= 16 {
-        return at.substr(11, 5)
-    }
-    if at == "" {
-        return "--:--"
-    }
-    return at
-}
-
-/// PLAN-055：历史列表单行标题（v{seq} · HH:MM · size）。
+// Template-bound history row & line-number helpers stay local for Vue SFC template scope.
 fn hist_row_label(seq int, at str, slen int) str {
     return "v" + seq.str() + " · " + hist_short_time(at) + " · " + hist_format_bytes(slen)
 }
 
-/// PLAN-055：差异行号文本（0 表示该侧无对应行）。
 fn hist_ln_text(n int) str {
     if n <= 0 {
         return ""
     }
     return n.str()
-}
-
-/// PLAN-049：文内查找计数文本（如 "2 / 7" 或 "0 / 0"）。
-fn doc_find_counter_of(cur int, total int) str {
-    return cur.str() + " / " + total.str()
-}
-
-/// PLAN-049：文内替换与全部替换按钮启用门（空查询/零命中/只读/预览均禁用）。
-fn doc_replace_can_run_of(tab_count int, src_show bool, preview bool, active_ro str, q str, total int) bool {
-    if tab_count <= 0 { return false }
-    if !src_show || preview { return false }
-    if active_ro != "" { return false }
-    if q == "" { return false }
-    return total > 0
-}
-
-/// PLAN-049：查找选项按钮样式（Aa / 选区激活态高亮）。
-fn doc_find_toggle_cls(active bool) str {
-    if active {
-        return "h-6 px-1.5 text-[11px] rounded bg-primary text-primary-foreground shrink-0"
-    }
-    return "h-6 px-1.5 text-[11px] rounded text-muted-foreground hover:bg-muted shrink-0"
 }
 
 // PLAN-053 outline & anchor row builders modularized in src/front/pkm_util.at.
@@ -1456,6 +1060,8 @@ widget App {
         ActMigrateToggle, ActMigrateOpen, ActMigrateClose, ActMigrateRefreshWs, ActMigrateOpenDoc(str),
         // PLAN-073：AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎。
         ActFlashcardsToggle, ActFlashcardsOpen, ActFlashcardsClose, ActFlashcardsOpenDoc(str),
+        // PLAN-074：AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴。
+        ActSnapshotsToggle, ActSnapshotsOpen, ActSnapshotsClose, ActSnapshotsRefreshWs, ActSnapshotsOpenDoc(str),
     }
 
     model {
@@ -1834,6 +1440,7 @@ widget App {
         ribbon_pulse_cls => ribbon_btn_cls("jade-ribbon-pulse", .store.pulse_open)
         ribbon_migrate_cls => ribbon_btn_cls("jade-ribbon-migrate", .store.migrate_open)
         ribbon_flashcards_cls => ribbon_btn_cls("jade-ribbon-flashcards", .store.flashcards_open)
+        ribbon_snapshots_cls => ribbon_btn_cls("jade-ribbon-snapshots", .store.snapshots_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -1953,6 +1560,8 @@ widget App {
                 checked_if: ".store.pulse_open")
         action (id: "view.flashcards", handler: .ActFlashcardsToggle, title: "间隔重复闪卡复习", icon: "zap", shortcut: "Ctrl+Shift+R",
                 checked_if: ".store.flashcards_open")
+        action (id: "view.snapshots", handler: .ActSnapshotsToggle, title: "知识库安全快照 (AutoSnap)", icon: "camera", shortcut: "Ctrl+Shift+Y",
+                checked_if: ".store.snapshots_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -2096,6 +1705,7 @@ widget App {
                             menubar-checkbox-item (title: "文档思维导图", icon: "git-branch", checked: .store.mindmap_open) { onclick: .ActMindmapToggle }
                             menubar-checkbox-item (title: "写作热力图与知识仪表盘", icon: "flame", checked: .store.pulse_open, shortcut: "Ctrl+Shift+U") { onclick: .ActPulseToggle }
                             menubar-checkbox-item (title: "间隔重复闪卡复习", icon: "zap", checked: .store.flashcards_open, shortcut: "Ctrl+Shift+R") { onclick: .ActFlashcardsToggle }
+                            menubar-checkbox-item (title: "知识库安全快照 (AutoSnap)", icon: "camera", checked: .store.snapshots_open, shortcut: "Ctrl+Shift+Y") { onclick: .ActSnapshotsToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2259,6 +1869,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_flashcards_cls) {
                             icon (name: "zap", style: "h-4 w-4") {}
                             onclick: .ActFlashcardsToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_snapshots_cls) {
+                            icon (name: "camera", style: "h-4 w-4") {}
+                            onclick: .ActSnapshotsToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -3305,6 +2919,8 @@ widget App {
                     MigrateOverlay {}
                     // —— PLAN-073 AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习工作台（零原文污染）——
                     FlashcardsOverlay {}
+                    // —— PLAN-074 AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴 ——
+                    SnapshotsOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -9008,6 +8624,7 @@ widget App {
                 "view.pulse" -> { .ActPulseOpen() }
                 "file.migrate" -> { .ActMigrateOpen() }
                 "view.flashcards" -> { .ActFlashcardsOpen() }
+                "view.snapshots" -> { .ActSnapshotsOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9592,5 +9209,11 @@ widget App {
         .ActFlashcardsOpen -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.FlashcardsOpen() }
         .ActFlashcardsClose -> { store.FlashcardsClose() }
         .ActFlashcardsOpenDoc(path str) -> { if path != "" { store.FlashcardsClose(); .OpenLink(path) } }
+        // ---- PLAN-074: AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴 ----
+        .ActSnapshotsToggle -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.SnapshotsToggle() }
+        .ActSnapshotsOpen -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.SnapshotsOpen() }
+        .ActSnapshotsClose -> { store.SnapshotsClose() }
+        .ActSnapshotsRefreshWs -> { .TreeRefresh(); .LinksRefreshOf(.store.active_path); .NamesRefresh() }
+        .ActSnapshotsOpenDoc(path str) -> { if path != "" { store.SnapshotsClose(); .OpenLink(path) } }
     }
 }
