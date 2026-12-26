@@ -628,7 +628,8 @@ fn ct_join_authors(authors List<str>) str {
 // ===== BibTeX Field Value Cleaner =====
 
 /// Cleans a BibTeX value: removes unescaped grouping braces `{Auto{Jade}}` -> `AutoJade`,
-/// unescapes `\{`, `\}`, `\"`, `\%`, `\&`, `\_`, and collapses multi-line whitespace.
+/// unescapes `\{`, `\}`, `\"`, `\\`, `\%`, `\&`, `\_`, `\$`, `\#`, preserves `\` + multibyte UTF-8
+/// scalars intact (using `cw`), and collapses multi-line whitespace.
 fn ct_clean_bib_value(raw str) str {
     var n int = blen(raw)
     var i int = 0
@@ -638,16 +639,23 @@ fn ct_clean_bib_value(raw str) str {
         if w <= 0 { w = 1 }
         var ch str = raw.sub(i, i + w)
         if ch == "\\" && i + 1 < n {
-            var nxt str = raw.sub(i + 1, i + 2)
-            if nxt == "{" || nxt == "}" || nxt == "\"" || nxt == "%" || nxt == "&" || nxt == "_" || nxt == "$" || nxt == "#" {
-                out = out + nxt
-                i = i + 2
-            } else if nxt == "~" {
-                out = out + " "
-                i = i + 2
+            var nw int = cw(raw, i + 1)
+            if nw <= 0 { nw = 1 }
+            if nw == 1 {
+                var nxt str = raw.sub(i + 1, i + 2)
+                if nxt == "{" || nxt == "}" || nxt == "\"" || nxt == "\\" || nxt == "%" || nxt == "&" || nxt == "_" || nxt == "$" || nxt == "#" {
+                    out = out + nxt
+                    i = i + 2
+                } else if nxt == "~" {
+                    out = out + " "
+                    i = i + 2
+                } else {
+                    out = out + ch
+                    i = i + 1
+                }
             } else {
-                out = out + ch
-                i = i + 1
+                out = out + raw.sub(i, i + 1 + nw)
+                i = i + 1 + nw
             }
         } else if ch == "{" || ch == "}" {
             i = i + 1
@@ -659,8 +667,30 @@ fn ct_clean_bib_value(raw str) str {
     return ct_collapse_ws(out)
 }
 
+/// Doubles any trailing run of backslashes so `{value}` can never end with an odd
+/// backslash that would escape the closing `}` in BibTeX, while roundtripping cleanly
+/// through `ct_clean_bib_value` (`\\` -> `\`).
+fn ct_guard_trailing_backslashes(s str) str {
+    var bl int = blen(s)
+    var trail int = 0
+    while trail < bl && s.sub(bl - 1 - trail, bl - trail) == "\\" {
+        trail = trail + 1
+    }
+    if trail == 0 {
+        return s
+    }
+    var out str = s
+    var k int = 0
+    while k < trail {
+        out = out + "\\"
+        k = k + 1
+    }
+    return out
+}
+
 /// Sanitizes user-supplied field values before writing into `.bib`:
-/// strips control chars and neutralizes unbalanced `{` / `}` braces.
+/// strips control chars, neutralizes unbalanced `{` / `}` braces without splitting multibyte UTF-8
+/// characters after `\`, and guards trailing backslash runs so closing `}` is never escaped.
 fn ct_sanitize_bib_field(raw str) str {
     var cleaned str = ""
     var n int = raw.len()
@@ -675,7 +705,7 @@ fn ct_sanitize_bib_field(raw str) str {
         i = i + 1
     }
     var trimmed str = ct_collapse_ws(cleaned)
-    // Pass 1: check brace balance
+    // Pass 1: check brace balance (stepping full UTF-8 scalar width after '\')
     var bl int = blen(trimmed)
     var depth int = 0
     var balanced bool = true
@@ -685,7 +715,9 @@ fn ct_sanitize_bib_field(raw str) str {
         if w <= 0 { w = 1 }
         var ch str = trimmed.sub(p, p + w)
         if ch == "\\" && p + 1 < bl {
-            p = p + 2
+            var nw int = cw(trimmed, p + 1)
+            if nw <= 0 { nw = 1 }
+            p = p + 1 + nw
         } else if ch == "{" {
             depth = depth + 1
             p = p + 1
@@ -702,9 +734,10 @@ fn ct_sanitize_bib_field(raw str) str {
     }
     if depth != 0 { balanced = false }
     if balanced {
-        return trimmed
+        return ct_guard_trailing_backslashes(trimmed)
     }
     // Pass 2: escape all unescaped braces so the BibTeX entry stays 100% syntactically valid
+    // while preserving `\` + multibyte UTF-8 scalars completely intact.
     var safe str = ""
     p = 0
     while p < bl {
@@ -712,8 +745,10 @@ fn ct_sanitize_bib_field(raw str) str {
         if w2 <= 0 { w2 = 1 }
         var ch2 str = trimmed.sub(p, p + w2)
         if ch2 == "\\" && p + 1 < bl {
-            safe = safe + trimmed.sub(p, p + 2)
-            p = p + 2
+            var nw2 int = cw(trimmed, p + 1)
+            if nw2 <= 0 { nw2 = 1 }
+            safe = safe + trimmed.sub(p, p + 1 + nw2)
+            p = p + 1 + nw2
         } else if ch2 == "{" || ch2 == "}" {
             safe = safe + "\\" + ch2
             p = p + 1
@@ -722,7 +757,7 @@ fn ct_sanitize_bib_field(raw str) str {
             p = p + w2
         }
     }
-    return safe
+    return ct_guard_trailing_backslashes(safe)
 }
 
 // ===== BibTeX Parser =====

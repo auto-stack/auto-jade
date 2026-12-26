@@ -63,9 +63,9 @@ touched_goals:
 - `075-v02-autocite-workbench-vue`：无头 Chromium 验证 `Ctrl+Shift+Q` / Ribbon / 命令面板打开与互斥、开启即离焦 `.cm-content`、全库书目搜索与 `已引用/未引用` 筛选、GB/T 7714 / APA / IEEE 实时切换渲染、点击 `插入 [@citekey]` 后单步 `Ctrl+Z` 完整撤销、新增 BibTeX 条目并即时刷新、创建文献笔记、切换「本文参考文献」模式实时读取未保存内存脏稿（零写盘）并检测缺失引用、反链精确跳行、XSS 恶意标题/作者严格转义、`Escape` 归还焦点及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/citations.at` + `src/back/api.at`（BibTeX/CSL-JSON/文献笔记联合解析、正文引文反链扫描、`.bib` 版本化无损追加与文献笔记排他新建）。（因终审 `F-01`/`F-02` 重开定向修复）
+- [x] T-01（work · V-01/AC-01）实现 `src/back/citations.at` + `src/back/api.at`（BibTeX/CSL-JSON/文献笔记联合解析、正文引文反链扫描、`.bib` 版本化无损追加与文献笔记排他新建）。（已于 Round 2 完成 `F-01`/`F-02` 定向修复）
 - [x] T-02（work · V-02/AC-02）实现 `src/front/citations_panel.at` + `scripts/autocite-client.ts`（双模学术工作台、GB/T 7714 / APA / IEEE 引擎、`[@` 补全与预览悬停卡、焦点隔离与互斥）。
-- [ ] T-03（work）补齐 `tests/default-editor/075/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 075` 连续 2 轮全绿及 `--plan 073`/`074` 零回归。（待补充 `F-01`/`F-02` 回归断言并复跑）
+- [x] T-03（work）补齐 `tests/default-editor/075/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 075` 连续 2 轮全绿及 `--plan 073`/`074` 零回归。（已补齐 `F-01`/`F-02` 回归断言并连续 2 轮全绿）
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-075-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-075`。
 
@@ -73,3 +73,4 @@ touched_goals:
 - 2026-12-26 · `stage: new` · PLAN-075 r1 · `outcome: pass` · `next: work`。
 - 2026-12-26 · `stage: work` · PLAN-075 r1 · T-01..T-03 全部交付：`src/back/citations.at` + `src/back/api.at`、`src/front/citations_panel.at` + `scripts/autocite-client.ts` + `src/front/{editor_store,pkm_util,app}.at` + `scripts/regen-vue.mjs`、`tests/default-editor/075/`、`docs/specs/editor-host-capabilities.md` §1.30、`docs/specs/editor-safety.md` §21 及明暗双主题视觉截图验收（`plan-artifacts/plan-075/v01-autocite-{dark,light}.png`）；`--plan 075` 连续 2 轮全绿（`075-v01` 69/69、`075-v02` 35/35，均 `wallMs <= 10000 ms`），`--plan 074` 与 `--plan 073` 零回归 · `next: review`。
 - 2026-12-26 · `stage: review` · PLAN-075 r1 · `reviewed_commit: 8c74ff2` · `outcome: needs_fix` · 独立终审发现 2 条可复现后端阻断缺陷（`F-01`：`ct_sanitize_bib_field` 未中和尾部奇数个 `\` 导致 `citation_add_bib` 写入 `{...\}` 破坏 `.bib` 并丢失条目；`F-02`：`ct_sanitize_bib_field` 与 `ct_clean_bib_value` 在 `\` 后硬编码 `+2` 字节切片导致多字节 UTF-8 中文字符被静默删毁）；前端对抗探针 22/22 PASS、15 浮层双向互斥 15/15、视觉双主题通过、`--plan 075` 2 轮全绿及 `074`/`073` 零回归；重开 T-01/T-03，详见 [PLAN-075-review.md](../reviews/PLAN-075-review.md) · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-075 r1 (Round 2 fix) · 定向闭环 `F-01` 与 `F-02`：① `src/back/citations.at` 新增 `ct_guard_trailing_backslashes` 并将 `\\` 纳入 `ct_clean_bib_value` 反转义，确保字段末尾 1/2/3+ 个连续反斜杠均不转义闭合 `}` 且零告警精确往返；② `ct_sanitize_bib_field`（Pass 1/2）与 `ct_clean_bib_value` 在 `\` 后全面改用 UTF-8 标量宽度 `cw(s, pos + 1)` 步进与切片（全文件反斜杠循环审计零残留）；③ `tests/default-editor/075/v01-citations-backend.test.mjs` 新增 `F-01`（尾部 1/2/3 个反斜杠）与 `F-02`（`测试\中文 {未闭合` / `\中文` / `李\明` / `王\芳`）回归断言（82/82）；重编后端并复跑 `--plan 075` 连续 2 轮全绿（Run 1: `578 ms` / `6025 ms`，Run 2: `598 ms` / `5959 ms`，均 `<= 10000 ms`）· `next: review`。

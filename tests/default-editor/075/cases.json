@@ -11,7 +11,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/075/v01-citations-backend.test.mjs"],
-      "expected_assertions": 69,
+      "expected_assertions": 82,
       "result_file": "tests/default-editor/075/.results/075-v01-citations-backend.json"
     },
     {

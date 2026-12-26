@@ -362,6 +362,77 @@ try {
     'references.bib has ZERO parse warnings after append',
   )
 
+  // === 2b. Regression tests for F-01 (trailing 1, 2, 3 backslashes) and F-02 (\ + multibyte UTF-8) ===
+  let curRefsVer = appOk.version
+  const f01Cases = [
+    { key: 'trailbs1_2026', title: 'Title Ends With Backslash\\' },
+    { key: 'trailbs2_2026', title: 'Title Ends With Two\\\\' },
+    { key: 'trailbs3_2026', title: 'Title Ends With Three\\\\\\' },
+  ]
+  for (const tc of f01Cases) {
+    const res = await postJson(base, '/api/citation_add_bib', {
+      citekey: tc.key,
+      entry_type: 'misc',
+      title: tc.title,
+      author: 'Bob',
+      year: '2026',
+      venue: '',
+      doi: '',
+      url: '',
+      bib_path: 'references.bib',
+      expected_version: curRefsVer,
+    })
+    r.eq(res.ok, true, `F-01: citation_add_bib accepts ${tc.key}`)
+    curRefsVer = res.version
+  }
+
+  // F-02: backslash followed by multibyte UTF-8 CJK characters (both unbalanced Pass 2 & balanced Pass 1)
+  const f02Unbal = await postJson(base, '/api/citation_add_bib', {
+    citekey: 'cjkbs_unbal_2026',
+    entry_type: 'misc',
+    title: '测试\\中文 {未闭合',
+    author: '李\\明',
+    year: '2026',
+    venue: '',
+    doi: '',
+    url: '',
+    bib_path: 'references.bib',
+    expected_version: curRefsVer,
+  })
+  r.eq(f02Unbal.ok, true, 'F-02: citation_add_bib accepts "测试\\中文 {未闭合"')
+  curRefsVer = f02Unbal.version
+
+  const f02Bal = await postJson(base, '/api/citation_add_bib', {
+    citekey: 'cjkbs_bal_2026',
+    entry_type: 'misc',
+    title: '\\中文',
+    author: '王\\芳',
+    year: '2026',
+    venue: '',
+    doi: '',
+    url: '',
+    bib_path: 'references.bib',
+    expected_version: curRefsVer,
+  })
+  r.eq(f02Bal.ok, true, 'F-02: citation_add_bib accepts "\\中文"')
+
+  const idxAfterFixes = await getJson(base, '/api/citations_index')
+  r.check(
+    !(idxAfterFixes.parse_warnings || []).some((w) => w.file === 'references.bib'),
+    'F-01/F-02: references.bib has ZERO parse warnings after trailing backslashes & CJK backslash entries',
+  )
+  const byKeyAfter = new Map((idxAfterFixes.entries || []).map((e) => [e.citekey, e]))
+  for (const tc of f01Cases) {
+    const ent = byKeyAfter.get(tc.key)
+    r.eq(ent?.title, tc.title, `F-01: ${tc.key} roundtrips exact title with zero corruption`)
+  }
+  const entF02Unbal = byKeyAfter.get('cjkbs_unbal_2026')
+  r.eq(entF02Unbal?.title, '测试\\中文 {未闭合', 'F-02: "测试\\中文 {未闭合" roundtrips preserving 中 intact')
+  r.eq(entF02Unbal?.author, '李\\明', 'F-02: author "李\\明" roundtrips preserving 明 intact')
+  const entF02Bal = byKeyAfter.get('cjkbs_bal_2026')
+  r.eq(entF02Bal?.title, '\\中文', 'F-02: "\\中文" roundtrips preserving 中 intact')
+  r.eq(entF02Bal?.author, '王\\芳', 'F-02: author "王\\芳" roundtrips preserving 芳 intact')
+
   // Exclusive creation of missing target .bib file
   const crBib = await postJson(base, '/api/citation_add_bib', {
     citekey: 'turing1950mind',
