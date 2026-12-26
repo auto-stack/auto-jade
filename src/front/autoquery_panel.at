@@ -1,0 +1,25 @@
+// autoquery_panel.at — PLAN-076 AutoQuery No-Code Visual Query Builder Overlay
+// (.jade-query-overlay -> .jade-query-host).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape closes cleanly
+// and returns focus to .cm-content. Driven by scripts/autoquery-client.ts.
+
+use editor_store: EditorStore
+
+widget AutoQueryOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.autoquery_open {
+            div (style: "jade-query-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-query-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.AutoQueryClose() }
+    }
+}

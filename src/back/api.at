@@ -43,6 +43,7 @@ use migrate: migrate_preview_impl, migrate_import_impl, export_static_site_impl,
 use flashcards: flashcards_query_impl, flashcard_review_impl, flashcard_reset_impl
 use snapshots: snapshots_list_impl, snapshot_create_impl, snapshot_diff_impl, snapshot_restore_file_impl, snapshot_delete_impl
 use citations: citations_index_impl, citation_add_bib_impl, citation_create_note_impl
+use autoquery: autoquery_eval_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
@@ -1164,6 +1165,16 @@ pub fn citation_add_bib(citekey str, entry_type str, title str, author str, year
 #[api(method = "POST", path = "/api/citation_create_note")]
 pub fn citation_create_note(citekey str, folder str) str {
     return citation_create_note_impl(citekey, folder)
+}
+
+// ---- AutoQuery 文档内嵌实时动态查询块与无代码查询构建器契约（PLAN-076；实现 src/back/autoquery.at） ----
+
+/// 纯只读求值声明式 ```autoquery 查询块 DSL 或结构化 JSON 查询（支持 table/list/tasks/metrics 视图投影、
+/// from/where/fields/sort/limit 过滤排序与数值字段 sum/avg/min/max 聚合，严禁目录穿越，100% 零写盘）。
+/// POST /api/autoquery_eval
+#[api(method = "POST", path = "/api/autoquery_eval")]
+pub fn autoquery_eval(query_text str, view_type str, from str, where_expr str, fields str, sort str, limit int, metric_field str, group_by str) str {
+    return autoquery_eval_impl(query_text, view_type, from, where_expr, fields, sort, limit, metric_field, group_by)
 }
 
 // ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────

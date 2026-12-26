@@ -986,6 +986,9 @@ store EditorStore {
         // —— PLAN-075: AutoCite 本地学术书目库与参考文献工作台 ——
         var citations_open bool = false
         var citations_refresh_seq int = 0
+        // —— PLAN-076: AutoQuery 文档内嵌实时动态查询块与无代码查询构建器 ——
+        var autoquery_open bool = false
+        var autoquery_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1084,6 +1087,8 @@ store EditorStore {
         SnapshotsOpen, SnapshotsClose, SnapshotsToggle, SnapshotsBumpRefresh,
         // PLAN-075: AutoCite Local Academic Bibliography & Citations Workbench
         CitationsOpen, CitationsClose, CitationsToggle, CitationsBumpRefresh,
+        // PLAN-076: AutoQuery Live Embedded Queries & No-Code Visual Query Builder
+        AutoQueryOpen, AutoQueryClose, AutoQueryToggle, AutoQueryBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6448,6 +6453,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .pub_open = true
             .pub_result_ok = false
             .pub_result_path = ""
@@ -6586,6 +6592,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .graph_open = true
             .graph_refresh_seq = .graph_refresh_seq + 1
         }
@@ -6675,6 +6682,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .base_open = true
             .base_refresh_seq = .base_refresh_seq + 1
         }
@@ -6734,6 +6742,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .tpl_mode = if mode == "new" { "new" } else { "insert" }
             .tpl_open = true
             .tpl_refresh_seq = .tpl_refresh_seq + 1
@@ -6785,6 +6794,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .canvas_open = true
             .canvas_refresh_seq = .canvas_refresh_seq + 1
         }
@@ -6824,6 +6834,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .health_open = true
             .health_refresh_seq = .health_refresh_seq + 1
         }
@@ -6853,6 +6864,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .calendar_open = true
             .calendar_refresh_seq = .calendar_refresh_seq + 1
         }
@@ -6886,6 +6898,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .hybrid_open = true
             .hybrid_refresh_seq = .hybrid_refresh_seq + 1
         }
@@ -6925,6 +6938,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .tasks_open = true
             .tasks_refresh_seq = .tasks_refresh_seq + 1
         }
@@ -6966,6 +6980,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .slides_open = true
             .slides_refresh_seq = .slides_refresh_seq + 1
         }
@@ -7006,6 +7021,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .mindmap_open = true
             .mindmap_refresh_seq = .mindmap_refresh_seq + 1
         }
@@ -7048,6 +7064,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .pulse_open = true
             .pulse_refresh_seq = .pulse_refresh_seq + 1
         }
@@ -7090,6 +7107,7 @@ store EditorStore {
             .flashcards_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .migrate_open = true
             .migrate_refresh_seq = .migrate_refresh_seq + 1
         }
@@ -7132,6 +7150,7 @@ store EditorStore {
             .migrate_open = false
             .snapshots_open = false
             .citations_open = false
+            .autoquery_open = false
             .flashcards_open = true
             .flashcards_refresh_seq = .flashcards_refresh_seq + 1
         }
@@ -7174,6 +7193,7 @@ store EditorStore {
             .migrate_open = false
             .flashcards_open = false
             .citations_open = false
+            .autoquery_open = false
             .snapshots_open = true
             .snapshots_refresh_seq = .snapshots_refresh_seq + 1
         }
@@ -7216,6 +7236,7 @@ store EditorStore {
             .migrate_open = false
             .flashcards_open = false
             .snapshots_open = false
+            .autoquery_open = false
             .citations_open = true
             .citations_refresh_seq = .citations_refresh_seq + 1
         }
@@ -7237,6 +7258,49 @@ store EditorStore {
 
         .CitationsBumpRefresh -> {
             .citations_refresh_seq = .citations_refresh_seq + 1
+        }
+
+        // ---- PLAN-076: AutoQuery Live Embedded Queries & No-Code Visual Query Builder ----
+
+        .AutoQueryOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = false
+            .canvas_open = false
+            .health_open = false
+            .calendar_open = false
+            .hybrid_open = false
+            .pub_open = false
+            .tpl_open = false
+            .tasks_open = false
+            .slides_open = false
+            .mindmap_open = false
+            .pulse_open = false
+            .migrate_open = false
+            .flashcards_open = false
+            .snapshots_open = false
+            .citations_open = false
+            .autoquery_open = true
+            .autoquery_refresh_seq = .autoquery_refresh_seq + 1
+        }
+
+        .AutoQueryClose -> {
+            if .autoquery_open {
+                .autoquery_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .AutoQueryToggle -> {
+            if .autoquery_open {
+                store.AutoQueryClose()
+            } else {
+                store.AutoQueryOpen()
+            }
+        }
+
+        .AutoQueryBumpRefresh -> {
+            .autoquery_refresh_seq = .autoquery_refresh_seq + 1
         }
     }
 }

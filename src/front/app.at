@@ -47,6 +47,7 @@ use migrate_panel: MigrateOverlay
 use flashcards_panel: FlashcardsOverlay
 use snapshots_panel: SnapshotsOverlay
 use citations_panel: CitationsOverlay
+use autoquery_panel: AutoQueryOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1065,6 +1066,8 @@ widget App {
         ActSnapshotsToggle, ActSnapshotsOpen, ActSnapshotsClose, ActSnapshotsRefreshWs, ActSnapshotsOpenDoc(str),
         // PLAN-075：AutoCite 本地学术书目库与参考文献工作台。
         ActCitationsToggle, ActCitationsOpen, ActCitationsClose, ActCitationsRefreshWs, ActCitationsOpenDoc(str),
+        // PLAN-076：AutoQuery 文档内嵌实时动态查询块与无代码查询构建器。
+        ActAutoQueryToggle, ActAutoQueryOpen, ActAutoQueryClose, ActAutoQueryOpenDoc(str),
     }
 
     model {
@@ -1445,6 +1448,7 @@ widget App {
         ribbon_flashcards_cls => ribbon_btn_cls("jade-ribbon-flashcards", .store.flashcards_open)
         ribbon_snapshots_cls => ribbon_btn_cls("jade-ribbon-snapshots", .store.snapshots_open)
         ribbon_citations_cls => ribbon_btn_cls("jade-ribbon-citations", .store.citations_open)
+        ribbon_autoquery_cls => ribbon_btn_cls("jade-ribbon-autoquery", .store.autoquery_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -1568,6 +1572,8 @@ widget App {
                 checked_if: ".store.snapshots_open")
         action (id: "view.citations", handler: .ActCitationsToggle, title: "学术书目与引用 (AutoCite)", icon: "book-open", shortcut: "Ctrl+Shift+Q",
                 checked_if: ".store.citations_open")
+        action (id: "view.autoquery", handler: .ActAutoQueryToggle, title: "动态查询构建器 (AutoQuery)", icon: "table-2", shortcut: "Ctrl+Shift+X",
+                checked_if: ".store.autoquery_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -1713,6 +1719,7 @@ widget App {
                             menubar-checkbox-item (title: "间隔重复闪卡复习", icon: "zap", checked: .store.flashcards_open, shortcut: "Ctrl+Shift+R") { onclick: .ActFlashcardsToggle }
                             menubar-checkbox-item (title: "知识库安全快照 (AutoSnap)", icon: "camera", checked: .store.snapshots_open, shortcut: "Ctrl+Shift+Y") { onclick: .ActSnapshotsToggle }
                             menubar-checkbox-item (title: "学术书目与引用 (AutoCite)", icon: "book-open", checked: .store.citations_open, shortcut: "Ctrl+Shift+Q") { onclick: .ActCitationsToggle }
+                            menubar-checkbox-item (title: "动态查询构建器 (AutoQuery)", icon: "table-2", checked: .store.autoquery_open, shortcut: "Ctrl+Shift+X") { onclick: .ActAutoQueryToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -1792,7 +1799,7 @@ widget App {
 
                 // —— PLAN-058 极简左侧图标栏（40px Ribbon；宽/中视口可见，专注模式与 640×480 窄窗隐藏）——
                 if .show_ribbon {
-                    col (style: "jade-ribbon w-10 shrink-0 border-r border-border bg-card/85 flex flex-col items-center py-2 gap-1 select-none") {
+                    col (style: "jade-ribbon w-10 shrink-0 min-h-0 overflow-y-auto overflow-x-hidden border-r border-border bg-card/85 flex flex-col items-center py-1.5 gap-0.5 select-none") {
                         button (variant: "ghost", class: .ribbon_files_cls) {
                             icon (name: "folder", style: "h-4 w-4") {}
                             onclick: .ActRibbonTab("files")
@@ -1884,6 +1891,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_citations_cls) {
                             icon (name: "book-open", style: "h-4 w-4") {}
                             onclick: .ActCitationsToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_autoquery_cls) {
+                            icon (name: "table-2", style: "h-4 w-4") {}
+                            onclick: .ActAutoQueryToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -2934,6 +2945,8 @@ widget App {
                     SnapshotsOverlay {}
                     // —— PLAN-075 AutoCite 本地学术书目库与参考文献工作台 ——
                     CitationsOverlay {}
+                    // —— PLAN-076 AutoQuery 文档内嵌实时动态查询块与无代码查询构建器 ——
+                    AutoQueryOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -8639,6 +8652,7 @@ widget App {
                 "view.flashcards" -> { .ActFlashcardsOpen() }
                 "view.snapshots" -> { .ActSnapshotsOpen() }
                 "view.citations" -> { .ActCitationsOpen() }
+                "view.autoquery" -> { .ActAutoQueryOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9235,5 +9249,10 @@ widget App {
         .ActCitationsClose -> { store.CitationsClose() }
         .ActCitationsRefreshWs -> { .TreeRefresh(); .LinksRefreshOf(.store.active_path); .NamesRefresh() }
         .ActCitationsOpenDoc(path str) -> { if path != "" { store.CitationsClose(); .OpenLink(path) } }
+        // ---- PLAN-076: AutoQuery 文档内嵌实时动态查询块与无代码查询构建器 ----
+        .ActAutoQueryToggle -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.AutoQueryToggle() }
+        .ActAutoQueryOpen -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.AutoQueryOpen() }
+        .ActAutoQueryClose -> { store.AutoQueryClose() }
+        .ActAutoQueryOpenDoc(path str) -> { if path != "" { store.AutoQueryClose(); .OpenLink(path) } }
     }
 }

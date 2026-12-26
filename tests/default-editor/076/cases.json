@@ -1,0 +1,31 @@
+{
+  "plan": "076",
+  "cases": [
+    {
+      "id": "076-v01-autoquery-backend",
+      "plan": "076",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: AutoQuery backend (POST /api/autoquery_eval pure read-only zero-write evaluation across table/list/tasks/metrics views, from directory scope, where compound predicates tag/status/priority/ext/has:tasks/has:links/min_words/contains/-path/custom numeric Frontmatter >=/<=/>/</!=, deterministic sort & limit clamping [1, 200], metric_field sum/avg/min/max & zero-div safety, group_by aggregation, BOM+CRLF/fenced-code/inline-backtick immunity, skipping dotdirs/symlinks/non-UTF-8, rejecting path traversal & invalid DSL with structured line-numbered errors)",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/076/v01-autoquery-backend.test.mjs"],
+      "expected_assertions": 72,
+      "result_file": "tests/default-editor/076/.results/076-v01-autoquery-backend.json"
+    },
+    {
+      "id": "076-v02-autoquery-live-vue",
+      "plan": "076",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium E2E test for AutoQuery live embedded ```autoquery blocks & No-Code Visual Query Builder: Reading/Preview hydration with KPI strip, sortable table & clickable doc/task-line jumps (zero source mutation/dirty), amber diagnostic card for syntax errors, strict XSS escaping, Ctrl+Shift+X / Ribbon / Command Palette opening with focus isolation, live DSL & preview synchronization, single-step Ctrl+Z insertion & read-only guard, overlay mutual exclusion, Escape focus return to .cm-content, and genuine Dark/Light + Embedded screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/076/v02-autoquery-live-vue.test.mjs"],
+      "expected_assertions": 29,
+      "result_file": "tests/default-editor/076/.results/076-v02-autoquery-live-vue.json"
+    }
+  ]
+}

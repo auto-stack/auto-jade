@@ -447,6 +447,19 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoCite 工作台与自定义 CSL 样式表导入留待后续批次评估。
 
+### 1.31 AutoQuery 文档内嵌实时动态查询块（```` ```autoquery ```` 活视图）与无代码查询构建器（PLAN-076 · SD-01）
+
+> 状态：**已实现（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{autoquery,api}.at`、`src/front/{autoquery_panel,editor_store,pkm_util,app}.at`、`scripts/{autoquery-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/076/`（`076-v01-autoquery-backend`、`076-v02-autoquery-live-vue`）。
+
+| 能力 | Vue 轨（`AutoQueryOverlay` / `autoquery.ts`） | 后端契约（`src/back/autoquery.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| 声明式 ```` ```autoquery ```` 围栏块与纯只读多视图求值引擎 | 支持在任意 `.md`/`.ad` 笔记内书写人类可读、Git 友好的 ```` ```autoquery ```` 围栏查询块（`view` / `from` / `where` / `fields` / `sort` / `limit` / `metric_field` / `group_by`），同时支持结构化 JSON 参数输入 | `POST /api/autoquery_eval` 纯只读扫描工作区规范非符号链接 UTF-8 `.md`/`.ad` 文档（上限 2000 篇，跳过点目录/软链/非 UTF-8）；支持 `table` / `list` / `tasks` / `metrics` 四类视图投影、`tag`/`status`/`priority`/`ext`/`has:tasks`/`has:links`/`min_words`/`contains`/`-path` 及任意自定义 Frontmatter 字段（`=`/`!=`/`>=`/`<=`/`>`/`<`）组合筛选、确定性数值/字符串排序（`path` 决胜）、`limit ∈ [1, 200]` 钳位与 `metric_field` 定点数值聚合（`count`/`sum`/`avg`/`min`/`max`，零除零安全） | 100% 零写盘（工作区与 `<user_data_dir>` 均零写入）；严格跳过 BOM+CRLF YAML Frontmatter、多长度围栏代码块与单/多反引号行内代码；非法语法与越界路径返回结构化 `errors[]` 绝不崩溃 |
+| 文档内嵌活视图实时水合（Preview / Reading / Split / Block Rich） | 在只读预览、阅读模式、左右分屏与块级富文本中自动识别 ```` ```autoquery ```` 块并经单调 `hydrateSeq` 并发安全水合为 **AutoQuery 活卡片**（含 `⚡ AutoQuery · 实时同步` 徽章、`编辑查询` / `刷新` 按钮、4 格 KPI 汇总条、客户端可排序表格、语义状态/优先级胶囊、任务进度条、可点击文档标题直达与 `tasks` 视图 `filename : 第 L 行 ↗` 跳源）；非法语法渲染琥珀色诊断卡与 `在构建器中修复` 按钮；切页/切模式/保存后自动重水合 | 每次水合仅调用纯只读 `POST /api/autoquery_eval`，不修改后端任何状态 | 绝不触碰 `.cm-editor` 源码视图与底稿字节（源文档零脏标、零改写）；全量 `escapeHtml` 彻底阻断 XSS |
+| AutoQuery 无代码可视化查询构建器（`.jade-query-overlay`） | 支持左侧 Ribbon 表格图标（`.jade-ribbon-autoquery`）、`Ctrl+Shift+X`、视图菜单「动态查询构建器 (AutoQuery)」、命令面板 `Ctrl+Shift+P` 及内嵌卡片「编辑查询」唤起；左侧提供视图分段胶囊、目录范围下拉、可增删筛选芯片、显示列勾选、排序/条数/指标/分组配置与暗底等宽实时 DSL 预览；右侧实时调用 `/api/autoquery_eval` 呈现真实工作区预览；支持「复制查询源码」与单步 `Ctrl+Z` 撤销「插入查询块到当前文档」 | 同步返回工作区 `facets`（目录、状态、优先级、标签与自定义属性键）驱动构建器零代码下拉与芯片提示 | 与全部主区浮层双向互斥；开启即离焦 `.cm-editor` 并聚焦 `.jade-query-shell`，`Escape` 关闭并归还焦点至 `.cm-content`；只读/预览模式自动拦截插入并弹出明确提示（零改写） |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的内嵌 AutoQuery 活卡片与构建器浮层留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

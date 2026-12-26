@@ -104,6 +104,7 @@ pub fn cmd_catalog() List {
         { id: "view.flashcards", title: "打开间隔重复闪卡复习 (AutoFlash)", shortcut: "Ctrl+Shift+R", keywords: "flashcards autoflash sm2 spaced repetition anki cloze deck review 闪卡 间隔重复 复习 挖空 记忆 卡组" },
         { id: "view.snapshots", title: "打开知识库安全快照与多文件 Diff 时间轴 (AutoSnap)", shortcut: "Ctrl+Shift+Y", keywords: "snapshots autosnap backup diff timeline restore sha256 快照 时光机 差异 对比 恢复 备份 历史" },
         { id: "view.citations", title: "打开学术书目与引用工作台 (AutoCite)", shortcut: "Ctrl+Shift+Q", keywords: "cite citations autocite bibtex csl references bibliography 学术 书目 引用 参考文献 文献 论文" },
+        { id: "view.autoquery", title: "打开 AutoQuery 动态查询构建器", shortcut: "Ctrl+Shift+X", keywords: "query autoquery dataview table list tasks metrics dsl builder 查询 动态查询 表格 构建器 筛选 指标" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
         { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },

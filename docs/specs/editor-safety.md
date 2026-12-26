@@ -513,6 +513,21 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - 前端「本文参考文献」实时解析直接读取活动编辑器内存缓冲 `active_body`，零写盘；向源码编辑器插入 `[@citekey]` 与 `## 参考文献` 节统一走 CM6 单步隔离事务（`bridge.completeRange(..., true)`，一次 `Ctrl+Z` 完整撤销），在只读/预览态或无活动文档时自动拦截并提示（零写入）。
    - 全部书目卡片、详情检查器、引文预览、反链摘要、解析告警与阅读态悬停浮卡严格经 `escapeHtml` 转义；外链 `url` / `doi` 仅允许安全 `http://` / `https://` 协议，彻底拦截 `javascript:` / `data:` / `vbscript:` 载荷；焦点隔离（开启即离焦 `.cm-editor` 并聚焦 `.jade-cite-shell`）与分层 `Escape` 守卫杜绝按键劫持。
 
+## 22. AutoQuery 纯只读求值隔离、DSL 边界校验、防脚本注入/XSS 与单步可撤销插入契约（PLAN-076 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/autoquery.at`、`scripts/autoquery-client.ts`。验证：`tests/default-editor/076/`（`076-v01` 与 `076-v02`）。
+
+1. **100% 纯只读求值与 DoS / 路径穿越红线**：
+   - `POST /api/autoquery_eval` 对用户工作区目录及 `<user_data_dir>` 全程执行**严格零磁盘写入**；工作区扫描仅纳入经 `fs.canonical` 核验等于 `<ws_canon>/<norm>` 的规范非符号链接 UTF-8 `.md`/`.ad` 文件，严格跳过隐藏点目录/点文件（`.hidden/`、`.git/`、`.auto-jade/`）、越界符号链接与非法 UTF-8 字节流。
+   - 扫描文档总数硬上限 2000 篇（超限返回 `truncated: true`），返回条数 `limit` 强制钳位于 `[1, 200]`；`from:` 与 `-path=` 目录范围严禁 `..`、绝对路径 `/...`、反斜杠 `\`、冒号 `:`、控制字符及点目录（如 `.auto-jade/`），非法输入与未知/残缺 DSL 语法统一返回 `{ ok: false, errors: [{ line, code, message }] }` 绝不崩溃。
+   - 正文字数、行内 `#tag`、双链出入度与 `- [ ]`/`- [x]` 任务抽取严格跳过 BOM+CRLF YAML Frontmatter、多长度围栏代码块（```` ``` ```` / `~~~`）与单/多反引号行内代码；数值聚合采用整数定点运算并在 `metric_count == 0` / `tasks_total == 0` 时保证零除零安全；全部 JSON 字符串经 `json.encode` 序列化（RFC 8259 控制字符安全）且遍历按 UTF-8 标量宽度 `cw` 步进。
+2. **内嵌活视图零正文改写与零脚本执行 / 防 XSS 契约**：
+   - 前端水合器仅在只读预览、阅读模式、分屏预览与块级富文本视图中挂载独立只读容器 `.jade-aq-embed-host`，绝不修改 `.cm-editor` 源码视图、底层原文档字节或 `active_dirty` 状态，并通过单调 `hydrateSeq` 丢弃过期并发求值结果。
+   - 全链路零 `eval` / `new Function` / 原始 HTML 注入，全部文档标题、Frontmatter 自定义属性值、标签、任务文本、路径与语法错误诊断均严格经 `escapeHtml` 转义渲染。
+3. **单步可撤销插入与焦点隔离契约**：
+   - 无代码查询构建器点击「插入查询块到当前文档」仅在可编辑源码模式（非只读、非预览、非阅读、非块级只读）下经 CM6 单步隔离事务（`bridge.completeRange(..., true)`）插入完整 ```` ```autoquery\n...\n``` ```` 源码块，一次 `Ctrl+Z` 完整撤销；只读/预览态自动阻断并展示琥珀色警告横幅（零改写）。
+   - 构建器浮层 `.jade-query-shell` 具备 `tabindex="-1"`，开启即同步离焦背景 `.cm-editor` 并聚焦 `.jade-query-shell`；与全部主区浮层双向互斥，受守卫的 `Escape` 键关闭构建器并精准归还焦点至 `.cm-content`。
+
 
 
 

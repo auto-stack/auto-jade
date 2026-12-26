@@ -1,0 +1,2626 @@
+// back/autoquery.at — PLAN-076 AutoQuery Live Embedded Queries & No-Code Query Builder Backend.
+//
+// Invariants:
+//   - POST /api/autoquery_eval is 100% PURE READ-ONLY (ZERO disk writes to workspace or <user_data_dir>).
+//   - Accepts declarative ```autoquery DSL (`query_text`) OR structured JSON parameters
+//     (`view`, `from`, `where`, `fields`, `sort`, `limit`, `metric_field`, `group_by`).
+//   - Scans canonical non-symlink UTF-8 `.md`/`.ad` documents inside workspace root, strictly skipping
+//     dotdirs/dotfiles, symlinks, and non-UTF-8 files, capped at 2000 docs.
+//   - Strictly skips BOM+CRLF/LF YAML Frontmatter, multi-length fenced code blocks (``` / ~~~),
+//     and single/multi-backtick inline code when extracting body word counts, inline `#tags`,
+//     wikilinks (`in_links` / `out_links`), and `- [ ]` / `- [x]` tasks (exact 1-based line numbers).
+//   - Validates `view`, `from` (rejects `..`, absolute `/...`, backslashes, dotdirs), `where` predicates,
+//     `fields`, `sort`, `limit` (clamped to [1, 200]), `metric_field`, and `group_by`.
+//   - Invalid syntax returns `{ ok: false, errors: [...] }` cleanly without crashing.
+//   - All JSON string fields use `json.encode(...)` (RFC 8259 control-char safety) and UTF-8 scalar
+//     width stepping (`cw(s, i)`) everywhere strings are traversed.
+
+use wsys
+use util
+use ranges: blen, cw
+
+// ===== Data Types =====
+
+type AqError = {
+    line: int
+    code: str
+    message: str
+}
+
+type AqPred = {
+    kind: str
+    key: str
+    val: str
+    val_lower: str
+    num_val: int
+    bool_val: bool
+    line: int
+}
+
+type AqSpec = {
+    view_type: str
+    from: str
+    where_raw: str
+    preds: List<AqPred>
+    fields: List<str>
+    sort_field: str
+    sort_dir: str
+    limit: int
+    metric_field: str
+    group_by: str
+    errors: List<AqError>
+}
+
+type AqProp = {
+    key: str
+    key_lower: str
+    value: str
+}
+
+type AqTask = {
+    path: str
+    title: str
+    line: int
+    text: str
+    done: bool
+    priority: str
+    due: str
+    tags: List<str>
+}
+
+type AqDoc = {
+    path: str
+    folder: str
+    stem: str
+    fmt: str
+    title: str
+    status: str
+    priority: str
+    updated: str
+    mtime: int
+    words: int
+    tasks_open: int
+    tasks_done: int
+    in_links: int
+    out_links: int
+    tags: List<str>
+    aliases: List<str>
+    props: List<AqProp>
+    out_targets: List<str>
+    tasks: List<AqTask>
+    search_blob: str
+}
+
+type AqScaledNum = {
+    ok: bool
+    val: int
+}
+
+type AqGroup = {
+    key: str
+    count: int
+    words: int
+    tasks_open: int
+    tasks_done: int
+}
+
+// ===== JSON, String & Byte Helpers =====
+
+fn aq_bool_str(b bool) str {
+    if b { return "true" }
+    return "false"
+}
+
+fn aq_json_str(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc
+    }
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return "\"" + r + "\""
+}
+
+fn aq_json_str_arr(items List<str>) str {
+    var out str = "["
+    var i int = 0
+    while i < items.len() {
+        if i > 0 { out = out + "," }
+        out = out + aq_json_str(items[i])
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn aq_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn aq_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn aq_is_digit_byte(ch str) bool {
+    return blen(ch) == 1 && ch >= "0" && ch <= "9"
+}
+
+fn aq_is_ascii_alnum_byte(ch str) bool {
+    if blen(ch) != 1 { return false }
+    if ch >= "0" && ch <= "9" { return true }
+    if ch >= "A" && ch <= "Z" { return true }
+    if ch >= "a" && ch <= "z" { return true }
+    return false
+}
+
+fn aq_is_ascii_word_byte(ch str) bool {
+    if aq_is_ascii_alnum_byte(ch) { return true }
+    if ch == "_" { return true }
+    return false
+}
+
+fn aq_is_ident_char(ch str) bool {
+    if aq_is_ascii_alnum_byte(ch) { return true }
+    if ch == "_" || ch == "-" { return true }
+    return false
+}
+
+fn aq_is_valid_ident(raw str) bool {
+    var s str = raw.trim()
+    var n int = blen(s)
+    if n < 1 || n > 64 { return false }
+    var first str = s.sub(0, 1)
+    if !(aq_is_ascii_alnum_byte(first) || first == "_") { return false }
+    var i int = 1
+    while i < n {
+        if !aq_is_ident_char(s.sub(i, i + 1)) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn aq_ascii_lower_byte(ch str) str {
+    if ch == "A" { return "a" }
+    if ch == "B" { return "b" }
+    if ch == "C" { return "c" }
+    if ch == "D" { return "d" }
+    if ch == "E" { return "e" }
+    if ch == "F" { return "f" }
+    if ch == "G" { return "g" }
+    if ch == "H" { return "h" }
+    if ch == "I" { return "i" }
+    if ch == "J" { return "j" }
+    if ch == "K" { return "k" }
+    if ch == "L" { return "l" }
+    if ch == "M" { return "m" }
+    if ch == "N" { return "n" }
+    if ch == "O" { return "o" }
+    if ch == "P" { return "p" }
+    if ch == "Q" { return "q" }
+    if ch == "R" { return "r" }
+    if ch == "S" { return "s" }
+    if ch == "T" { return "t" }
+    if ch == "U" { return "u" }
+    if ch == "V" { return "v" }
+    if ch == "W" { return "w" }
+    if ch == "X" { return "x" }
+    if ch == "Y" { return "y" }
+    if ch == "Z" { return "z" }
+    return ch
+}
+
+fn aq_ascii_lower(s str) str {
+    var n int = blen(s)
+    var i int = 0
+    var out str = ""
+    while i < n {
+        var w int = cw(s, i)
+        if w <= 0 { w = 1 }
+        if w == 1 {
+            out = out + aq_ascii_lower_byte(s.sub(i, i + 1))
+        } else {
+            out = out + s.sub(i, i + w)
+        }
+        i = i + w
+    }
+    return out
+}
+
+fn aq_is_pure_ascii(s str) bool {
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c < 1 || c > 127 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn aq_has_control_or_backslash(s str) bool {
+    if s.contains("\\") { return true }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn aq_is_cjk_cp(cp int) bool {
+    if cp >= 0x4E00 && cp <= 0x9FFF { return true }
+    if cp >= 0x3400 && cp <= 0x4DBF { return true }
+    if cp >= 0xF900 && cp <= 0xFAFF { return true }
+    if cp >= 0x3040 && cp <= 0x30FF { return true }
+    if cp >= 0xAC00 && cp <= 0xD7AF { return true }
+    return false
+}
+
+fn aq_list_contains_ci(items List<str>, target str) bool {
+    var tl str = aq_ascii_lower(target)
+    var i int = 0
+    while i < items.len() {
+        if aq_ascii_lower(items[i]) == tl { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn aq_list_push_unique_ci(items List<str>, val str) List<str> {
+    if val != "" && !aq_list_contains_ci(items, val) {
+        items.push(val)
+    }
+    return items
+}
+
+fn aq_sort_strings(items List<str>) List<str> {
+    var out List<str> = []
+    var k int = 0
+    while k < items.len() {
+        out.push(items[k])
+        k = k + 1
+    }
+    var a int = 1
+    while a < out.len() {
+        var cur str = out[a]
+        var b int = a - 1
+        while b >= 0 && out[b] > cur {
+            out[b + 1] = out[b]
+            b = b - 1
+        }
+        out[b + 1] = cur
+        a = a + 1
+    }
+    return out
+}
+
+fn aq_unquote(raw str) str {
+    var v str = raw.trim()
+    if v.len() >= 2 {
+        if v.starts_with("\"") && v.ends_with("\"") {
+            var inner str = v.slice(1, v.len() - 1)
+            inner = inner.replace("\\\"", "\"")
+            inner = inner.replace("\\\\", "\\")
+            return inner
+        }
+        if v.starts_with("'") && v.ends_with("'") {
+            var inner2 str = v.slice(1, v.len() - 1)
+            inner2 = inner2.replace("''", "'")
+            return inner2
+        }
+    }
+    return v
+}
+
+// ===== Scaled Fixed-Point Numeric Helpers (scale = 1000) =====
+
+/// Parses an integer or decimal string (e.g. "80", "-12.5", "99.75") into scaled int (x1000).
+fn aq_parse_scaled_num(raw str) AqScaledNum {
+    var s str = aq_unquote(raw).trim()
+    var n int = blen(s)
+    if n == 0 {
+        return AqScaledNum { ok: false, val: 0 }
+    }
+    var i int = 0
+    var neg bool = false
+    if s.sub(0, 1) == "-" {
+        neg = true
+        i = 1
+    } else if s.sub(0, 1) == "+" {
+        i = 1
+    }
+    if i >= n {
+        return AqScaledNum { ok: false, val: 0 }
+    }
+    var int_part int = 0
+    var int_digits int = 0
+    while i < n && aq_is_digit_byte(s.sub(i, i + 1)) {
+        var d int = util.parse_int(s.sub(i, i + 1))
+        if int_digits < 12 {
+            int_part = int_part * 10 + d
+        }
+        int_digits = int_digits + 1
+        i = i + 1
+    }
+    var frac_part int = 0
+    var frac_digits int = 0
+    if i < n && s.sub(i, i + 1) == "." {
+        i = i + 1
+        var mul int = 100
+        while i < n && aq_is_digit_byte(s.sub(i, i + 1)) {
+            var df int = util.parse_int(s.sub(i, i + 1))
+            if mul >= 1 {
+                frac_part = frac_part + df * mul
+                mul = mul / 10
+            }
+            frac_digits = frac_digits + 1
+            i = i + 1
+        }
+        if frac_digits == 0 && int_digits == 0 {
+            return AqScaledNum { ok: false, val: 0 }
+        }
+    }
+    if i != n || (int_digits == 0 && frac_digits == 0) {
+        return AqScaledNum { ok: false, val: 0 }
+    }
+    var total int = int_part * 1000 + frac_part
+    if neg { total = 0 - total }
+    return AqScaledNum { ok: true, val: total }
+}
+
+/// Parses a strict signed integer (no decimals/letters).
+fn aq_parse_strict_int(raw str) AqScaledNum {
+    var s str = raw.trim()
+    var n int = blen(s)
+    if n == 0 { return AqScaledNum { ok: false, val: 0 } }
+    var i int = 0
+    var neg bool = false
+    if s.sub(0, 1) == "-" {
+        neg = true
+        i = 1
+    } else if s.sub(0, 1) == "+" {
+        i = 1
+    }
+    if i >= n { return AqScaledNum { ok: false, val: 0 } }
+    var acc int = 0
+    var digits int = 0
+    while i < n {
+        var ch str = s.sub(i, i + 1)
+        if !aq_is_digit_byte(ch) {
+            return AqScaledNum { ok: false, val: 0 }
+        }
+        if digits < 12 {
+            acc = acc * 10 + util.parse_int(ch)
+        }
+        digits = digits + 1
+        i = i + 1
+    }
+    if neg { acc = 0 - acc }
+    return AqScaledNum { ok: true, val: acc }
+}
+
+/// Formats a x1000 scaled integer as a clean JSON number token (e.g. 85000 -> "85", 85500 -> "85.5", -1250 -> "-1.25").
+fn aq_format_scaled_num(scaled int) str {
+    var neg bool = scaled < 0
+    var v int = scaled
+    if neg { v = 0 - v }
+    var whole int = v / 1000
+    var frac int = v % 1000
+    var prefix str = ""
+    if neg && v > 0 { prefix = "-" }
+    if frac == 0 {
+        return prefix + whole.str()
+    }
+    var fstr str = frac.str()
+    while blen(fstr) < 3 {
+        fstr = "0" + fstr
+    }
+    while blen(fstr) > 0 && fstr.sub(blen(fstr) - 1, blen(fstr)) == "0" {
+        fstr = fstr.sub(0, blen(fstr) - 1)
+    }
+    return prefix + whole.str() + "." + fstr
+}
+
+// ===== Date & Epoch Helpers =====
+
+fn aq_all_digits(s str) bool {
+    var n int = blen(s)
+    if n == 0 { return false }
+    var i int = 0
+    while i < n {
+        if !aq_is_digit_byte(s.sub(i, i + 1)) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn aq_is_leap_year(y int) bool {
+    if y % 400 == 0 { return true }
+    if y % 100 == 0 { return false }
+    return y % 4 == 0
+}
+
+fn aq_days_in_month(y int, m int) int {
+    if m == 1 || m == 3 || m == 5 || m == 7 || m == 8 || m == 10 || m == 12 { return 31 }
+    if m == 4 || m == 6 || m == 9 || m == 11 { return 30 }
+    if m == 2 {
+        if aq_is_leap_year(y) { return 29 }
+        return 28
+    }
+    return 0
+}
+
+fn aq_is_valid_date_key(key str) bool {
+    if blen(key) != 10 { return false }
+    if key.sub(4, 5) != "-" || key.sub(7, 8) != "-" { return false }
+    var ys str = key.sub(0, 4)
+    var ms str = key.sub(5, 7)
+    var ds str = key.sub(8, 10)
+    if !aq_all_digits(ys) || !aq_all_digits(ms) || !aq_all_digits(ds) { return false }
+    var y int = util.parse_int(ys)
+    var m int = util.parse_int(ms)
+    var d int = util.parse_int(ds)
+    if y < 1900 || y > 2999 { return false }
+    if m < 1 || m > 12 { return false }
+    if d < 1 || d > aq_days_in_month(y, m) { return false }
+    return true
+}
+
+fn aq_pad2(v int) str {
+    if v < 10 { return "0" + v.str() }
+    return v.str()
+}
+
+fn aq_pad4(v int) str {
+    var s str = v.str()
+    while blen(s) < 4 { s = "0" + s }
+    return s
+}
+
+fn aq_civil_from_days(z_in int) str {
+    var z int = z_in + 719468
+    var era int = 0
+    if z >= 0 { era = z / 146097 } else { era = (z - 146096) / 146097 }
+    var doe int = z - era * 146097
+    var yoe int = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    var y int = yoe + era * 400
+    var doy int = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    var mp int = (5 * doy + 2) / 153
+    var d int = doy - (153 * mp + 2) / 5 + 1
+    var m int = 0
+    if mp < 10 { m = mp + 3 } else { m = mp - 9 }
+    if m <= 2 { y = y + 1 }
+    return aq_pad4(y) + "-" + aq_pad2(m) + "-" + aq_pad2(d)
+}
+
+fn aq_epoch_to_date(epoch_secs int) str {
+    if epoch_secs <= 0 { return "" }
+    var days int = epoch_secs / 86400
+    return aq_civil_from_days(days)
+}
+
+// ===== Path Validation & Canonical Non-Symlink Guards =====
+
+fn aq_doc_ext_of(rel str) str {
+    var n int = rel.len()
+    if n >= 4 {
+        var tail3 str = rel.slice(n - 3, n)
+        if aq_is_pure_ascii(tail3) {
+            var low3 str = tail3.lower()
+            if low3 == ".ad" { return "ad" }
+            if low3 == ".md" { return "md" }
+        }
+    }
+    return ""
+}
+
+fn aq_doc_stem_of(rel str) str {
+    var segs = rel.split("/")
+    var base str = segs[segs.len() - 1]
+    if base.len() > 3 {
+        return base.slice(0, base.len() - 3)
+    }
+    return base
+}
+
+fn aq_folder_of(rel str) str {
+    var segs = rel.split("/")
+    if segs.len() <= 1 { return "" }
+    var out str = ""
+    var i int = 0
+    while i < segs.len() - 1 {
+        if i > 0 { out = out + "/" }
+        out = out + segs[i]
+        i = i + 1
+    }
+    return out
+}
+
+fn aq_validate_doc_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" { return "" }
+    if aq_has_control_or_backslash(raw) || aq_has_control_or_backslash(t) { return "" }
+    if t.starts_with("/") || t.ends_with("/") { return "" }
+    if t.contains(":") { return "" }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." { return "" }
+        if seg.starts_with(".") { return "" }
+        i = i + 1
+    }
+    if aq_doc_ext_of(t) == "" { return "" }
+    var stem str = aq_doc_stem_of(t)
+    if stem == "" { return "" }
+    return t
+}
+
+/// Validates a relative folder prefix for `from:` or `-path=`.
+/// Returns "ok:<normalized_prefix>" (empty prefix for root), or "err:<reason>".
+fn aq_validate_folder_prefix(raw str) str {
+    var t str = aq_unquote(raw).trim()
+    if t == "" || t == "." || t == "./" {
+        return "ok:"
+    }
+    if aq_has_control_or_backslash(raw) || aq_has_control_or_backslash(t) {
+        return "err:目录范围禁止包含反斜杠或控制字符"
+    }
+    if t.starts_with("/") {
+        return "err:目录范围必须为工作区相对路径，禁止绝对路径"
+    }
+    if t.contains(":") {
+        return "err:目录范围禁止包含盘符或冒号"
+    }
+    while t.ends_with("/") && t.len() > 0 {
+        t = t.slice(0, t.len() - 1)
+    }
+    if t == "" {
+        return "ok:"
+    }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." {
+            return "err:目录范围禁止包含 .. 或非法路径段"
+        }
+        if seg.starts_with(".") {
+            return "err:目录范围禁止访问隐藏点目录（如 .auto-jade/）"
+        }
+        i = i + 1
+    }
+    return "ok:" + t + "/"
+}
+
+fn aq_verify_existing_doc(norm str, ws_canon str) bool {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) { return false }
+    if File.is_dir(full) { return false }
+    var file_canon str = aq_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" { return false }
+    return file_canon == ws_canon + "/" + norm
+}
+
+fn aq_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+// ===== Lossless BOM + Frontmatter & Markdown Scanners =====
+
+fn aq_split_doc(raw str) List<str> {
+    var out List<str> = []
+    var bom str = ""
+    var rest str = raw
+    if rest.starts_with("\uFEFF") {
+        bom = "\uFEFF"
+        var bp = util.split_once(rest, "\uFEFF")
+        if bp.len() == 2 { rest = bp[1] }
+    }
+    var open_delim str = ""
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        open_delim = "---\r\n"
+        var p = util.split_once(rest, "---\r\n")
+        if p.len() == 2 { after = p[1] }
+    } else if rest.starts_with("---\n") {
+        open_delim = "---\n"
+        var p2 = util.split_once(rest, "---\n")
+        if p2.len() == 2 { after = p2[1] }
+    } else {
+        out.push(bom)
+        out.push("0")
+        out.push("")
+        out.push("")
+        out.push("")
+        out.push(rest)
+        return out
+    }
+    if after.starts_with("---\r\n") {
+        var pe1 = util.split_once(after, "---\r\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\r\n")
+        if pe1.len() == 2 { out.push(pe1[1]) } else { out.push("") }
+        return out
+    }
+    if after.starts_with("---\n") {
+        var pe2 = util.split_once(after, "---\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\n")
+        if pe2.len() == 2 { out.push(pe2[1]) } else { out.push("") }
+        return out
+    }
+    if after == "---" || after == "---\r" {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push(after)
+        out.push("")
+        return out
+    }
+    var m1 = util.split_once(after, "\n---\n")
+    var m2 = util.split_once(after, "\n---\r\n")
+    var has1 bool = m1.len() == 2
+    var has2 bool = m2.len() == 2
+    if has1 && has2 {
+        if m1[0].len() <= m2[0].len() {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(m1[0] + "\n")
+            out.push("---\n")
+            out.push(m1[1])
+            return out
+        } else {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(m2[0] + "\n")
+            out.push("---\r\n")
+            out.push(m2[1])
+            return out
+        }
+    }
+    if has1 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m1[0] + "\n")
+        out.push("---\n")
+        out.push(m1[1])
+        return out
+    }
+    if has2 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m2[0] + "\n")
+        out.push("---\r\n")
+        out.push(m2[1])
+        return out
+    }
+    if after.ends_with("\n---") || after.ends_with("\n---\r") {
+        var lines = after.split("\n")
+        var fm_acc str = ""
+        var li int = 0
+        var last int = lines.len() - 1
+        while li < last {
+            fm_acc = fm_acc + lines[li] + "\n"
+            li = li + 1
+        }
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(fm_acc)
+        out.push(lines[last])
+        out.push("")
+        return out
+    }
+    out.push(bom)
+    out.push("0")
+    out.push("")
+    out.push("")
+    out.push("")
+    out.push(rest)
+    return out
+}
+
+fn aq_count_lf(s str) int {
+    var parts = s.split("\n")
+    if parts.len() <= 1 { return 0 }
+    return parts.len() - 1
+}
+
+fn aq_fence_run(trimmed str, fch str) int {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < 3 { return 0 }
+    if fch == "`" {
+        var tail str = trimmed.sub(r, n)
+        if tail.contains("`") { return 0 }
+    }
+    return r
+}
+
+fn aq_is_fence_close(trimmed str, fch str, flen int) bool {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < flen { return false }
+    return trimmed.sub(r, n).trim() == ""
+}
+
+fn aq_skip_inline_backticks(line str, pos int) int {
+    var n int = blen(line)
+    var tick_cnt int = 0
+    while pos + tick_cnt < n && line.sub(pos + tick_cnt, pos + tick_cnt + 1) == "`" {
+        tick_cnt = tick_cnt + 1
+    }
+    if tick_cnt <= 0 { return pos + 1 }
+    var k int = pos + tick_cnt
+    while k < n {
+        if line.sub(k, k + 1) == "`" {
+            var close_cnt int = 0
+            while k + close_cnt < n && line.sub(k + close_cnt, k + close_cnt + 1) == "`" {
+                close_cnt = close_cnt + 1
+            }
+            if close_cnt == tick_cnt {
+                return k + close_cnt
+            }
+            k = k + close_cnt
+        } else {
+            var wk int = cw(line, k)
+            if wk <= 0 { wk = 1 }
+            k = k + wk
+        }
+    }
+    return pos + tick_cnt
+}
+
+fn aq_parse_fm_list(fm str, key_want str) List<str> {
+    var out List<str> = []
+    if fm == "" { return out }
+    var kw str = aq_ascii_lower(key_want)
+    var lines = fm.split("\n")
+    var i int = 0
+    var in_block bool = false
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if in_block {
+            if line == "" || line.starts_with("#") {
+                i = i + 1
+                continue
+            }
+            if line.starts_with("- ") {
+                var item str = aq_unquote(line.slice(2, line.len()).trim())
+                if item.starts_with("#") { item = item.slice(1, item.len()).trim() }
+                if item != "" { out = aq_list_push_unique_ci(out, item) }
+                i = i + 1
+                continue
+            }
+            if !nested {
+                in_block = false
+            }
+        }
+        if !in_block && !nested && !line.starts_with("#") && line.contains(":") {
+            var kv = util.split_once(line, ":")
+            if kv.len() == 2 && aq_ascii_lower(kv[0].trim()) == kw {
+                var rhs str = kv[1].trim()
+                if rhs == "" {
+                    in_block = true
+                } else if rhs.starts_with("[") && rhs.ends_with("]") {
+                    var inner str = rhs.slice(1, rhs.len() - 1).trim()
+                    if inner != "" {
+                        var parts = inner.split(",")
+                        var j int = 0
+                        while j < parts.len() {
+                            var it str = aq_unquote(parts[j].trim())
+                            if it.starts_with("#") { it = it.slice(1, it.len()).trim() }
+                            if it != "" { out = aq_list_push_unique_ci(out, it) }
+                            j = j + 1
+                        }
+                    }
+                } else {
+                    var parts2 = rhs.split(",")
+                    var j2 int = 0
+                    while j2 < parts2.len() {
+                        var it2 str = aq_unquote(parts2[j2].trim())
+                        if it2.starts_with("#") { it2 = it2.slice(1, it2.len()).trim() }
+                        if it2 != "" { out = aq_list_push_unique_ci(out, it2) }
+                        j2 = j2 + 1
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn aq_parse_fm_props(fm str) List<AqProp> {
+    var out List<AqProp> = []
+    if fm == "" { return out }
+    var lines = fm.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if !nested && line != "" && !line.starts_with("#") && !line.starts_with("-") && line.contains(":") {
+            var kv = util.split_once(line, ":")
+            if kv.len() == 2 {
+                var k str = kv[0].trim()
+                var v str = aq_unquote(kv[1].trim())
+                if aq_is_valid_ident(k) {
+                    var kl str = aq_ascii_lower(k)
+                    if kl != "tags" && kl != "aliases" {
+                        if v != "" {
+                            // Replace if duplicate key
+                            var found bool = false
+                            var idx int = 0
+                            while idx < out.len() {
+                                if out[idx].key_lower == kl {
+                                    out[idx] = AqProp { key: k, key_lower: kl, value: v }
+                                    found = true
+                                    break
+                                }
+                                idx = idx + 1
+                            }
+                            if !found {
+                                out.push(AqProp { key: k, key_lower: kl, value: v })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn aq_props_get(props List<AqProp>, key_lower str) str {
+    var i int = 0
+    while i < props.len() {
+        var pr = props[i]
+        if pr.key_lower == key_lower {
+            return pr.value
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn aq_is_tag_stop_byte(ch str) bool {
+    if ch == "" || ch == " " || ch == "\t" || ch == "\r" || ch == "\n" { return true }
+    if ch == "#" || ch == "[" || ch == "]" || ch == "(" || ch == ")" { return true }
+    if ch == "," || ch == "." || ch == ";" || ch == ":" || ch == "!" || ch == "?" { return true }
+    if ch == "\"" || ch == "'" || ch == "`" || ch == "<" || ch == ">" { return true }
+    return false
+}
+
+fn aq_is_tag_stop_str(ch str) bool {
+    if blen(ch) == 1 {
+        return aq_is_tag_stop_byte(ch)
+    }
+    if ch == "。" || ch == "，" || ch == "、" || ch == "；" || ch == "：" || ch == "！" || ch == "？" { return true }
+    if ch == "（" || ch == "）" || ch == "【" || ch == "】" || ch == "《" || ch == "》" { return true }
+    if ch == "「" || ch == "」" || ch == "“" || ch == "”" || ch == "‘" || ch == "’" || ch == "　" { return true }
+    return false
+}
+
+fn aq_find_task_marker_rel(line str) int {
+    var n int = blen(line)
+    var i int = 0
+    while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+        i = i + 1
+    }
+    while i < n && line.sub(i, i + 1) == ">" {
+        i = i + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    }
+    if i >= n { return -1 }
+    var ch str = line.sub(i, i + 1)
+    if ch == "-" || ch == "*" || ch == "+" {
+        if i + 1 >= n { return -1 }
+        var sp str = line.sub(i + 1, i + 2)
+        if sp != " " && sp != "\t" { return -1 }
+        i = i + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    } else if aq_is_digit_byte(ch) {
+        var j int = i
+        while j < n && aq_is_digit_byte(line.sub(j, j + 1)) {
+            j = j + 1
+        }
+        if j + 1 >= n || line.sub(j, j + 1) != "." { return -1 }
+        var sp2 str = line.sub(j + 1, j + 2)
+        if sp2 != " " && sp2 != "\t" { return -1 }
+        i = j + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    } else {
+        return -1
+    }
+    if i + 3 >= n { return -1 }
+    if line.sub(i, i + 1) != "[" || line.sub(i + 2, i + 3) != "]" { return -1 }
+    var mk str = line.sub(i + 1, i + 2)
+    if mk != " " && mk != "x" && mk != "X" { return -1 }
+    var after str = line.sub(i + 3, i + 4)
+    if after != " " && after != "\t" { return -1 }
+    return i + 1
+}
+
+type AqTaskMeta = {
+    due: str
+    priority: str
+    tags: List<str>
+}
+
+fn aq_parse_task_meta(text str) AqTaskMeta {
+    var due str = ""
+    var prio str = ""
+    var tags List<str> = []
+    var n int = blen(text)
+    var i int = 0
+    while i < n {
+        var w int = cw(text, i)
+        if w <= 0 { w = 1 }
+        var ch str = text.sub(i, i + w)
+        if ch == "`" {
+            i = aq_skip_inline_backticks(text, i)
+        } else if ch == "📅" {
+            var j int = i + w
+            if j + 3 <= n && text.sub(j, j + 3) == "\uFE0F" { j = j + 3 }
+            while j < n && (text.sub(j, j + 1) == " " || text.sub(j, j + 1) == "\t") { j = j + 1 }
+            if due == "" && j + 10 <= n {
+                var cand str = text.sub(j, j + 10)
+                var next_ok bool = true
+                if j + 10 < n && aq_is_digit_byte(text.sub(j + 10, j + 11)) { next_ok = false }
+                if next_ok && aq_is_valid_date_key(cand) {
+                    due = cand
+                    i = j + 10
+                } else {
+                    i = i + w
+                }
+            } else {
+                i = i + w
+            }
+        } else if ch == "⏫" {
+            prio = "P0"
+            i = i + w
+        } else if ch == "🔼" {
+            if prio != "P0" { prio = "P1" }
+            i = i + w
+        } else if ch == "🔽" {
+            if prio == "" { prio = "P2" }
+            i = i + w
+        } else if w == 1 && (ch == "d" || ch == "D") && i + 14 <= n {
+            var prev_ok bool = i == 0 || (!aq_is_ascii_word_byte(text.sub(i - 1, i)) && text.sub(i - 1, i) != "#")
+            if prev_ok && aq_ascii_lower(text.sub(i, i + 4)) == "due:" {
+                var cand2 str = text.sub(i + 4, i + 14)
+                var next_ok2 bool = !(i + 14 < n && aq_is_digit_byte(text.sub(i + 14, i + 15)))
+                if due == "" && next_ok2 && aq_is_valid_date_key(cand2) {
+                    due = cand2
+                    i = i + 14
+                } else {
+                    i = i + 1
+                }
+            } else {
+                i = i + 1
+            }
+        } else if w == 1 && ch == "P" && i + 2 <= n {
+            var dch str = text.sub(i + 1, i + 2)
+            if dch == "0" || dch == "1" || dch == "2" {
+                var left_ok bool = i == 0 || (!aq_is_ascii_word_byte(text.sub(i - 1, i)) && text.sub(i - 1, i) != "#")
+                var right_ok bool = i + 2 >= n || !aq_is_ascii_word_byte(text.sub(i + 2, i + 3))
+                if left_ok && right_ok {
+                    if dch == "0" { prio = "P0" }
+                    else if dch == "1" && prio != "P0" { prio = "P1" }
+                    else if dch == "2" && prio == "" { prio = "P2" }
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+            } else {
+                i = i + 1
+            }
+        } else if w == 1 && ch == "#" {
+            var prev_ok2 bool = i == 0
+            if !prev_ok2 {
+                var pb str = text.sub(i - 1, i)
+                if pb == " " || pb == "\t" || pb == "(" || pb == "[" || pb == "," || pb == ";" {
+                    prev_ok2 = true
+                }
+            }
+            if prev_ok2 && i + 1 < n {
+                var tj int = i + 1
+                while tj < n {
+                    var tw int = cw(text, tj)
+                    if tw <= 0 { tw = 1 }
+                    var tch str = text.sub(tj, tj + tw)
+                    if aq_is_tag_stop_str(tch) { break }
+                    tj = tj + tw
+                }
+                var tag str = text.sub(i + 1, tj)
+                if tag != "" && !aq_all_digits(tag) {
+                    tags = aq_list_push_unique_ci(tags, tag)
+                }
+                i = tj
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + w
+        }
+    }
+    return AqTaskMeta { due: due, priority: prio, tags: tags }
+}
+
+/// Counts words in a single body line (CJK chars + ASCII words), strictly skipping inline backtick code spans.
+fn aq_count_line_words(line str) int {
+    var total int = 0
+    var in_ascii bool = false
+    var n int = blen(line)
+    var i int = 0
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if w == 1 && ch == "`" {
+            in_ascii = false
+            i = aq_skip_inline_backticks(line, i)
+        } else if w == 1 {
+            if aq_is_ascii_word_byte(ch) {
+                if !in_ascii {
+                    total = total + 1
+                    in_ascii = true
+                }
+            } else {
+                in_ascii = false
+            }
+            i = i + 1
+        } else {
+            in_ascii = false
+            if ch.len() > 0 {
+                var cp int = ch.char_at(0).to_codepoint()
+                if aq_is_cjk_cp(cp) {
+                    total = total + 1
+                }
+            }
+            i = i + w
+        }
+    }
+    return total
+}
+
+/// Extracts inline `#tags` from a body line (skipping inline backtick code spans and heading hashes).
+fn aq_extract_line_tags(line str, existing List<str>) List<str> {
+    var out List<str> = existing
+    var trimmed str = line.trim()
+    // Skip ATX heading prefix like `## Heading`
+    var start int = 0
+    var n int = blen(line)
+    if trimmed.starts_with("#") {
+        while start < n && (line.sub(start, start + 1) == " " || line.sub(start, start + 1) == "\t") {
+            start = start + 1
+        }
+        while start < n && line.sub(start, start + 1) == "#" {
+            start = start + 1
+        }
+    }
+    var i int = start
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if w == 1 && ch == "`" {
+            i = aq_skip_inline_backticks(line, i)
+        } else if w == 1 && ch == "#" {
+            var prev_ok bool = i == 0
+            if !prev_ok {
+                var pb str = line.sub(i - 1, i)
+                if pb == " " || pb == "\t" || pb == "(" || pb == "[" || pb == "," || pb == ";" || pb == "-" {
+                    prev_ok = true
+                }
+            }
+            if prev_ok && i + 1 < n {
+                var j int = i + 1
+                while j < n {
+                    var tw int = cw(line, j)
+                    if tw <= 0 { tw = 1 }
+                    var tch str = line.sub(j, j + tw)
+                    if aq_is_tag_stop_str(tch) { break }
+                    j = j + tw
+                }
+                var tag str = line.sub(i + 1, j)
+                if tag != "" && !aq_all_digits(tag) {
+                    out = aq_list_push_unique_ci(out, tag)
+                }
+                i = j
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + w
+        }
+    }
+    return out
+}
+
+/// Extracts wikilink targets `[[Target]]` / `[[Target#anchor|alias]]` from a body line,
+/// strictly skipping inline backtick code spans and escaped `\[[`.
+fn aq_extract_line_wikilinks(line str, existing List<str>) List<str> {
+    var out List<str> = existing
+    var n int = blen(line)
+    var i int = 0
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if w == 1 && ch == "`" {
+            i = aq_skip_inline_backticks(line, i)
+        } else if w == 1 && ch == "\\" && i + 1 < n {
+            var nw int = cw(line, i + 1)
+            if nw <= 0 { nw = 1 }
+            i = i + 1 + nw
+        } else if w == 1 && ch == "[" && i + 1 < n && line.sub(i + 1, i + 2) == "[" {
+            var j int = i + 2
+            var close_idx int = -1
+            while j + 1 < n {
+                if line.sub(j, j + 1) == "]" && line.sub(j + 1, j + 2) == "]" {
+                    close_idx = j
+                    break
+                }
+                if line.sub(j, j + 1) == "[" && line.sub(j + 1, j + 2) == "[" {
+                    break
+                }
+                var wj int = cw(line, j)
+                if wj <= 0 { wj = 1 }
+                j = j + wj
+            }
+            if close_idx > i + 2 {
+                var inner str = line.sub(i + 2, close_idx).trim()
+                if inner.contains("|") {
+                    var pp = util.split_once(inner, "|")
+                    if pp.len() == 2 { inner = pp[0].trim() }
+                }
+                if inner.contains("#") {
+                    var hp = util.split_once(inner, "#")
+                    if hp.len() == 2 { inner = hp[0].trim() }
+                }
+                if inner != "" {
+                    out = aq_list_push_unique_ci(out, inner)
+                }
+                i = close_idx + 2
+            } else {
+                i = i + 2
+            }
+        } else {
+            i = i + w
+        }
+    }
+    return out
+}
+
+// ===== Declarative DSL & Structured Query Parser =====
+
+/// Splits `where` expression by `,` or `;` while respecting quoted strings `"..."` / `'...'`.
+fn aq_split_where_tokens(raw str) List<str> {
+    var out List<str> = []
+    var n int = blen(raw)
+    var start int = 0
+    var i int = 0
+    var in_q str = ""
+    while i < n {
+        var w int = cw(raw, i)
+        if w <= 0 { w = 1 }
+        var ch str = raw.sub(i, i + w)
+        if in_q != "" {
+            if ch == "\\" && i + 1 < n {
+                var nw int = cw(raw, i + 1)
+                if nw <= 0 { nw = 1 }
+                i = i + 1 + nw
+            } else if ch == in_q {
+                in_q = ""
+                i = i + 1
+            } else {
+                i = i + w
+            }
+        } else if ch == "\"" || ch == "'" {
+            in_q = ch
+            i = i + 1
+        } else if ch == "," || ch == ";" {
+            var part str = raw.sub(start, i).trim()
+            if part != "" { out.push(part) }
+            i = i + 1
+            start = i
+        } else {
+            i = i + w
+        }
+    }
+    var tail str = raw.sub(start, n).trim()
+    if tail != "" { out.push(tail) }
+    return out
+}
+
+/// Finds first top-level operator (`!=`, `>=`, `<=`, `>`, `<`, `=`) outside quotes.
+/// Returns [op, left, right] or empty list if none found.
+fn aq_split_predicate_op(tok str) List<str> {
+    var out List<str> = []
+    var n int = blen(tok)
+    var i int = 0
+    var in_q str = ""
+    while i < n {
+        var w int = cw(tok, i)
+        if w <= 0 { w = 1 }
+        var ch str = tok.sub(i, i + w)
+        if in_q != "" {
+            if ch == "\\" && i + 1 < n {
+                var nw int = cw(tok, i + 1)
+                if nw <= 0 { nw = 1 }
+                i = i + 1 + nw
+            } else if ch == in_q {
+                in_q = ""
+                i = i + 1
+            } else {
+                i = i + w
+            }
+        } else if ch == "\"" || ch == "'" {
+            in_q = ch
+            i = i + 1
+        } else if w == 1 && (ch == "!" || ch == ">" || ch == "<" || ch == "=") {
+            var op str = ""
+            var op_len int = 0
+            if i + 1 < n && tok.sub(i + 1, i + 2) == "=" {
+                if ch == "!" {
+                    op = "!="
+                    op_len = 2
+                } else if ch == ">" {
+                    op = ">="
+                    op_len = 2
+                } else if ch == "<" {
+                    op = "<="
+                    op_len = 2
+                } else if ch == "=" {
+                    op = "="
+                    op_len = 2
+                }
+            } else if ch == ">" || ch == "<" || ch == "=" {
+                op = ch
+                op_len = 1
+            }
+            if op != "" {
+                out.push(op)
+                out.push(tok.sub(0, i).trim())
+                out.push(tok.sub(i + op_len, n).trim())
+                return out
+            }
+            i = i + 1
+        } else {
+            i = i + w
+        }
+    }
+    return out
+}
+
+type AqWhereOut = {
+    preds: List<AqPred>
+    errors: List<AqError>
+}
+
+fn aq_parse_where_expr(raw str, line_no int, preds_in List<AqPred>, errs_in List<AqError>) AqWhereOut {
+    var preds List<AqPred> = preds_in
+    var errs List<AqError> = errs_in
+    var tokens = aq_split_where_tokens(raw)
+    var i int = 0
+    while i < tokens.len() {
+        var tok str = tokens[i].trim()
+        var tl str = aq_ascii_lower(tok)
+        if tl == "has:tasks" || tl == "has_tasks" {
+            preds.push(AqPred { kind: "has_tasks", key: "tasks", val: "true", val_lower: "true", num_val: 0, bool_val: true, line: line_no })
+        } else if tl == "has:links" || tl == "has_links" {
+            preds.push(AqPred { kind: "has_links", key: "links", val: "true", val_lower: "true", num_val: 0, bool_val: true, line: line_no })
+        } else {
+            var sp = aq_split_predicate_op(tok)
+            if sp.len() != 3 {
+                errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行无效筛选条件（缺少运算符或格式错误）：" + tok })
+            } else {
+                var op str = sp[0]
+                var lhs_raw str = sp[1]
+                var rhs_raw str = sp[2]
+                var lhs str = aq_ascii_lower(lhs_raw)
+                var rhs str = aq_unquote(rhs_raw).trim()
+                var rhs_l str = aq_ascii_lower(rhs)
+                if lhs == "" || rhs == "" {
+                    errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行筛选条件缺少字段名或值：" + tok })
+                } else if lhs == "-path" || lhs == "exclude_path" {
+                    if op != "=" {
+                        errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行 " + lhs_raw + " 仅支持 = 运算符" })
+                    } else {
+                        var fp str = aq_validate_folder_prefix(rhs)
+                        if fp.starts_with("err:") {
+                            errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行排除路径非法：" + fp.slice(4, fp.len()) })
+                        } else {
+                            var norm_p str = fp.slice(3, fp.len())
+                            preds.push(AqPred { kind: "exclude_path", key: "path", val: norm_p, val_lower: aq_ascii_lower(norm_p), num_val: 0, bool_val: true, line: line_no })
+                        }
+                    }
+                } else if !aq_is_valid_ident(lhs) {
+                    errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行筛选字段名非法：" + lhs_raw })
+                } else if lhs == "has_tasks" {
+                    if op != "=" || (rhs_l != "true" && rhs_l != "false" && rhs_l != "1" && rhs_l != "0") {
+                        errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行 has_tasks 仅支持 true/false：" + tok })
+                    } else {
+                        var bv bool = rhs_l == "true" || rhs_l == "1"
+                        preds.push(AqPred { kind: "has_tasks", key: "tasks", val: rhs, val_lower: rhs_l, num_val: 0, bool_val: bv, line: line_no })
+                    }
+                } else if lhs == "has_links" {
+                    if op != "=" || (rhs_l != "true" && rhs_l != "false" && rhs_l != "1" && rhs_l != "0") {
+                        errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行 has_links 仅支持 true/false：" + tok })
+                    } else {
+                        var bv2 bool = rhs_l == "true" || rhs_l == "1"
+                        preds.push(AqPred { kind: "has_links", key: "links", val: rhs, val_lower: rhs_l, num_val: 0, bool_val: bv2, line: line_no })
+                    }
+                } else if lhs == "min_words" {
+                    var mw = aq_parse_strict_int(rhs)
+                    if op != "=" || !mw.ok || mw.val < 0 {
+                        errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行 min_words 必须为非负整数：" + tok })
+                    } else {
+                        preds.push(AqPred { kind: "min_words", key: "words", val: rhs, val_lower: rhs_l, num_val: mw.val, bool_val: true, line: line_no })
+                    }
+                } else if lhs == "contains" {
+                    if op != "=" {
+                        errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行 contains 仅支持 = 运算符" })
+                    } else {
+                        preds.push(AqPred { kind: "contains", key: "contains", val: rhs, val_lower: rhs_l, num_val: 0, bool_val: true, line: line_no })
+                    }
+                } else if lhs == "tag" {
+                    var clean_tag str = rhs
+                    if clean_tag.starts_with("#") {
+                        clean_tag = clean_tag.slice(1, clean_tag.len()).trim()
+                    }
+                    if clean_tag == "" {
+                        errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行标签值不能为空：" + tok })
+                    } else if op == "=" {
+                        preds.push(AqPred { kind: "tag", key: "tag", val: clean_tag, val_lower: aq_ascii_lower(clean_tag), num_val: 0, bool_val: true, line: line_no })
+                    } else if op == "!=" {
+                        preds.push(AqPred { kind: "tag", key: "tag", val: clean_tag, val_lower: aq_ascii_lower(clean_tag), num_val: 0, bool_val: false, line: line_no })
+                    } else {
+                        errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行 tag 不支持运算符 " + op })
+                    }
+                } else if op == ">=" || op == "<=" || op == ">" || op == "<" {
+                    var num = aq_parse_scaled_num(rhs)
+                    if !num.ok {
+                        errs.push(AqError { line: line_no, code: "invalid_where", message: "第 " + line_no.str() + " 行数值比较右值无效：" + tok })
+                    } else {
+                        var pk str = "field_gt"
+                        if op == ">=" { pk = "field_ge" }
+                        else if op == "<=" { pk = "field_le" }
+                        else if op == "<" { pk = "field_lt" }
+                        preds.push(AqPred { kind: pk, key: lhs, val: rhs, val_lower: rhs_l, num_val: num.val, bool_val: true, line: line_no })
+                    }
+                } else if op == "!=" {
+                    preds.push(AqPred { kind: "field_ne", key: lhs, val: rhs, val_lower: rhs_l, num_val: 0, bool_val: true, line: line_no })
+                } else {
+                    // op == "="
+                    if lhs == "status" {
+                        preds.push(AqPred { kind: "status", key: "status", val: rhs, val_lower: rhs_l, num_val: 0, bool_val: true, line: line_no })
+                    } else if lhs == "priority" {
+                        preds.push(AqPred { kind: "priority", key: "priority", val: rhs, val_lower: rhs_l, num_val: 0, bool_val: true, line: line_no })
+                    } else if lhs == "ext" {
+                        var ext_v str = rhs_l
+                        if ext_v.starts_with(".") { ext_v = ext_v.slice(1, ext_v.len()) }
+                        preds.push(AqPred { kind: "ext", key: "ext", val: ext_v, val_lower: ext_v, num_val: 0, bool_val: true, line: line_no })
+                    } else if lhs == "path" {
+                        preds.push(AqPred { kind: "path", key: "path", val: rhs, val_lower: rhs_l, num_val: 0, bool_val: true, line: line_no })
+                    } else if lhs == "folder" {
+                        preds.push(AqPred { kind: "folder", key: "folder", val: rhs, val_lower: rhs_l, num_val: 0, bool_val: true, line: line_no })
+                    } else {
+                        preds.push(AqPred { kind: "field_eq", key: lhs, val: rhs, val_lower: rhs_l, num_val: 0, bool_val: true, line: line_no })
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return AqWhereOut { preds: preds, errors: errs }
+}
+
+fn aq_default_fields() List<str> {
+    var out List<str> = []
+    out.push("title")
+    out.push("status")
+    out.push("priority")
+    out.push("updated")
+    out.push("words")
+    return out
+}
+
+fn aq_json_obj_str(obj_json str, key str) str {
+    var raw str = ""
+    try {
+        raw = json.get(obj_json, key).trim()
+    } catch (e) {
+        return ""
+    }
+    if raw == "" || raw == "null" {
+        return ""
+    }
+    if raw.starts_with("\"") && raw.ends_with("\"") {
+        try {
+            return json.as_string(json.parse(raw))
+        } catch (e) {
+            return aq_unquote(raw)
+        }
+    }
+    return raw
+}
+
+fn aq_parse_query_spec(query_text str, view_in str, from_in str, where_in str, fields_in str, sort_in str, limit_in int, metric_field_in str, group_by_in str) AqSpec {
+    var view_type str = "table"
+    var from_prefix str = ""
+    var where_raw str = ""
+    var preds List<AqPred> = []
+    var fields List<str> = []
+    var sort_field str = "updated"
+    var sort_dir str = "desc"
+    var limit_val int = 50
+    var metric_field str = ""
+    var group_by str = ""
+    var errs List<AqError> = []
+
+    var qt str = query_text
+    if qt.starts_with("\uFEFF") {
+        var bp = util.split_once(qt, "\uFEFF")
+        if bp.len() == 2 { qt = bp[1] }
+    }
+
+    var qt_trim str = qt.trim()
+    var eff_view str = view_in
+    var eff_from str = from_in
+    var eff_where str = where_in
+    var eff_fields str = fields_in
+    var eff_sort str = sort_in
+    var eff_limit int = limit_in
+    var eff_metric str = metric_field_in
+    var eff_group str = group_by_in
+    var used_json_obj bool = false
+
+    if qt_trim.starts_with("{") && qt_trim.ends_with("}") {
+        var parsed_ok bool = true
+        try {
+            var jo = json.parse(qt_trim)
+            var enc_jo str = json.encode(jo).trim()
+            if enc_jo.starts_with("{") && enc_jo.ends_with("}") {
+                used_json_obj = true
+                var jv str = aq_json_obj_str(qt_trim, "view")
+                if jv == "" { jv = aq_json_obj_str(qt_trim, "view_type") }
+                if jv != "" { eff_view = jv }
+                var jfr str = aq_json_obj_str(qt_trim, "from")
+                if jfr != "" { eff_from = jfr }
+                var jwh str = aq_json_obj_str(qt_trim, "where")
+                if jwh == "" { jwh = aq_json_obj_str(qt_trim, "where_expr") }
+                if jwh != "" { eff_where = jwh }
+                var jf_raw str = json.get(qt_trim, "fields").trim()
+                if jf_raw != "" && jf_raw != "null" {
+                    if jf_raw.starts_with("[") {
+                        var farr = json.parse(jf_raw)
+                        var flen int = json.len(farr)
+                        var fji int = 0
+                        var fbuf str = ""
+                        while fji < flen {
+                            if fji > 0 { fbuf = fbuf + ", " }
+                            fbuf = fbuf + json.as_string(json.get_at(farr, fji))
+                            fji = fji + 1
+                        }
+                        eff_fields = fbuf
+                    } else {
+                        eff_fields = aq_json_obj_str(qt_trim, "fields")
+                    }
+                }
+                var jso str = aq_json_obj_str(qt_trim, "sort")
+                if jso != "" { eff_sort = jso }
+                var jlim str = aq_json_obj_str(qt_trim, "limit")
+                if jlim != "" {
+                    var lpj = aq_parse_strict_int(jlim)
+                    if lpj.ok { eff_limit = lpj.val }
+                }
+                var jmf str = aq_json_obj_str(qt_trim, "metric_field")
+                if jmf != "" { eff_metric = jmf }
+                var jgb str = aq_json_obj_str(qt_trim, "group_by")
+                if jgb != "" { eff_group = jgb }
+            } else {
+                parsed_ok = false
+            }
+        } catch (e) {
+            parsed_ok = false
+        }
+        if !parsed_ok {
+            errs.push(AqError { line: 1, code: "syntax", message: "第 1 行 JSON 查询对象解析失败" })
+            used_json_obj = true
+        }
+    }
+
+    if qt_trim != "" && !used_json_obj {
+        var lines = qt.split("\n")
+        var li int = 0
+        while li < lines.len() {
+            var line_no int = li + 1
+            var raw_line str = lines[li]
+            if raw_line.ends_with("\r") {
+                raw_line = raw_line.slice(0, raw_line.len() - 1)
+            }
+            var trimmed str = raw_line.trim()
+            if trimmed == "" || trimmed.starts_with("#") {
+                li = li + 1
+                continue
+            }
+            if !trimmed.contains(":") {
+                errs.push(AqError { line: line_no, code: "syntax", message: "第 " + line_no.str() + " 行语法错误（缺少 key: value 分隔符）：" + trimmed })
+                li = li + 1
+                continue
+            }
+            var kv = util.split_once(trimmed, ":")
+            var k str = aq_ascii_lower(kv[0].trim())
+            var v str = kv[1].trim()
+
+            if k == "view" {
+                var vl str = aq_ascii_lower(aq_unquote(v))
+                if vl == "table" || vl == "list" || vl == "tasks" || vl == "metrics" {
+                    view_type = vl
+                } else {
+                    errs.push(AqError { line: line_no, code: "invalid_view", message: "第 " + line_no.str() + " 行不支持的视图类型：" + v + "（仅支持 table / list / tasks / metrics）" })
+                }
+            } else if k == "from" {
+                var fp str = aq_validate_folder_prefix(v)
+                if fp.starts_with("err:") {
+                    errs.push(AqError { line: line_no, code: "invalid_from", message: "第 " + line_no.str() + " 行 " + fp.slice(4, fp.len()) })
+                } else {
+                    from_prefix = fp.slice(3, fp.len())
+                }
+            } else if k == "where" {
+                if v != "" {
+                    if where_raw != "" { where_raw = where_raw + ", " + v } else { where_raw = v }
+                    var wo = aq_parse_where_expr(v, line_no, preds, errs)
+                    preds = wo.preds
+                    errs = wo.errors
+                }
+            } else if k == "fields" {
+                fields = []
+                if v != "" {
+                    var fparts = v.split(",")
+                    var fi int = 0
+                    while fi < fparts.len() {
+                        var fstr str = aq_unquote(fparts[fi]).trim()
+                        if fstr != "" {
+                            if !aq_is_valid_ident(fstr) {
+                                errs.push(AqError { line: line_no, code: "invalid_field", message: "第 " + line_no.str() + " 行无效字段名：" + fstr })
+                            } else {
+                                fields = aq_list_push_unique_ci(fields, fstr)
+                            }
+                        }
+                        fi = fi + 1
+                    }
+                }
+            } else if k == "sort" {
+                var sv str = aq_unquote(v).trim()
+                if sv != "" {
+                    var sparts = sv.split(" ")
+                    var sf str = ""
+                    var sd str = ""
+                    var si int = 0
+                    var extra bool = false
+                    while si < sparts.len() {
+                        var st str = sparts[si].trim()
+                        if st != "" {
+                            if sf == "" { sf = st }
+                            else if sd == "" { sd = aq_ascii_lower(st) }
+                            else { extra = true }
+                        }
+                        si = si + 1
+                    }
+                    if extra || !aq_is_valid_ident(sf) {
+                        errs.push(AqError { line: line_no, code: "invalid_sort", message: "第 " + line_no.str() + " 行无效排序语句：" + v })
+                    } else if sd != "" && sd != "asc" && sd != "desc" {
+                        errs.push(AqError { line: line_no, code: "invalid_sort", message: "第 " + line_no.str() + " 行无效排序方向：" + sd + "（仅支持 asc / desc）" })
+                    } else {
+                        sort_field = aq_ascii_lower(sf)
+                        if sd != "" { sort_dir = sd } else { sort_dir = "asc" }
+                    }
+                }
+            } else if k == "limit" {
+                var lp = aq_parse_strict_int(v)
+                if !lp.ok {
+                    errs.push(AqError { line: line_no, code: "invalid_limit", message: "第 " + line_no.str() + " 行 limit 必须为整数：" + v })
+                } else {
+                    limit_val = lp.val
+                    if limit_val < 1 { limit_val = 1 }
+                    if limit_val > 200 { limit_val = 200 }
+                }
+            } else if k == "metric_field" {
+                var mf str = aq_unquote(v).trim()
+                if mf != "" {
+                    if !aq_is_valid_ident(mf) {
+                        errs.push(AqError { line: line_no, code: "invalid_metric_field", message: "第 " + line_no.str() + " 行无效指标字段名：" + mf })
+                    } else {
+                        metric_field = aq_ascii_lower(mf)
+                    }
+                }
+            } else if k == "group_by" {
+                var gb str = aq_unquote(v).trim()
+                if gb != "" {
+                    if !aq_is_valid_ident(gb) {
+                        errs.push(AqError { line: line_no, code: "invalid_group_by", message: "第 " + line_no.str() + " 行无效分组字段名：" + gb })
+                    } else {
+                        group_by = aq_ascii_lower(gb)
+                    }
+                }
+            } else {
+                errs.push(AqError { line: line_no, code: "unknown_key", message: "第 " + line_no.str() + " 行未知查询关键字：" + kv[0].trim() })
+            }
+            li = li + 1
+        }
+    } else {
+        // Structured JSON mode
+        if eff_view.trim() != "" {
+            var vl2 str = aq_ascii_lower(eff_view.trim())
+            if vl2 == "table" || vl2 == "list" || vl2 == "tasks" || vl2 == "metrics" {
+                view_type = vl2
+            } else {
+                errs.push(AqError { line: 1, code: "invalid_view", message: "不支持的视图类型：" + eff_view })
+            }
+        }
+        if eff_from.trim() != "" {
+            var fp2 str = aq_validate_folder_prefix(eff_from)
+            if fp2.starts_with("err:") {
+                errs.push(AqError { line: 1, code: "invalid_from", message: fp2.slice(4, fp2.len()) })
+            } else {
+                from_prefix = fp2.slice(3, fp2.len())
+            }
+        }
+        if eff_where.trim() != "" {
+            where_raw = eff_where.trim()
+            var wo2 = aq_parse_where_expr(where_raw, 1, preds, errs)
+            preds = wo2.preds
+            errs = wo2.errors
+        }
+        if eff_fields.trim() != "" {
+            var fparts2 = eff_fields.split(",")
+            var fi2 int = 0
+            while fi2 < fparts2.len() {
+                var fstr2 str = aq_unquote(fparts2[fi2]).trim()
+                if fstr2 != "" {
+                    if !aq_is_valid_ident(fstr2) {
+                        errs.push(AqError { line: 1, code: "invalid_field", message: "无效字段名：" + fstr2 })
+                    } else {
+                        fields = aq_list_push_unique_ci(fields, fstr2)
+                    }
+                }
+                fi2 = fi2 + 1
+            }
+        }
+        if eff_sort.trim() != "" {
+            var sparts2 = eff_sort.trim().split(" ")
+            var sf2 str = ""
+            var sd2 str = ""
+            var si2 int = 0
+            var extra2 bool = false
+            while si2 < sparts2.len() {
+                var st2 str = sparts2[si2].trim()
+                if st2 != "" {
+                    if sf2 == "" { sf2 = st2 }
+                    else if sd2 == "" { sd2 = aq_ascii_lower(st2) }
+                    else { extra2 = true }
+                }
+                si2 = si2 + 1
+            }
+            if extra2 || !aq_is_valid_ident(sf2) {
+                errs.push(AqError { line: 1, code: "invalid_sort", message: "无效排序语句：" + eff_sort })
+            } else if sd2 != "" && sd2 != "asc" && sd2 != "desc" {
+                errs.push(AqError { line: 1, code: "invalid_sort", message: "无效排序方向：" + sd2 })
+            } else {
+                sort_field = aq_ascii_lower(sf2)
+                if sd2 != "" { sort_dir = sd2 } else { sort_dir = "asc" }
+            }
+        }
+        if eff_limit != 0 {
+            limit_val = eff_limit
+            if limit_val < 1 { limit_val = 1 }
+            if limit_val > 200 { limit_val = 200 }
+        }
+        if eff_metric.trim() != "" {
+            var mf2 str = eff_metric.trim()
+            if !aq_is_valid_ident(mf2) {
+                errs.push(AqError { line: 1, code: "invalid_metric_field", message: "无效指标字段名：" + mf2 })
+            } else {
+                metric_field = aq_ascii_lower(mf2)
+            }
+        }
+        if eff_group.trim() != "" {
+            var gb2 str = eff_group.trim()
+            if !aq_is_valid_ident(gb2) {
+                errs.push(AqError { line: 1, code: "invalid_group_by", message: "无效分组字段名：" + gb2 })
+            } else {
+                group_by = aq_ascii_lower(gb2)
+            }
+        }
+    }
+
+    if fields.len() == 0 {
+        fields = aq_default_fields()
+    }
+
+    return AqSpec {
+        view_type: view_type,
+        from: from_prefix,
+        where_raw: where_raw,
+        preds: preds,
+        fields: fields,
+        sort_field: sort_field,
+        sort_dir: sort_dir,
+        limit: limit_val,
+        metric_field: metric_field,
+        group_by: group_by,
+        errors: errs,
+    }
+}
+
+// ===== Workspace Document Scanner (100% Pure Read-Only) =====
+
+fn aq_scan_doc(rel str, ws_canon str) AqDoc {
+    var full str = wsys.resolve_path(rel)
+    var fmt str = aq_doc_ext_of(rel)
+    var stem str = aq_doc_stem_of(rel)
+    var folder str = aq_folder_of(rel)
+    var mt int = fs.mtime(full)
+    var raw_env str = fs.versioned_read(full)
+    var pf = aq_split_env(raw_env)
+    if pf[0] != "ok" {
+        return AqDoc {
+            path: "",
+            folder: "",
+            stem: "",
+            fmt: "",
+            title: "",
+            status: "",
+            priority: "",
+            updated: "",
+            mtime: 0,
+            words: 0,
+            tasks_open: 0,
+            tasks_done: 0,
+            in_links: 0,
+            out_links: 0,
+            tags: [],
+            aliases: [],
+            props: [],
+            out_targets: [],
+            tasks: [],
+            search_blob: "",
+        }
+    }
+    var raw str = pf[3]
+    var sp = aq_split_doc(raw)
+    var has_fm bool = sp[1] == "1"
+    var fm str = sp[3]
+    var body str = sp[5]
+
+    var fm_lines int = 0
+    if has_fm {
+        fm_lines = aq_count_lf(sp[2] + sp[3] + sp[4])
+    }
+
+    var props List<AqProp> = aq_parse_fm_props(fm)
+    var tags List<str> = aq_parse_fm_list(fm, "tags")
+    var aliases List<str> = aq_parse_fm_list(fm, "aliases")
+
+    var title str = aq_props_get(props, "title")
+    var status str = aq_props_get(props, "status")
+    var priority str = aq_props_get(props, "priority")
+    var updated str = aq_props_get(props, "updated")
+    if updated == "" { updated = aq_props_get(props, "updated_at") }
+    if updated == "" { updated = aq_props_get(props, "date") }
+    if updated == "" && mt > 0 {
+        updated = aq_epoch_to_date(mt)
+    }
+
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var fence_ch str = "`"
+    var fence_len int = 0
+    var words int = 0
+    var tasks_open int = 0
+    var tasks_done int = 0
+    var out_targets List<str> = []
+    var tasks List<AqTask> = []
+    var body_plain_acc str = ""
+    var first_h1 str = ""
+
+    var li int = 0
+    while li < lines.len() {
+        var raw_line str = lines[li]
+        var line str = raw_line
+        if line.ends_with("\r") {
+            line = line.slice(0, line.len() - 1)
+        }
+        var trimmed str = line.trim()
+        if !in_fence {
+            var r1 int = aq_fence_run(trimmed, "`")
+            var r2 int = aq_fence_run(trimmed, "~")
+            if r1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = r1
+                li = li + 1
+                continue
+            }
+            if r2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = r2
+                li = li + 1
+                continue
+            }
+        } else {
+            if aq_is_fence_close(trimmed, fence_ch, fence_len) {
+                in_fence = false
+            }
+            li = li + 1
+            continue
+        }
+
+        if first_h1 == "" && trimmed.starts_with("# ") {
+            var hp = util.split_once(trimmed, "# ")
+            if hp.len() == 2 {
+                var hcand str = hp[1].trim()
+                if hcand != "" { first_h1 = hcand }
+            }
+        }
+
+        words = words + aq_count_line_words(line)
+        tags = aq_extract_line_tags(line, tags)
+        out_targets = aq_extract_line_wikilinks(line, out_targets)
+
+        var mk_rel int = aq_find_task_marker_rel(line)
+        if mk_rel >= 0 {
+            var mk str = line.sub(mk_rel, mk_rel + 1)
+            var is_done bool = mk == "x" || mk == "X"
+            if is_done {
+                tasks_done = tasks_done + 1
+            } else {
+                tasks_open = tasks_open + 1
+            }
+            var ttext str = ""
+            if mk_rel + 3 <= blen(line) {
+                ttext = line.sub(mk_rel + 3, blen(line)).trim()
+            }
+            var tmeta = aq_parse_task_meta(ttext)
+            var tln int = fm_lines + li + 1
+            var doc_title_now str = title
+            if doc_title_now == "" { doc_title_now = first_h1 }
+            if doc_title_now == "" { doc_title_now = stem }
+            tasks.push(AqTask {
+                path: rel,
+                title: doc_title_now,
+                line: tln,
+                text: ttext,
+                done: is_done,
+                priority: tmeta.priority,
+                due: tmeta.due,
+                tags: tmeta.tags,
+            })
+        }
+
+        if blen(body_plain_acc) < 16384 && trimmed != "" {
+            body_plain_acc = body_plain_acc + " " + trimmed
+        }
+
+        li = li + 1
+    }
+
+    if title == "" { title = first_h1 }
+    if title == "" { title = stem }
+
+    // Ensure task titles reflect resolved document title
+    var ti int = 0
+    while ti < tasks.len() {
+        tasks[ti].title = title
+        ti = ti + 1
+    }
+
+    var blob str = aq_ascii_lower(title + " " + rel + " " + body_plain_acc)
+
+    return AqDoc {
+        path: rel,
+        folder: folder,
+        stem: stem,
+        fmt: fmt,
+        title: title,
+        status: status,
+        priority: priority,
+        updated: updated,
+        mtime: mt,
+        words: words,
+        tasks_open: tasks_open,
+        tasks_done: tasks_done,
+        in_links: 0,
+        out_links: out_targets.len(),
+        tags: tags,
+        aliases: aliases,
+        props: props,
+        out_targets: out_targets,
+        tasks: tasks,
+        search_blob: blob,
+    }
+}
+
+type AqScanOut = {
+    docs: List<AqDoc>
+    scanned_docs: int
+    truncated: bool
+}
+
+fn aq_scan_workspace() AqScanOut {
+    var ws str = wsys.root_dir()
+    var ws_canon str = aq_slash_norm(fs.canonical(ws))
+    var tj str = fs.tree(ws, 8)
+    var segs List<str> = tj.split("{\"id\":")
+    var rels List<str> = []
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = aq_decode_tree_id(head[0])
+                var norm str = aq_validate_doc_path(rel)
+                if norm != "" && aq_verify_existing_doc(norm, ws_canon) {
+                    rels.push(norm)
+                }
+            }
+        }
+        i = i + 1
+    }
+    var sorted_rels = aq_sort_strings(rels)
+    var max_docs int = 2000
+    var truncated bool = false
+    var docs List<AqDoc> = []
+    var k int = 0
+    while k < sorted_rels.len() {
+        if docs.len() >= max_docs {
+            truncated = true
+            break
+        }
+        var d = aq_scan_doc(sorted_rels[k], ws_canon)
+        if d.path != "" {
+            docs.push(d)
+        }
+        k = k + 1
+    }
+
+    // Resolve wikilinks across scanned docs to populate in_links deterministically
+    var di int = 0
+    while di < docs.len() {
+        var cur_doc = docs[di]
+        var targets = cur_doc.out_targets
+        var tj2 int = 0
+        while tj2 < targets.len() {
+            var tgt_raw str = targets[tj2]
+            var tgt_l str = aq_ascii_lower(tgt_raw)
+            var matched_idx int = -1
+            var cand int = 0
+            while cand < docs.len() {
+                if cand != di {
+                    var cand_doc = docs[cand]
+                    var cpath_l str = aq_ascii_lower(cand_doc.path)
+                    var cstem_l str = aq_ascii_lower(cand_doc.stem)
+                    if cpath_l == tgt_l || cstem_l == tgt_l || cpath_l == tgt_l + ".ad" || cpath_l == tgt_l + ".md" || aq_list_contains_ci(cand_doc.aliases, tgt_raw) {
+                        matched_idx = cand
+                        break
+                    }
+                }
+                cand = cand + 1
+            }
+            if matched_idx >= 0 {
+                docs[matched_idx].in_links = docs[matched_idx].in_links + 1
+            }
+            tj2 = tj2 + 1
+        }
+        di = di + 1
+    }
+
+    return AqScanOut { docs: docs, scanned_docs: docs.len(), truncated: truncated }
+}
+
+// ===== Field Accessor, Predicate Matching & Sorting =====
+
+fn aq_doc_field_str(d AqDoc, key_lower str) str {
+    if key_lower == "title" { return d.title }
+    if key_lower == "path" { return d.path }
+    if key_lower == "folder" { return d.folder }
+    if key_lower == "ext" { return d.fmt }
+    if key_lower == "status" { return d.status }
+    if key_lower == "priority" { return d.priority }
+    if key_lower == "updated" { return d.updated }
+    if key_lower == "words" { return d.words.str() }
+    if key_lower == "tasks_open" { return d.tasks_open.str() }
+    if key_lower == "tasks_done" { return d.tasks_done.str() }
+    if key_lower == "tasks" {
+        var tot int = d.tasks_open + d.tasks_done
+        if tot == 0 { return "0/0" }
+        var pct int = (d.tasks_done * 100) / tot
+        return d.tasks_done.str() + "/" + tot.str() + " (" + pct.str() + "%)"
+    }
+    if key_lower == "in_links" { return d.in_links.str() }
+    if key_lower == "out_links" { return d.out_links.str() }
+    if key_lower == "tags" {
+        var out str = ""
+        var i int = 0
+        while i < d.tags.len() {
+            if i > 0 { out = out + ", " }
+            out = out + "#" + d.tags[i]
+            i = i + 1
+        }
+        return out
+    }
+    return aq_props_get(d.props, key_lower)
+}
+
+fn aq_doc_field_num(d AqDoc, key_lower str) AqScaledNum {
+    if key_lower == "words" { return AqScaledNum { ok: true, val: d.words * 1000 } }
+    if key_lower == "tasks_open" { return AqScaledNum { ok: true, val: d.tasks_open * 1000 } }
+    if key_lower == "tasks_done" { return AqScaledNum { ok: true, val: d.tasks_done * 1000 } }
+    if key_lower == "tasks" {
+        var tot int = d.tasks_open + d.tasks_done
+        if tot == 0 { return AqScaledNum { ok: true, val: 0 } }
+        return AqScaledNum { ok: true, val: ((d.tasks_done * 100) / tot) * 1000 }
+    }
+    if key_lower == "in_links" { return AqScaledNum { ok: true, val: d.in_links * 1000 } }
+    if key_lower == "out_links" { return AqScaledNum { ok: true, val: d.out_links * 1000 } }
+    var v str = aq_props_get(d.props, key_lower)
+    if v == "" { return AqScaledNum { ok: false, val: 0 } }
+    return aq_parse_scaled_num(v)
+}
+
+fn aq_doc_has_tag(d AqDoc, want_lower str) bool {
+    var tags = d.tags
+    var i int = 0
+    while i < tags.len() {
+        var tl str = aq_ascii_lower(tags[i])
+        if tl == want_lower || tl.starts_with(want_lower + "/") {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn aq_doc_matches_spec(d AqDoc, qspec AqSpec) bool {
+    if qspec.from != "" {
+        var from_l str = aq_ascii_lower(qspec.from)
+        var path_l str = aq_ascii_lower(d.path)
+        if !path_l.starts_with(from_l) {
+            return false
+        }
+    }
+    var i int = 0
+    while i < qspec.preds.len() {
+        var p = qspec.preds[i]
+        if p.kind == "tag" {
+            var has_t bool = aq_doc_has_tag(d, p.val_lower)
+            if p.bool_val && !has_t { return false }
+            if !p.bool_val && has_t { return false }
+        } else if p.kind == "status" {
+            if aq_ascii_lower(d.status) != p.val_lower { return false }
+        } else if p.kind == "priority" {
+            if aq_ascii_lower(d.priority) != p.val_lower { return false }
+        } else if p.kind == "ext" {
+            if aq_ascii_lower(d.fmt) != p.val_lower { return false }
+        } else if p.kind == "has_tasks" {
+            var ht bool = (d.tasks_open + d.tasks_done) > 0
+            if ht != p.bool_val { return false }
+        } else if p.kind == "has_links" {
+            var hl bool = (d.in_links + d.out_links) > 0
+            if hl != p.bool_val { return false }
+        } else if p.kind == "min_words" {
+            if d.words < p.num_val { return false }
+        } else if p.kind == "contains" {
+            if !d.search_blob.contains(p.val_lower) { return false }
+        } else if p.kind == "exclude_path" {
+            if p.val_lower != "" {
+                var pl str = aq_ascii_lower(d.path)
+                var excl_no_slash str = p.val_lower
+                if excl_no_slash.ends_with("/") {
+                    excl_no_slash = excl_no_slash.slice(0, excl_no_slash.len() - 1)
+                }
+                if pl.starts_with(p.val_lower) || pl == excl_no_slash {
+                    return false
+                }
+            }
+        } else if p.kind == "path" {
+            var pl2 str = aq_ascii_lower(d.path)
+            if !pl2.starts_with(p.val_lower) { return false }
+        } else if p.kind == "folder" {
+            var fl str = aq_ascii_lower(d.folder)
+            var want_f str = p.val_lower
+            if want_f.ends_with("/") { want_f = want_f.slice(0, want_f.len() - 1) }
+            if fl != want_f && !fl.starts_with(want_f + "/") { return false }
+        } else if p.kind == "field_eq" {
+            var fv str = aq_ascii_lower(aq_doc_field_str(d, p.key))
+            if fv != p.val_lower { return false }
+        } else if p.kind == "field_ne" {
+            var fv2 str = aq_ascii_lower(aq_doc_field_str(d, p.key))
+            if fv2 == p.val_lower { return false }
+        } else if p.kind == "field_gt" || p.kind == "field_ge" || p.kind == "field_lt" || p.kind == "field_le" {
+            var fnv = aq_doc_field_num(d, p.key)
+            if !fnv.ok { return false }
+            if p.kind == "field_gt" && !(fnv.val > p.num_val) { return false }
+            if p.kind == "field_ge" && !(fnv.val >= p.num_val) { return false }
+            if p.kind == "field_lt" && !(fnv.val < p.num_val) { return false }
+            if p.kind == "field_le" && !(fnv.val <= p.num_val) { return false }
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// Returns negative if `a` should come before `b`, positive if after, 0 if equal.
+fn aq_compare_docs(a AqDoc, b AqDoc, sort_field str, sort_dir str) int {
+    var desc bool = sort_dir == "desc"
+    var cmp int = 0
+    if sort_field == "words" || sort_field == "tasks_open" || sort_field == "tasks_done" || sort_field == "tasks" || sort_field == "in_links" || sort_field == "out_links" {
+        var na = aq_doc_field_num(a, sort_field)
+        var nb = aq_doc_field_num(b, sort_field)
+        if na.val < nb.val { cmp = -1 }
+        else if na.val > nb.val { cmp = 1 }
+    } else {
+        var sa str = aq_doc_field_str(a, sort_field)
+        var sb str = aq_doc_field_str(b, sort_field)
+        var na2 = aq_parse_scaled_num(sa)
+        var nb2 = aq_parse_scaled_num(sb)
+        if na2.ok && nb2.ok {
+            if na2.val < nb2.val { cmp = -1 }
+            else if na2.val > nb2.val { cmp = 1 }
+        } else {
+            var sal str = aq_ascii_lower(sa)
+            var sbl str = aq_ascii_lower(sb)
+            if sal < sbl { cmp = -1 }
+            else if sal > sbl { cmp = 1 }
+        }
+    }
+    if cmp != 0 {
+        if desc { return 0 - cmp }
+        return cmp
+    }
+    if a.path < b.path { return -1 }
+    if a.path > b.path { return 1 }
+    return 0
+}
+
+fn aq_sort_docs(docs List<AqDoc>, sort_field str, sort_dir str) List<AqDoc> {
+    var out List<AqDoc> = []
+    var k int = 0
+    while k < docs.len() {
+        out.push(docs[k])
+        k = k + 1
+    }
+    var a int = 1
+    while a < out.len() {
+        var cur = out[a]
+        var b int = a - 1
+        while b >= 0 && aq_compare_docs(out[b], cur, sort_field, sort_dir) > 0 {
+            out[b + 1] = out[b]
+            b = b - 1
+        }
+        out[b + 1] = cur
+        a = a + 1
+    }
+    return out
+}
+
+fn aq_is_high_priority(p str) bool {
+    var pl str = aq_ascii_lower(p.trim())
+    return pl == "high" || pl == "p0" || pl == "urgent" || pl == "critical" || pl == "高"
+}
+
+// ===== JSON Serialization Helpers =====
+
+fn aq_errors_json(errs List<AqError>) str {
+    var out str = "["
+    var i int = 0
+    while i < errs.len() {
+        if i > 0 { out = out + "," }
+        out = out + "{\"line\":" + errs[i].line.str()
+        out = out + ",\"code\":" + aq_json_str(errs[i].code)
+        out = out + ",\"message\":" + aq_json_str(errs[i].message) + "}"
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn aq_query_json(qspec AqSpec) str {
+    var out str = "{"
+    out = out + "\"view\":" + aq_json_str(qspec.view_type)
+    out = out + ",\"from\":" + aq_json_str(qspec.from)
+    out = out + ",\"where\":" + aq_json_str(qspec.where_raw)
+    out = out + ",\"fields\":" + aq_json_str_arr(qspec.fields)
+    out = out + ",\"sort\":" + aq_json_str(qspec.sort_field + " " + qspec.sort_dir)
+    out = out + ",\"sort_field\":" + aq_json_str(qspec.sort_field)
+    out = out + ",\"sort_dir\":" + aq_json_str(qspec.sort_dir)
+    out = out + ",\"limit\":" + qspec.limit.str()
+    out = out + ",\"metric_field\":" + aq_json_str(qspec.metric_field)
+    out = out + ",\"group_by\":" + aq_json_str(qspec.group_by)
+    return out + "}"
+}
+
+fn aq_doc_row_json(d AqDoc, qspec AqSpec) str {
+    var tot int = d.tasks_open + d.tasks_done
+    var pct int = 0
+    if tot > 0 { pct = (d.tasks_done * 100) / tot }
+    var tasks_disp str = "0/0"
+    if tot > 0 { tasks_disp = d.tasks_done.str() + "/" + tot.str() + " (" + pct.str() + "%)" }
+
+    var props_json str = "{"
+    var pi int = 0
+    while pi < d.props.len() {
+        var pitem = d.props[pi]
+        if pi > 0 { props_json = props_json + "," }
+        props_json = props_json + aq_json_str(pitem.key) + ":" + aq_json_str(pitem.value)
+        pi = pi + 1
+    }
+    props_json = props_json + "}"
+
+    var fields = qspec.fields
+    var cells_json str = "{"
+    var fi int = 0
+    while fi < fields.len() {
+        if fi > 0 { cells_json = cells_json + "," }
+        var fk str = fields[fi]
+        var fv str = aq_doc_field_str(d, aq_ascii_lower(fk))
+        cells_json = cells_json + aq_json_str(fk) + ":" + aq_json_str(fv)
+        fi = fi + 1
+    }
+    cells_json = cells_json + "}"
+
+    var out str = "{"
+    out = out + "\"path\":" + aq_json_str(d.path)
+    out = out + ",\"folder\":" + aq_json_str(d.folder)
+    out = out + ",\"ext\":" + aq_json_str(d.fmt)
+    out = out + ",\"title\":" + aq_json_str(d.title)
+    out = out + ",\"status\":" + aq_json_str(d.status)
+    out = out + ",\"priority\":" + aq_json_str(d.priority)
+    out = out + ",\"tags\":" + aq_json_str_arr(d.tags)
+    out = out + ",\"updated\":" + aq_json_str(d.updated)
+    out = out + ",\"words\":" + d.words.str()
+    out = out + ",\"tasks\":" + aq_json_str(tasks_disp)
+    out = out + ",\"tasks_open\":" + d.tasks_open.str()
+    out = out + ",\"tasks_done\":" + d.tasks_done.str()
+    out = out + ",\"tasks_total\":" + tot.str()
+    out = out + ",\"task_pct\":" + pct.str()
+    out = out + ",\"in_links\":" + d.in_links.str()
+    out = out + ",\"out_links\":" + d.out_links.str()
+    out = out + ",\"props\":" + props_json
+    out = out + ",\"cells\":" + cells_json
+    return out + "}"
+}
+
+fn aq_task_json(t AqTask) str {
+    var out str = "{"
+    out = out + "\"path\":" + aq_json_str(t.path)
+    out = out + ",\"title\":" + aq_json_str(t.title)
+    out = out + ",\"line\":" + t.line.str()
+    out = out + ",\"text\":" + aq_json_str(t.text)
+    out = out + ",\"done\":" + aq_bool_str(t.done)
+    out = out + ",\"priority\":" + aq_json_str(t.priority)
+    out = out + ",\"due\":" + aq_json_str(t.due)
+    out = out + ",\"tags\":" + aq_json_str_arr(t.tags)
+    return out + "}"
+}
+
+fn aq_groups_json(groups List<AqGroup>) str {
+    var out str = "["
+    var i int = 0
+    while i < groups.len() {
+        if i > 0 { out = out + "," }
+        out = out + "{\"key\":" + aq_json_str(groups[i].key)
+        out = out + ",\"count\":" + groups[i].count.str()
+        out = out + ",\"words\":" + groups[i].words.str()
+        out = out + ",\"tasks_open\":" + groups[i].tasks_open.str()
+        out = out + ",\"tasks_done\":" + groups[i].tasks_done.str() + "}"
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn aq_sort_groups(groups List<AqGroup>) List<AqGroup> {
+    var out List<AqGroup> = []
+    var k int = 0
+    while k < groups.len() {
+        out.push(groups[k])
+        k = k + 1
+    }
+    var a int = 1
+    while a < out.len() {
+        var cur = out[a]
+        var b int = a - 1
+        while b >= 0 && (out[b].count < cur.count || (out[b].count == cur.count && out[b].key > cur.key)) {
+            out[b + 1] = out[b]
+            b = b - 1
+        }
+        out[b + 1] = cur
+        a = a + 1
+    }
+    return out
+}
+
+// ===== Public Entrypoint: POST /api/autoquery_eval =====
+
+pub fn autoquery_eval_impl(query_text str, view_in str, from_in str, where_in str, fields_in str, sort_in str, limit_in int, metric_field_in str, group_by_in str) str {
+    var qspec = aq_parse_query_spec(query_text, view_in, from_in, where_in, fields_in, sort_in, limit_in, metric_field_in, group_by_in)
+
+    if qspec.errors.len() > 0 {
+        var qjson_err str = aq_query_json(qspec)
+        var mf_err str = qspec.metric_field
+        var err_out str = "{\"ok\":false"
+        err_out = err_out + ",\"errors\":" + aq_errors_json(qspec.errors)
+        err_out = err_out + ",\"query\":" + qjson_err
+        err_out = err_out + ",\"stats\":{\"scanned_docs\":0,\"truncated\":false,\"total_matched\":0,\"returned_count\":0,\"total_tasks_matched\":0,\"returned_tasks_count\":0}"
+        err_out = err_out + ",\"metrics\":{\"doc_count\":0,\"total_words\":0,\"tasks_open\":0,\"tasks_done\":0,\"tasks_total\":0,\"task_completion_pct\":0,\"high_priority_count\":0,\"total_in_links\":0,\"total_out_links\":0,\"metric_field\":" + aq_json_str(mf_err) + ",\"metric_count\":0,\"metric_sum\":0,\"metric_avg\":0,\"metric_min\":0,\"metric_max\":0}"
+        err_out = err_out + ",\"rows\":[],\"tasks\":[],\"groups\":[],\"facets\":{\"folders\":[],\"statuses\":[],\"priorities\":[],\"tags\":[],\"custom_fields\":[]}}"
+        return err_out
+    }
+
+    var scan = aq_scan_workspace()
+    var all_docs = scan.docs
+
+    // Collect workspace-wide facets for the No-Code Builder dropdowns/chips
+    var f_folders List<str> = []
+    var f_statuses List<str> = []
+    var f_priorities List<str> = []
+    var f_tags List<str> = []
+    var f_custom List<str> = []
+
+    var matched List<AqDoc> = []
+    var i int = 0
+    while i < all_docs.len() {
+        var d = all_docs[i]
+        if d.folder != "" {
+            f_folders = aq_list_push_unique_ci(f_folders, d.folder + "/")
+        }
+        if d.status != "" { f_statuses = aq_list_push_unique_ci(f_statuses, d.status) }
+        if d.priority != "" { f_priorities = aq_list_push_unique_ci(f_priorities, d.priority) }
+        var ti int = 0
+        while ti < d.tags.len() {
+            f_tags = aq_list_push_unique_ci(f_tags, d.tags[ti])
+            ti = ti + 1
+        }
+        var pi int = 0
+        while pi < d.props.len() {
+            var pitem2 = d.props[pi]
+            var pkl str = pitem2.key_lower
+            if pkl != "title" && pkl != "status" && pkl != "priority" && pkl != "updated" && pkl != "updated_at" && pkl != "date" {
+                f_custom = aq_list_push_unique_ci(f_custom, pitem2.key)
+            }
+            pi = pi + 1
+        }
+
+        if aq_doc_matches_spec(d, qspec) {
+            matched.push(d)
+        }
+        i = i + 1
+    }
+
+    var sorted_docs = aq_sort_docs(matched, qspec.sort_field, qspec.sort_dir)
+
+    // Compute metrics across ALL matched docs (before limit truncation)
+    var total_words int = 0
+    var total_open int = 0
+    var total_done int = 0
+    var high_prio_cnt int = 0
+    var total_in int = 0
+    var total_out int = 0
+
+    var m_count int = 0
+    var m_sum int = 0
+    var m_min int = 0
+    var m_max int = 0
+
+    var groups List<AqGroup> = []
+    var all_tasks List<AqTask> = []
+
+    var mi int = 0
+    while mi < sorted_docs.len() {
+        var md = sorted_docs[mi]
+        total_words = total_words + md.words
+        total_open = total_open + md.tasks_open
+        total_done = total_done + md.tasks_done
+        if aq_is_high_priority(md.priority) { high_prio_cnt = high_prio_cnt + 1 }
+        total_in = total_in + md.in_links
+        total_out = total_out + md.out_links
+
+        if qspec.metric_field != "" {
+            var mv = aq_doc_field_num(md, qspec.metric_field)
+            if mv.ok {
+                if m_count == 0 {
+                    m_min = mv.val
+                    m_max = mv.val
+                } else {
+                    if mv.val < m_min { m_min = mv.val }
+                    if mv.val > m_max { m_max = mv.val }
+                }
+                m_sum = m_sum + mv.val
+                m_count = m_count + 1
+            }
+        }
+
+        if qspec.group_by != "" {
+            var gkey str = aq_doc_field_str(md, qspec.group_by).trim()
+            if gkey == "" { gkey = "(未设置)" }
+            var gidx int = -1
+            var gi int = 0
+            while gi < groups.len() {
+                if groups[gi].key == gkey {
+                    gidx = gi
+                    break
+                }
+                gi = gi + 1
+            }
+            if gidx >= 0 {
+                groups[gidx].count = groups[gidx].count + 1
+                groups[gidx].words = groups[gidx].words + md.words
+                groups[gidx].tasks_open = groups[gidx].tasks_open + md.tasks_open
+                groups[gidx].tasks_done = groups[gidx].tasks_done + md.tasks_done
+            } else {
+                groups.push(AqGroup {
+                    key: gkey,
+                    count: 1,
+                    words: md.words,
+                    tasks_open: md.tasks_open,
+                    tasks_done: md.tasks_done,
+                })
+            }
+        }
+
+        var tk_i int = 0
+        while tk_i < md.tasks.len() {
+            all_tasks.push(md.tasks[tk_i])
+            tk_i = tk_i + 1
+        }
+        mi = mi + 1
+    }
+
+    var total_tasks int = total_open + total_done
+    var task_pct int = 0
+    if total_tasks > 0 {
+        task_pct = (total_done * 100) / total_tasks
+    }
+    var m_avg int = 0
+    if m_count > 0 {
+        m_avg = m_sum / m_count
+    }
+
+    // Apply limit to rows & tasks
+    var rows_json str = "["
+    var ret_rows int = 0
+    var ri int = 0
+    while ri < sorted_docs.len() && ret_rows < qspec.limit {
+        if ret_rows > 0 { rows_json = rows_json + "," }
+        rows_json = rows_json + aq_doc_row_json(sorted_docs[ri], qspec)
+        ret_rows = ret_rows + 1
+        ri = ri + 1
+    }
+    rows_json = rows_json + "]"
+
+    var tasks_json str = "["
+    var ret_tasks int = 0
+    var tkj int = 0
+    while tkj < all_tasks.len() && ret_tasks < qspec.limit {
+        if ret_tasks > 0 { tasks_json = tasks_json + "," }
+        tasks_json = tasks_json + aq_task_json(all_tasks[tkj])
+        ret_tasks = ret_tasks + 1
+        tkj = tkj + 1
+    }
+    tasks_json = tasks_json + "]"
+
+    var sorted_groups = aq_sort_groups(groups)
+    f_folders = aq_sort_strings(f_folders)
+    f_statuses = aq_sort_strings(f_statuses)
+    f_priorities = aq_sort_strings(f_priorities)
+    f_tags = aq_sort_strings(f_tags)
+    f_custom = aq_sort_strings(f_custom)
+
+    var out str = "{\"ok\":true,\"errors\":[]"
+    out = out + ",\"query\":" + aq_query_json(qspec)
+    out = out + ",\"stats\":{"
+    out = out + "\"scanned_docs\":" + scan.scanned_docs.str()
+    out = out + ",\"truncated\":" + aq_bool_str(scan.truncated)
+    out = out + ",\"total_matched\":" + sorted_docs.len().str()
+    out = out + ",\"returned_count\":" + ret_rows.str()
+    out = out + ",\"total_tasks_matched\":" + all_tasks.len().str()
+    out = out + ",\"returned_tasks_count\":" + ret_tasks.str()
+    out = out + "}"
+    out = out + ",\"metrics\":{"
+    out = out + "\"doc_count\":" + sorted_docs.len().str()
+    out = out + ",\"total_words\":" + total_words.str()
+    out = out + ",\"tasks_open\":" + total_open.str()
+    out = out + ",\"tasks_done\":" + total_done.str()
+    out = out + ",\"tasks_total\":" + total_tasks.str()
+    out = out + ",\"task_completion_pct\":" + task_pct.str()
+    out = out + ",\"high_priority_count\":" + high_prio_cnt.str()
+    out = out + ",\"total_in_links\":" + total_in.str()
+    out = out + ",\"total_out_links\":" + total_out.str()
+    out = out + ",\"metric_field\":" + aq_json_str(qspec.metric_field)
+    out = out + ",\"metric_count\":" + m_count.str()
+    out = out + ",\"metric_sum\":" + aq_format_scaled_num(m_sum)
+    out = out + ",\"metric_avg\":" + aq_format_scaled_num(m_avg)
+    out = out + ",\"metric_min\":" + aq_format_scaled_num(m_min)
+    out = out + ",\"metric_max\":" + aq_format_scaled_num(m_max)
+    out = out + "}"
+    out = out + ",\"rows\":" + rows_json
+    out = out + ",\"tasks\":" + tasks_json
+    out = out + ",\"groups\":" + aq_groups_json(sorted_groups)
+    out = out + ",\"facets\":{"
+    out = out + "\"folders\":" + aq_json_str_arr(f_folders)
+    out = out + ",\"statuses\":" + aq_json_str_arr(f_statuses)
+    out = out + ",\"priorities\":" + aq_json_str_arr(f_priorities)
+    out = out + ",\"tags\":" + aq_json_str_arr(f_tags)
+    out = out + ",\"custom_fields\":" + aq_json_str_arr(f_custom)
+    out = out + "}}"
+    return out
+}
