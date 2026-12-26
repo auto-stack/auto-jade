@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-073
-status: reviewed
+status: done
 feature_name: AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎（零污染原文）
 author: [codex]
 created_at: 2026-12-26T12:35:00Z
 updated_at: 2026-12-26T14:35:00Z
 plan_revision: 1
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-072]
 affects: [auto-jade]
@@ -44,7 +44,7 @@ touched_goals:
 
 ### 界面设计图
 
-![PLAN-073 AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习工作台设计图](attachments/designs/073-autoflash-spaced-repetition-cards.jpg)
+![PLAN-073 AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习工作台设计图](../attachments/designs/073-autoflash-spaced-repetition-cards.jpg)
 
 ### 核心规格
 - **零文档污染硬红线**：无论用户复习多少张卡片、重置多少次进度，工作区内所有 `.md`/`.ad` 文件及目录保持 **100% 零磁盘写入**，SM-2 状态严格隔离于 `<user_data_dir>/flashcards-sm2.json`。
@@ -64,7 +64,7 @@ touched_goals:
 - [x] T-02（work · V-02/AC-02）实现 `src/front/flashcards_panel.at` + `scripts/autoflash-client.ts`（沉浸式复习舞台、键盘翻卡评分与跳源定位；Round 2 已修复 `F-01` 后台 `.cm-content` 失焦接管与翻面前 `1`–`4` / 翻面后 `Space` 兜底拦截，并补齐 `N-01` 动作快捷键元数据）。
 - [x] T-03（work）补齐 `tests/default-editor/073/`、明暗截图与 SD-01/SD-02，确认 `--plan 073` 与 `--plan 071`/`072` 零回归（Round 2 已补齐 `F-01` 焦点接管、翻面前 `1`–`4` 零改文档/零草稿、翻面后再次 `Space` 零泄漏及外部 `<input>` 避让回归断言并连续 2 轮全绿）。
 - [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-073-review.md`（Round 2 @ `ea17574` 终审 `pass`）。
-- [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-073`。
+- [x] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-073`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-073 r1 · `outcome: pass` · `next: work`。
@@ -74,10 +74,11 @@ touched_goals:
   - 明暗截图目视核验通过：`/home/zpm/autostack/plan-artifacts/plan-073/v01-autoflash-dark.png` 与 `v01-autoflash-light.png`；
   - 规范增量落盘：SD-01 (`docs/specs/editor-host-capabilities.md` §1.28)、SD-02 (`docs/specs/editor-safety.md` §19)；
   - 待办门禁：T-04 独立复审、T-05 合入归档。`next: review`。
-- 2026-12-26 · `stage: review` · PLAN-073 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: 716db7f`（`plan-073-dev`, base `c85d4d6`）· 详见 [PLAN-073-review.md](../reviews/PLAN-073-review.md) · 影响任务 `T-02, T-03`（`F-01`：`.cm-content` 聚焦下按 `Ctrl+Shift+R` 开浮层后未失焦/未接管焦点，导致翻面前按 `1`–`4` 穿透写入后台编辑器缓冲区并触发 `.auto-jade/drafts/` 落盘）· `next: work`（修复 `F-01` 并补测后交 T-04 Round 2 聚焦复审）。
+- 2026-12-26 · `stage: review` · PLAN-073 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: 716db7f`（`plan-073-dev`, base `c85d4d6`）· 详见 [PLAN-073-review.md](../../reviews/PLAN-073-review.md) · 影响任务 `T-02, T-03`（`F-01`：`.cm-content` 聚焦下按 `Ctrl+Shift+R` 开浮层后未失焦/未接管焦点，导致翻面前按 `1`–`4` 穿透写入后台编辑器缓冲区并触发 `.auto-jade/drafts/` 落盘）· `next: work`（修复 `F-01` 并补测后交 T-04 Round 2 聚焦复审）。
 - 2026-12-26 · `stage: work`（Round 2 修复 `F-01` + `N-01`）· PLAN-073 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-073/auto-jade` (`plan-073-dev`) · tasks `T-02, T-03` 闭环 · `src/front/app.at` = 9596 行（< 9700）· 修复内容：
   - `scripts/autoflash-client.ts`（`regen-vue.mjs` 同步至 `gen/front/vue/src/autoflash.ts`，`diff -q` 逐字节一致）：`.jade-flash-shell` 增加 `tabindex="-1"` 与 `:focus { outline: none; }`；`onOpenOrRefresh(true)` 与重渲染/切卡组后立即 `blur()` 后台 `.cm-editor` 并聚焦 `.jade-flash-shell`；`handleKeydown` 兜底拦截翻面前/在途 `1`–`4` 及翻面后再次 `Space`（同时严格放行 `<select>` / 外部 `<input>` / 外部模态弹窗）；
   - `src/front/app.at`：`action (id: "view.flashcards", ...)` 补齐 `shortcut: "Ctrl+Shift+R"`（`N-01`）；
   - `tests/default-editor/073/v02-autoflash-review-vue.test.mjs` 新增 7 项 `F-01` 与外部 `<input>` 回归断言（总计 36 项）；
   - 验证：`AUTO_JADE_073_PORT=9737 AUTO_JADE_073_FRONT_PORT=7381 node scripts/editor-check.mjs --plan 073` 连续 2 轮 2/2 PASS：Run 1 (`073-v01` 47/47 in `205 ms`, `073-v02` 36/36 in `3985 ms`), Run 2 (`073-v01` 47/47 in `186 ms`, `073-v02` 36/36 in `4074 ms`)，全部 `wallMs <= 10000 ms`；`next: review`（T-04 Round 2 聚焦复审）。
-- 2026-12-26 · `stage: review`（Round 2 聚焦终审）· PLAN-073 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: ea17574`（`plan-073-dev`, base `c85d4d6`）· 详见 [PLAN-073-review.md](../reviews/PLAN-073-review.md) · `F-01` 与 `N-01` 全部闭环，独立复跑 `--plan 073` 2/2 x2 PASS（`073-v01` 47/47 `204/180 ms`，`073-v02` 36/36 `4021/4121 ms`）+ `F-01` 专项对抗探针 22/22 PASS（合计 48/48 探针全过），SD-01/SD-02 冻结一致 · `next: merge`（T-05）。
+- 2026-12-26 · `stage: review`（Round 2 聚焦终审）· PLAN-073 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: ea17574`（`plan-073-dev`, base `c85d4d6`）· 详见 [PLAN-073-review.md](../../reviews/PLAN-073-review.md) · `F-01` 与 `N-01` 全部闭环，独立复跑 `--plan 073` 2/2 x2 PASS（`073-v01` 47/47 `204/180 ms`，`073-v02` 36/36 `4021/4121 ms`）+ `F-01` 专项对抗探针 22/22 PASS（合计 48/48 探针全过），SD-01/SD-02 冻结一致 · `next: merge`（T-05）。
+- 2026-12-26 · `stage: merge` · PLAN-073 r1 · `outcome: done` · fast-forward 合入 `auto-jade@main`（`716db7f` / `ea17574` / `4acfcaf`），归档至 `docs/plans/archived/073-autoflash-spaced-repetition-cards.md`，已清理 `.wt/jade-073` 与 `plan-073-dev`。
