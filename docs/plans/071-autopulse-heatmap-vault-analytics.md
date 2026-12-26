@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-071
-status: execution_done
+status: reviewed
 feature_name: AutoPulse 知识库全景统计、365 天写作热力图与知识中心度仪表盘
 author: [codex]
 created_at: 2026-12-26T12:35:00Z
-updated_at: 2026-12-26T12:55:00Z
+updated_at: 2026-12-26T13:15:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-070]
 affects: [auto-jade]
@@ -58,9 +58,10 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/pulse.at` + `src/back/api.at`（`GET /api/vault_pulse` 纯只读统计与 365 天热力图引擎）。
 - [x] T-02（work · V-02/AC-02）实现 `src/front/pulse_panel.at` + `scripts/autopulse-client.ts`（仪表盘 UI、热力图点击钻取与标签/枢纽联动）。
 - [x] T-03（work）补齐 `tests/default-editor/071/`、明暗截图与 SD-01，确认 `--plan 071` 与 `--plan 069`/`070` 零回归。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-071-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-071-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-071`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-071 r1 · `outcome: pass` · `next: work`。
 - 2026-12-26 · `stage: work` · PLAN-071 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-071/auto-jade` (`plan-071-dev`, base `f850ee2`) · T-01..T-03 全部完成，`src/front/app.at` 9557 行（`< 9700`），SD-01 已补齐 `docs/specs/editor-host-capabilities.md` §1.26。验证：`AUTO_JADE_071_PORT=9717 AUTO_JADE_071_FRONT_PORT=7181 node scripts/editor-check.mjs --plan 071` 连续两轮 2/2 PASS（Run 1：`071-v01` 56/56 `545 ms`、`071-v02` 30/30 `4027 ms`；Run 2：`071-v01` 56/56 `512 ms`、`071-v02` 30/30 `4045 ms`）；回归 `node scripts/editor-check.mjs --plan 070` 2/2 PASS（`070-v01` 48/48 `5 ms`、`070-v02` 45/45 `4830 ms`）与 `node scripts/editor-check.mjs --plan 069` 2/2 PASS（`069-v01` 64/64 `373 ms`、`069-v02` 32/32 `4385 ms`）。明暗双主题截图已目视验收（`/home/zpm/autostack/plan-artifacts/plan-071/v01-autopulse-{dark,light}.png`），待 `stage: review`（T-04）。
+- 2026-12-26 · `stage: review` · PLAN-071 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: 61e351d`（`plan-071-dev`, base `f850ee2`）· AC-01/AC-02/V-01/V-02/SD-01 全部通过（0 阻断发现）；独立复跑 `--plan 071` 2/2 连续全绿、`--plan 070` 2/2、`--plan 069` 2/2 零回归，32/32 独立对抗探针全绿，明暗双主题截图验收通过，详见 [PLAN-071-review.md](../reviews/PLAN-071-review.md) · `next: merge`（T-05）。
