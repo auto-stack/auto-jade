@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-072
-status: execution_done
+status: reviewed
 feature_name: AutoMigrate 本地知识资产迁移、离线静态 HTML 知识站导出与孤儿附件安全清理
 author: [codex]
 created_at: 2026-12-26T12:35:00Z
-updated_at: 2026-12-26T13:30:00Z
+updated_at: 2026-12-26T14:00:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-071]
 affects: [auto-jade]
@@ -61,9 +61,10 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/migrate.at` + `src/back/api.at`（导入预览/排他导入、静态 HTML 站点导出、孤儿附件扫描与回收）。
 - [x] T-02（work · V-02/AC-02）实现 `src/front/migrate_panel.at` + `scripts/automigrate-client.ts`（三标签迁移导出清理工作台）。
 - [x] T-03（work）补齐 `tests/default-editor/072/`、明暗截图与 SD-01/SD-02，确认 `--plan 072` 与 `--plan 070`/`071` 零回归。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-072-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-072-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-072`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-072 r1 · `outcome: pass` · `next: work`。
 - 2026-12-26 · `stage: work` · PLAN-072 r1 · `outcome: execution_done` · `worktree: /home/zpm/autostack/.wt/jade-072/auto-jade` · `branch: plan-072-dev` · `base: ff4e830` · `tasks: T-01..T-03 done` · `app.at: 9577 lines (< 9700)` · 实测：`--plan 072` 连续两次 2/2 PASS（`072-v01` 57/57 in 232 ms / 238 ms，`072-v02` 31/31 in 4384 ms，均 `<= 10000 ms`）、`--plan 071` 2/2 PASS（56/56 + 31/31）、`--plan 070` 2/2 PASS（48/48 + 45/45）；明暗双主题截图已目视核验（`/home/zpm/autostack/plan-artifacts/plan-072/v01-automigrate-dark.png`、`/home/zpm/autostack/plan-artifacts/plan-072/v01-automigrate-light.png`）· `pending: T-04 review, T-05 merge` · `next: review`。
+- 2026-12-26 · `stage: review` · PLAN-072 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: c3dc8b5` · `findings: 0 blocking (2 non-blocking notes)` · 独立复跑 `--plan 072` 连续 2/2 PASS（`072-v01` 57/57 `231/237 ms`，`072-v02` 31/31 `4568/4468 ms`）、`--plan 071` 2/2 PASS、`--plan 070` 2/2 PASS、独立对抗探针 71/71 PASS（含实时 Playwright `file://index.html` 零 XSS + 离线搜索/导航/反链/明暗切换），明暗截图高保真通过，SD-01/SD-02 冻结一致 · `review: [PLAN-072-review.md](../reviews/PLAN-072-review.md)` · `pending: T-05 merge` · `next: merge`。
