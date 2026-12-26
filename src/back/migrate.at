@@ -1,0 +1,2653 @@
+// back/migrate.at — PLAN-072 AutoMigrate local knowledge asset importer,
+// offline static HTML knowledge site exporter, and reversible orphan asset archiver.
+//
+// Security & Zero-Data-Loss Invariants:
+// 1. POST /api/migrate_preview — strictly read-only (ZERO disk writes):
+//    - Validates `source_dir` is an existing absolute non-symlink directory and NOT
+//      equal to, inside, or an ancestor of workspace root (prevents self-recursion).
+//    - Validates `target_subdir` segment-by-segment (no traversal, no dot-prefixed dirs).
+//    - Strips Notion 32-hex UUIDs (` <32 hex>`) from folders & stems when enabled,
+//      previews relative .md/.ad -> [[wikilink]] conversion (skipping frontmatter,
+//      fenced code blocks, and inline backticks), and flags workspace/batch conflicts.
+// 2. POST /api/migrate_import — exclusive create via PLAN-044:
+//    - Re-validates all path boundaries and non-symlink workspace ancestors.
+//    - Writes ONLY non-conflicting files via `write_source_versioned_impl(dest, "", body, "create")`.
+//    - Existing files and batch collisions are strictly skipped (ZERO overwrite).
+// 3. POST /api/export_static_site — pure read-only on workspace, isolated output:
+//    - Validates `out_dir` is absolute, non-root, non-symlink (including existing ancestors),
+//      and NOT equal to, inside, or an ancestor of workspace root.
+//    - Generates 100% offline `index.html`, `pages/p-<idx>.html`, and `search-index.json`
+//      with strict HTML escaping, dangerous URL scheme blocking, and `\u003c` JSON-in-script
+//      escaping (anti-XSS). Workspace receives ZERO disk writes.
+// 4. GET /api/orphan_assets — strictly read-only (ZERO disk writes):
+//    - Scans canonical non-symlink regular files strictly under `<ws_root>/assets/`.
+//    - Cross-references Markdown images/links, HTML `src`/`href`, and `![[...]]` embeds
+//      (both raw and URL-percent-decoded) across all verified `.md`/`.ad` documents.
+// 5. POST /api/orphan_assets_trash — reversible archive (NEVER irreversible delete):
+//    - Validates every path is a canonical non-symlink regular file strictly under `assets/`.
+//    - Copies exclusively into `.auto-jade/trash/assets/<ts>-<idx>-<safe_name>` via
+//      `fs.read_file_b64` + `fs.write_b64_exclusive` (verifying size & SHA-256 readback)
+//      before removing the original from `assets/`.
+
+use wsys
+use util
+use ranges: blen, cw
+use document_catalog: DocPage, doc_ext_of, doc_stem_of, resolve_candidates
+use versioned_save: write_source_versioned_impl
+
+// ===== JSON & HTML Escaping Helpers =====
+
+fn mg_json_esc(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc.slice(1, enc.len() - 1)
+    }
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return r
+}
+
+fn mg_json_str(s str) str {
+    return "\"" + mg_json_esc(s) + "\""
+}
+
+fn mg_html_esc(s str) str {
+    var r str = s.replace("&", "&amp;")
+    r = r.replace("<", "&lt;")
+    r = r.replace(">", "&gt;")
+    r = r.replace("\"", "&quot;")
+    r = r.replace("'", "&#39;")
+    return r
+}
+
+/// Safe JSON embedding inside `<script>`: escapes `<`, `>`, `&` so `</script>` breakout is impossible.
+fn mg_script_json_safe(raw_json str) str {
+    var r str = raw_json.replace("<", "\\u003c")
+    r = r.replace(">", "\\u003e")
+    r = r.replace("&", "\\u0026")
+    return r
+}
+
+fn mg_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn mg_has_control_or_backslash(s str) bool {
+    if s.contains("\\") {
+        return true
+    }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn mg_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn mg_split_lines_n(raw str, count int) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < count - 1 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn mg_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+fn mg_parent_dir(p str) str {
+    var norm str = mg_slash_norm(p)
+    if norm == "" || norm == "/" {
+        return ""
+    }
+    var segs List<str> = norm.split("/")
+    if segs.len() <= 1 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    while i < segs.len() - 1 {
+        var sg str = segs[i]
+        if i > 0 {
+            out = out + "/"
+        }
+        out = out + sg
+        i = i + 1
+    }
+    if norm.starts_with("/") && !out.starts_with("/") {
+        out = "/" + out
+    }
+    return out
+}
+
+fn mg_basename(p str) str {
+    var norm str = mg_slash_norm(p)
+    var segs List<str> = norm.split("/")
+    if segs.len() == 0 {
+        return norm
+    }
+    return segs[segs.len() - 1]
+}
+
+fn mg_ws_canon() str {
+    var ws_raw str = wsys.root_dir()
+    if ws_raw == "" {
+        return ""
+    }
+    var c str = ""
+    try {
+        c = fs.canonical(ws_raw)
+    } catch (e) {
+        c = ""
+    }
+    return mg_slash_norm(c)
+}
+
+fn mg_is_same_or_nested(a str, b str) bool {
+    if a == "" || b == "" {
+        return true
+    }
+    if a == b {
+        return true
+    }
+    if a.starts_with(b + "/") {
+        return true
+    }
+    if b.starts_with(a + "/") {
+        return true
+    }
+    return false
+}
+
+// ===== URL Percent-Decoding (Full UTF-8) =====
+
+fn mg_hex_val(ch str) int {
+    if ch == "0" { return 0 }
+    if ch == "1" { return 1 }
+    if ch == "2" { return 2 }
+    if ch == "3" { return 3 }
+    if ch == "4" { return 4 }
+    if ch == "5" { return 5 }
+    if ch == "6" { return 6 }
+    if ch == "7" { return 7 }
+    if ch == "8" { return 8 }
+    if ch == "9" { return 9 }
+    if ch == "a" || ch == "A" { return 10 }
+    if ch == "b" || ch == "B" { return 11 }
+    if ch == "c" || ch == "C" { return 12 }
+    if ch == "d" || ch == "D" { return 13 }
+    if ch == "e" || ch == "E" { return 14 }
+    if ch == "f" || ch == "F" { return 15 }
+    return -1
+}
+
+fn mg_hex_digit(n int) str {
+    if n == 0 { return "0" }
+    if n == 1 { return "1" }
+    if n == 2 { return "2" }
+    if n == 3 { return "3" }
+    if n == 4 { return "4" }
+    if n == 5 { return "5" }
+    if n == 6 { return "6" }
+    if n == 7 { return "7" }
+    if n == 8 { return "8" }
+    if n == 9 { return "9" }
+    if n == 10 { return "a" }
+    if n == 11 { return "b" }
+    if n == 12 { return "c" }
+    if n == 13 { return "d" }
+    if n == 14 { return "e" }
+    return "f"
+}
+
+fn mg_hex4(cp int) str {
+    var d0 int = (cp / 4096) % 16
+    var d1 int = (cp / 256) % 16
+    var d2 int = (cp / 16) % 16
+    var d3 int = cp % 16
+    return mg_hex_digit(d0) + mg_hex_digit(d1) + mg_hex_digit(d2) + mg_hex_digit(d3)
+}
+
+fn mg_codepoint_to_str(cp int) str {
+    if cp < 1 || cp > 1114111 {
+        return ""
+    }
+    if cp >= 55296 && cp <= 57343 {
+        return ""
+    }
+    var lit str = ""
+    if cp <= 65535 {
+        lit = "\"\\u" + mg_hex4(cp) + "\""
+    } else {
+        var u int = cp - 65536
+        var hi int = 55296 + (u / 1024)
+        var lo int = 56320 + (u % 1024)
+        lit = "\"\\u" + mg_hex4(hi) + "\\u" + mg_hex4(lo) + "\""
+    }
+    var out str = ""
+    try {
+        out = json.as_string(json.parse(lit))
+    } catch (e) {
+        out = ""
+    }
+    return out
+}
+
+fn mg_parse_pct_byte(s str, idx int, total int) int {
+    if idx + 3 > total {
+        return -1
+    }
+    if s.sub(idx, idx + 1) != "%" {
+        return -1
+    }
+    var h1 int = mg_hex_val(s.sub(idx + 1, idx + 2))
+    var h2 int = mg_hex_val(s.sub(idx + 2, idx + 3))
+    if h1 < 0 || h2 < 0 {
+        return -1
+    }
+    return h1 * 16 + h2
+}
+
+fn mg_percent_decode(s str) str {
+    if !s.contains("%") {
+        return s
+    }
+    var n int = blen(s)
+    var out str = ""
+    var i int = 0
+    while i < n {
+        var b0 int = mg_parse_pct_byte(s, i, n)
+        if b0 >= 0 {
+            if b0 < 128 {
+                if b0 >= 32 && b0 != 127 {
+                    var ch1 str = mg_codepoint_to_str(b0)
+                    if ch1 != "" {
+                        out = out + ch1
+                    } else {
+                        out = out + s.sub(i, i + 3)
+                    }
+                } else {
+                    out = out + s.sub(i, i + 3)
+                }
+                i = i + 3
+            } else if b0 >= 194 && b0 <= 223 {
+                var b1 int = mg_parse_pct_byte(s, i + 3, n)
+                if b1 >= 128 && b1 <= 191 {
+                    var cp2 int = (b0 - 192) * 64 + (b1 - 128)
+                    var ch2 str = mg_codepoint_to_str(cp2)
+                    if ch2 != "" {
+                        out = out + ch2
+                        i = i + 6
+                    } else {
+                        out = out + s.sub(i, i + 3)
+                        i = i + 3
+                    }
+                } else {
+                    out = out + s.sub(i, i + 3)
+                    i = i + 3
+                }
+            } else if b0 >= 224 && b0 <= 239 {
+                var b1 int = mg_parse_pct_byte(s, i + 3, n)
+                var b2 int = mg_parse_pct_byte(s, i + 6, n)
+                if b1 >= 128 && b1 <= 191 && b2 >= 128 && b2 <= 191 {
+                    var cp3 int = (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+                    if cp3 >= 2048 && (cp3 < 55296 || cp3 > 57343) {
+                        var ch3 str = mg_codepoint_to_str(cp3)
+                        if ch3 != "" {
+                            out = out + ch3
+                            i = i + 9
+                        } else {
+                            out = out + s.sub(i, i + 3)
+                            i = i + 3
+                        }
+                    } else {
+                        out = out + s.sub(i, i + 3)
+                        i = i + 3
+                    }
+                } else {
+                    out = out + s.sub(i, i + 3)
+                    i = i + 3
+                }
+            } else if b0 >= 240 && b0 <= 244 {
+                var b1 int = mg_parse_pct_byte(s, i + 3, n)
+                var b2 int = mg_parse_pct_byte(s, i + 6, n)
+                var b3 int = mg_parse_pct_byte(s, i + 9, n)
+                if b1 >= 128 && b1 <= 191 && b2 >= 128 && b2 <= 191 && b3 >= 128 && b3 <= 191 {
+                    var cp4 int = (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+                    if cp4 >= 65536 && cp4 <= 1114111 {
+                        var ch4 str = mg_codepoint_to_str(cp4)
+                        if ch4 != "" {
+                            out = out + ch4
+                            i = i + 12
+                        } else {
+                            out = out + s.sub(i, i + 3)
+                            i = i + 3
+                        }
+                    } else {
+                        out = out + s.sub(i, i + 3)
+                        i = i + 3
+                    }
+                } else {
+                    out = out + s.sub(i, i + 3)
+                    i = i + 3
+                }
+            } else {
+                out = out + s.sub(i, i + 3)
+                i = i + 3
+            }
+        } else {
+            var w int = cw(s, i)
+            if w <= 0 {
+                w = 1
+            }
+            out = out + s.sub(i, i + w)
+            i = i + w
+        }
+    }
+    return out
+}
+
+// ===== Path Validation =====
+
+fn mg_validate_abs_path_syntax(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if mg_has_control_or_backslash(raw) || mg_has_control_or_backslash(t) {
+        return ""
+    }
+    if !t.starts_with("/") {
+        return ""
+    }
+    var norm str = mg_slash_norm(t)
+    if norm == "" || norm == "/" {
+        return ""
+    }
+    var segs List<str> = norm.split("/")
+    var i int = 1
+    while i < segs.len() {
+        var sg str = segs[i]
+        if sg == "" || sg == "." || sg == ".." {
+            return ""
+        }
+        i = i + 1
+    }
+    return norm
+}
+
+/// Validates `source_dir`: existing absolute non-symlink dir, not equal to / inside / ancestor of workspace.
+/// Returns "OK:<canon_dir>" or "ERR:<reason>".
+fn mg_validate_source_dir(raw str) str {
+    var norm str = mg_validate_abs_path_syntax(raw)
+    if norm == "" {
+        return "ERR:源目录必须是合法的绝对路径（禁止 ..、反斜杠或根目录）"
+    }
+    if !File.exists(norm) {
+        return "ERR:源目录不存在"
+    }
+    if !File.is_dir(norm) {
+        return "ERR:源路径不是有效目录"
+    }
+    var canon str = ""
+    try {
+        canon = mg_slash_norm(fs.canonical(norm))
+    } catch (e) {
+        canon = ""
+    }
+    if canon == "" || canon != norm {
+        return "ERR:拒绝符号链接源目录或含符号链接的祖先路径"
+    }
+    var ws_c str = mg_ws_canon()
+    if ws_c == "" {
+        return "ERR:无法解析当前工作区规范路径"
+    }
+    if mg_is_same_or_nested(canon, ws_c) {
+        return "ERR:禁止将当前工作区自身、子目录或祖先目录作为导入源（防止自循环递归）"
+    }
+    return "OK:" + canon
+}
+
+/// Validates optional `target_subdir` inside workspace.
+/// Returns "OK:<norm_subdir>" (may be empty for workspace root) or "ERR:<reason>".
+fn mg_validate_target_subdir(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return "OK:"
+    }
+    if mg_has_control_or_backslash(raw) || mg_has_control_or_backslash(t) {
+        return "ERR:目标子目录包含非法控制字符或反斜杠"
+    }
+    if t.starts_with("/") || t.ends_with("/") {
+        return "ERR:目标子目录必须为工作区相对路径，不可带首尾斜杠"
+    }
+    if t.contains(":") {
+        return "ERR:目标子目录不可包含冒号"
+    }
+    var segs List<str> = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var sg str = segs[i]
+        if sg == "" || sg == "." || sg == ".." {
+            return "ERR:目标子目录包含非法路径段（. / .. / 空段）"
+        }
+        if sg.starts_with(".") {
+            return "ERR:禁止导入到点前缀隐藏目录（如 .auto-jade / .trash）"
+        }
+        i = i + 1
+    }
+    return "OK:" + t
+}
+
+/// Validates `out_dir` for static site export: absolute, non-root, non-symlink (including existing ancestors),
+/// and NOT equal to, inside, or an ancestor of workspace root.
+/// Returns "OK:<norm_out_dir>" or "ERR:<reason>".
+fn mg_validate_out_dir(raw str) str {
+    var norm str = mg_validate_abs_path_syntax(raw)
+    if norm == "" {
+        return "ERR:输出目录必须是合法的绝对路径（禁止 ..、反斜杠或根目录）"
+    }
+    var ws_c str = mg_ws_canon()
+    if ws_c == "" {
+        return "ERR:无法解析当前工作区规范路径"
+    }
+    if mg_is_same_or_nested(norm, ws_c) {
+        return "ERR:输出目录禁止位于当前工作区内、等于工作区或为其祖先目录"
+    }
+    // Walk upward to verify deepest existing ancestor is a real non-symlink directory
+    var probe str = norm
+    var checked bool = false
+    var guard int = 0
+    while probe != "" && guard < 64 {
+        if File.exists(probe) {
+            if !File.is_dir(probe) {
+                return "ERR:输出路径或其祖先路径已存在同名普通文件"
+            }
+            var pc str = ""
+            try {
+                pc = mg_slash_norm(fs.canonical(probe))
+            } catch (e) {
+                pc = ""
+            }
+            if pc == "" || pc != probe {
+                return "ERR:拒绝符号链接输出目录或含符号链接的父目录"
+            }
+            if mg_is_same_or_nested(pc, ws_c) && probe == norm {
+                return "ERR:输出目录规范路径落入工作区边界内"
+            }
+            checked = true
+            break
+        }
+        if probe == "/" {
+            break
+        }
+        probe = mg_parent_dir(probe)
+        guard = guard + 1
+    }
+    if !checked {
+        return "ERR:输出目录父路径不可达"
+    }
+    return "OK:" + norm
+}
+
+fn mg_validate_rel_doc_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if mg_has_control_or_backslash(raw) || mg_has_control_or_backslash(t) {
+        return ""
+    }
+    if t.starts_with("/") || t.ends_with("/") || t.contains(":") {
+        return ""
+    }
+    var segs List<str> = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var sg str = segs[i]
+        if sg == "" || sg == "." || sg == ".." || sg.starts_with(".") {
+            return ""
+        }
+        i = i + 1
+    }
+    if doc_ext_of(t) == "" || doc_stem_of(t) == "" {
+        return ""
+    }
+    return t
+}
+
+fn mg_validate_rel_file_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if mg_has_control_or_backslash(raw) || mg_has_control_or_backslash(t) {
+        return ""
+    }
+    if t.starts_with("/") || t.ends_with("/") || t.contains(":") {
+        return ""
+    }
+    var segs List<str> = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var sg str = segs[i]
+        if sg == "" || sg == "." || sg == ".." || sg.starts_with(".") {
+            return ""
+        }
+        i = i + 1
+    }
+    return t
+}
+
+// ===== Notion 32-Hex UUID Stripping & Relative Link -> [[Wikilink]] Conversion =====
+
+fn mg_is_hex_str_32(s str) bool {
+    if s.len() != 32 {
+        return false
+    }
+    var i int = 0
+    while i < 32 {
+        var ch str = s.slice(i, i + 1)
+        if mg_hex_val(ch) < 0 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// Strips trailing Notion 32-hex UUID (` <32 hex chars>`) from a folder name or file stem.
+/// Preserves non-Notion names untouched.
+fn mg_strip_notion_id_seg(seg str) str {
+    var n int = seg.len()
+    if n < 34 {
+        return seg
+    }
+    var sep str = seg.slice(n - 33, n - 32)
+    if sep != " " {
+        return seg
+    }
+    var tail str = seg.slice(n - 32, n)
+    if !mg_is_hex_str_32(tail) {
+        return seg
+    }
+    var head str = seg.slice(0, n - 33).trim()
+    if head == "" || head == "." || head == ".." || head.starts_with(".") {
+        return seg
+    }
+    return head
+}
+
+fn mg_clean_dest_path(src_rel str, target_subdir str, strip_notion_id bool, target_fmt str) str {
+    var segs List<str> = src_rel.split("/")
+    if segs.len() == 0 {
+        return ""
+    }
+    var out_segs List<str> = []
+    if target_subdir != "" {
+        var ts List<str> = target_subdir.split("/")
+        var ti int = 0
+        while ti < ts.len() {
+            var tseg str = ts[ti]
+            out_segs.push(tseg)
+            ti = ti + 1
+        }
+    }
+    var i int = 0
+    while i < segs.len() - 1 {
+        var dseg str = segs[i]
+        if strip_notion_id {
+            dseg = mg_strip_notion_id_seg(dseg)
+        }
+        if dseg == "" || dseg == "." || dseg == ".." || dseg.starts_with(".") || dseg.contains(":") || mg_has_control_or_backslash(dseg) {
+            return ""
+        }
+        out_segs.push(dseg)
+        i = i + 1
+    }
+    var fname str = segs[segs.len() - 1]
+    var stem str = doc_stem_of(fname)
+    if strip_notion_id {
+        stem = mg_strip_notion_id_seg(stem)
+    }
+    if stem == "" || stem == "." || stem == ".." || stem.starts_with(".") || stem.contains(":") || mg_has_control_or_backslash(stem) {
+        return ""
+    }
+    out_segs.push(stem + "." + target_fmt)
+    var out str = ""
+    var j int = 0
+    while j < out_segs.len() {
+        var osg str = out_segs[j]
+        if j > 0 {
+            out = out + "/"
+        }
+        out = out + osg
+        j = j + 1
+    }
+    return out
+}
+
+type ConvertResult = {
+    text: str
+    count: int
+}
+
+fn mg_is_remote_or_special_href(href str) bool {
+    var h str = href.trim()
+    if h == "" || h.starts_with("#") || h.starts_with("/") || h.starts_with("//") {
+        return true
+    }
+    var low str = h.lower()
+    if low.starts_with("http:") || low.starts_with("https:") || low.starts_with("mailto:") || low.starts_with("ftp:") || low.starts_with("file:") || low.starts_with("data:") || low.starts_with("javascript:") || low.starts_with("vbscript:") {
+        return true
+    }
+    return false
+}
+
+fn mg_extract_md_href_url(raw_inner str) str {
+    var t str = raw_inner.trim()
+    if t == "" {
+        return ""
+    }
+    if t.starts_with("<") {
+        var close_gt int = t.find(">")
+        if close_gt > 1 {
+            return t.sub(1, close_gt).trim()
+        }
+        return ""
+    }
+    // Strip optional title after whitespace (e.g. `foo.md "Title"`)
+    var n int = blen(t)
+    var i int = 0
+    while i < n {
+        var c str = t.sub(i, i + 1)
+        if c == " " || c == "\t" {
+            // Only split if remainder starts with quote/paren title; Notion URLs usually percent-encode spaces as %20,
+            // but unencoded spaces in filenames without title quotes should stay intact unless followed by " or '
+            var rest str = t.sub(i, n).trim()
+            if rest.starts_with("\"") || rest.starts_with("'") {
+                return t.sub(0, i).trim()
+            }
+        }
+        var w int = cw(t, i)
+        if w <= 0 { w = 1 }
+        i = i + w
+    }
+    return t
+}
+
+/// Converts relative .md/.ad links on a single line outside inline backticks and backslash escapes.
+fn mg_convert_links_in_line(line str, strip_notion_id bool) ConvertResult {
+    var n int = blen(line)
+    var out str = ""
+    var cnt int = 0
+    var i int = 0
+    var prev_ch str = ""
+    while i < n {
+        var c str = line.sub(i, i + 1)
+        if c == "" {
+            var w int = cw(line, i)
+            if w <= 0 { w = 1 }
+            var ch_mb str = line.sub(i, i + w)
+            out = out + ch_mb
+            prev_ch = ch_mb
+            i = i + w
+        } else if c == "\\" {
+            var end_esc int = i + 1
+            if end_esc < n {
+                var ew int = cw(line, end_esc)
+                if ew <= 0 { ew = 1 }
+                end_esc = end_esc + ew
+            }
+            var esc_seg str = line.sub(i, end_esc)
+            out = out + esc_seg
+            prev_ch = esc_seg
+            i = end_esc
+        } else if c == "`" {
+            var r int = 0
+            while i + r < n && line.sub(i + r, i + r + 1) == "`" {
+                r = r + 1
+            }
+            var close_end int = -1
+            var k int = i + r
+            while k < n {
+                if line.sub(k, k + 1) == "`" {
+                    var r2 int = 0
+                    while k + r2 < n && line.sub(k + r2, k + r2 + 1) == "`" {
+                        r2 = r2 + 1
+                    }
+                    if r2 == r {
+                        close_end = k + r2
+                        break
+                    }
+                    k = k + r2
+                } else {
+                    var kw int = cw(line, k)
+                    if kw <= 0 { kw = 1 }
+                    k = k + kw
+                }
+            }
+            var code_end int = i + r
+            if close_end > code_end {
+                code_end = close_end
+            }
+            out = out + line.sub(i, code_end)
+            prev_ch = "`"
+            i = code_end
+        } else if c == "[" && prev_ch != "!" && !(i + 1 < n && line.sub(i + 1, i + 2) == "[") {
+            // Try to match [label](href)
+            var matched bool = false
+            var j int = i + 1
+            var close_br int = -1
+            while j < n {
+                var cj str = line.sub(j, j + 1)
+                if cj == "\\" {
+                    j = j + 2
+                } else if cj == "[" || cj == "`" {
+                    break
+                } else if cj == "]" {
+                    close_br = j
+                    break
+                } else {
+                    var jw int = cw(line, j)
+                    if jw <= 0 { jw = 1 }
+                    j = j + jw
+                }
+            }
+            if close_br > i + 1 && close_br + 1 < n && line.sub(close_br + 1, close_br + 2) == "(" {
+                var p int = close_br + 2
+                var depth int = 1
+                var close_pr int = -1
+                while p < n {
+                    var cp str = line.sub(p, p + 1)
+                    if cp == "\\" {
+                        p = p + 2
+                    } else if cp == "(" {
+                        depth = depth + 1
+                        p = p + 1
+                    } else if cp == ")" {
+                        depth = depth - 1
+                        if depth == 0 {
+                            close_pr = p
+                            break
+                        }
+                        p = p + 1
+                    } else {
+                        var pw int = cw(line, p)
+                        if pw <= 0 { pw = 1 }
+                        p = p + pw
+                    }
+                }
+                if close_pr > close_br + 2 {
+                    var label str = line.sub(i + 1, close_br)
+                    var raw_inner str = line.sub(close_br + 2, close_pr)
+                    var href_url str = mg_extract_md_href_url(raw_inner)
+                    if !mg_is_remote_or_special_href(href_url) {
+                        var path_part str = href_url
+                        var frag_part str = ""
+                        var hp = util.split_once(path_part, "#")
+                        if hp.len() == 2 {
+                            path_part = hp[0]
+                            frag_part = hp[1]
+                        }
+                        var qp = util.split_once(path_part, "?")
+                        if qp.len() == 2 {
+                            path_part = qp[0]
+                        }
+                        var dec_path str = mg_percent_decode(path_part).replace("\\", "/")
+                        if doc_ext_of(dec_path) != "" {
+                            var target_stem str = doc_stem_of(dec_path)
+                            if strip_notion_id {
+                                target_stem = mg_strip_notion_id_seg(target_stem)
+                            }
+                            var dec_frag str = ""
+                            if frag_part != "" {
+                                dec_frag = mg_percent_decode(frag_part)
+                            }
+                            var target_full str = target_stem
+                            if dec_frag != "" {
+                                target_full = target_stem + "#" + dec_frag
+                            }
+                            if target_stem != "" && !target_full.contains("[[") && !target_full.contains("]]") && !target_full.contains("|") && !label.contains("]]") && !label.contains("|") {
+                                var lbl_t str = label.trim()
+                                if (lbl_t == target_stem && dec_frag == "") || lbl_t == target_full {
+                                    out = out + "[[" + target_full + "]]"
+                                } else {
+                                    out = out + "[[" + target_full + "|" + label + "]]"
+                                }
+                                cnt = cnt + 1
+                                prev_ch = "]"
+                                i = close_pr + 1
+                                matched = true
+                            }
+                        }
+                    }
+                }
+            }
+            if !matched {
+                out = out + c
+                prev_ch = c
+                i = i + 1
+            }
+        } else {
+            out = out + c
+            prev_ch = c
+            i = i + 1
+        }
+    }
+    return ConvertResult { text: out, count: cnt }
+}
+
+fn mg_split_doc_fm(raw str) List<str> {
+    var out List<str> = []
+    var bom str = ""
+    var rest str = raw
+    if rest.starts_with("\uFEFF") {
+        bom = "\uFEFF"
+        var bp = util.split_once(rest, "\uFEFF")
+        if bp.len() == 2 {
+            rest = bp[1]
+        }
+    }
+    var open_delim str = ""
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        open_delim = "---\r\n"
+        var p = util.split_once(rest, "---\r\n")
+        if p.len() == 2 {
+            after = p[1]
+        }
+    } else if rest.starts_with("---\n") {
+        open_delim = "---\n"
+        var p2 = util.split_once(rest, "---\n")
+        if p2.len() == 2 {
+            after = p2[1]
+        }
+    } else {
+        out.push(bom)
+        out.push("")
+        out.push(rest)
+        return out
+    }
+    var nl_pos int = 0
+    var n int = blen(after)
+    var found_end int = -1
+    var after_end int = -1
+    while nl_pos <= n {
+        var sub_rest str = after.sub(nl_pos, n)
+        if sub_rest.starts_with("---\r\n") {
+            found_end = nl_pos
+            after_end = nl_pos + 5
+            break
+        }
+        if sub_rest.starts_with("---\n") {
+            found_end = nl_pos
+            after_end = nl_pos + 4
+            break
+        }
+        if sub_rest == "---" || sub_rest == "---\r" {
+            found_end = nl_pos
+            after_end = n
+            break
+        }
+        var next_nl int = sub_rest.find("\n")
+        if next_nl < 0 {
+            break
+        }
+        nl_pos = nl_pos + next_nl + 1
+    }
+    if found_end >= 0 {
+        out.push(bom)
+        out.push(open_delim + after.sub(0, after_end))
+        out.push(after.sub(after_end, n))
+        return out
+    }
+    out.push(bom)
+    out.push("")
+    out.push(rest)
+    return out
+}
+
+fn mg_fence_run(line_trimmed str) int {
+    if line_trimmed.starts_with("```") {
+        var r int = 0
+        while r < blen(line_trimmed) && line_trimmed.sub(r, r + 1) == "`" {
+            r = r + 1
+        }
+        return r
+    }
+    if line_trimmed.starts_with("~~~") {
+        var r2 int = 0
+        while r2 < blen(line_trimmed) && line_trimmed.sub(r2, r2 + 1) == "~" {
+            r2 = r2 + 1
+        }
+        return r2
+    }
+    return 0
+}
+
+fn mg_convert_links_in_doc(content str, strip_notion_id bool) ConvertResult {
+    var parts List<str> = mg_split_doc_fm(content)
+    var prefix str = parts[0] + parts[1]
+    var body str = parts[2]
+    var lines List<str> = body.split("\n")
+    var out str = prefix
+    var total_cnt int = 0
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+    var i int = 0
+    while i < lines.len() {
+        var raw_line str = lines[i]
+        var has_cr bool = raw_line.ends_with("\r")
+        var line_core str = raw_line
+        if has_cr {
+            line_core = raw_line.sub(0, blen(raw_line) - 1)
+        }
+        var trimmed str = line_core.trim()
+        var fr int = mg_fence_run(trimmed)
+        if fr >= 3 {
+            var fch str = trimmed.sub(0, 1)
+            if !in_fence {
+                in_fence = true
+                fence_ch = fch
+                fence_len = fr
+            } else if fch == fence_ch && fr >= fence_len {
+                var rest_fence str = trimmed.sub(fr, blen(trimmed)).trim()
+                if rest_fence == "" {
+                    in_fence = false
+                    fence_ch = ""
+                    fence_len = 0
+                }
+            }
+            out = out + raw_line
+        } else if in_fence {
+            out = out + raw_line
+        } else {
+            var conv ConvertResult = mg_convert_links_in_line(line_core, strip_notion_id)
+            total_cnt = total_cnt + conv.count
+            out = out + conv.text
+            if has_cr {
+                out = out + "\r"
+            }
+        }
+        if i + 1 < lines.len() {
+            out = out + "\n"
+        }
+        i = i + 1
+    }
+    return ConvertResult { text: out, count: total_cnt }
+}
+
+// ===== Source Directory Scanning =====
+
+type SourceDoc = {
+    src_rel: str
+    full_path: str
+    content: str
+    bytes: int
+}
+
+fn mg_scan_source_docs(src_canon str) List<SourceDoc> {
+    var out List<SourceDoc> = []
+    var tj str = ""
+    try {
+        tj = fs.tree(src_canon, 8)
+    } catch (e) {
+        return out
+    }
+    var segs List<str> = tj.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = mg_decode_tree_id(head[0])
+                var norm str = mg_validate_rel_doc_path(rel)
+                if norm != "" {
+                    var full str = src_canon + "/" + norm
+                    if File.exists(full) && !File.is_dir(full) {
+                        var fc str = ""
+                        try {
+                            fc = mg_slash_norm(fs.canonical(full))
+                        } catch (e) {
+                            fc = ""
+                        }
+                        if fc == src_canon + "/" + norm {
+                            var env List<str> = mg_split_env(fs.versioned_read(full))
+                            if env[0] == "ok" {
+                                var body str = env[3]
+                                out.push(SourceDoc { src_rel: norm, full_path: full, content: body, bytes: blen(body) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn mg_list_contains(items List<str>, target str) bool {
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if it == target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn mg_verify_ws_ancestors_non_symlink(ws_canon str, rel_path str) bool {
+    var segs List<str> = rel_path.split("/")
+    if segs.len() <= 1 {
+        return true
+    }
+    var cur_rel str = ""
+    var i int = 0
+    while i < segs.len() - 1 {
+        var sg str = segs[i]
+        if cur_rel == "" {
+            cur_rel = sg
+        } else {
+            cur_rel = cur_rel + "/" + sg
+        }
+        var full str = wsys.resolve_path(cur_rel)
+        if File.exists(full) {
+            if !File.is_dir(full) {
+                return false
+            }
+            var fc str = ""
+            try {
+                fc = mg_slash_norm(fs.canonical(full))
+            } catch (e) {
+                fc = ""
+            }
+            if fc != ws_canon + "/" + cur_rel {
+                return false
+            }
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// ===== Endpoint 1: POST /api/migrate_preview (Pure Read-Only, ZERO Disk Writes) =====
+
+pub fn migrate_preview_impl(source_dir str, target_subdir str, strip_notion_id bool, convert_links bool, target_fmt str) str {
+    var src_chk str = mg_validate_source_dir(source_dir)
+    if !src_chk.starts_with("OK:") {
+        var err_msg str = src_chk.slice(4, src_chk.len())
+        return "{\"ok\":false,\"error\":" + mg_json_str(err_msg) + "}"
+    }
+    var src_canon str = src_chk.slice(3, src_chk.len())
+
+    var sub_chk str = mg_validate_target_subdir(target_subdir)
+    if !sub_chk.starts_with("OK:") {
+        var err_sub str = sub_chk.slice(4, sub_chk.len())
+        return "{\"ok\":false,\"error\":" + mg_json_str(err_sub) + "}"
+    }
+    var sub_norm str = sub_chk.slice(3, sub_chk.len())
+
+    var fmt str = target_fmt.trim().lower()
+    if fmt == "" {
+        fmt = "ad"
+    }
+    if fmt != "ad" && fmt != "md" {
+        return "{\"ok\":false,\"error\":\"目标格式仅支持 ad 或 md\"}"
+    }
+
+    var docs List<SourceDoc> = mg_scan_source_docs(src_canon)
+    var seen_dests List<str> = []
+    var items_sb str = ""
+    var total_files int = 0
+    var importable_count int = 0
+    var conflict_count int = 0
+
+    var i int = 0
+    while i < docs.len() {
+        var d SourceDoc = docs[i]
+        var dest str = mg_clean_dest_path(d.src_rel, sub_norm, strip_notion_id, fmt)
+        if dest != "" {
+            var is_conflict bool = false
+            var conflict_reason str = ""
+            if File.exists(wsys.resolve_path(dest)) {
+                is_conflict = true
+                conflict_reason = "目标文件已存在"
+            } else if mg_list_contains(seen_dests, dest) {
+                is_conflict = true
+                conflict_reason = "批次内目标路径重名冲突"
+            } else {
+                seen_dests.push(dest)
+            }
+            var links_cnt int = 0
+            if convert_links {
+                var conv ConvertResult = mg_convert_links_in_doc(d.content, strip_notion_id)
+                links_cnt = conv.count
+            }
+            if total_files > 0 {
+                items_sb = items_sb + ","
+            }
+            var conf_s str = "false"
+            if is_conflict {
+                conf_s = "true"
+                conflict_count = conflict_count + 1
+            } else {
+                importable_count = importable_count + 1
+            }
+            items_sb = items_sb + "{\"src_rel\":" + mg_json_str(d.src_rel) + ",\"dest_path\":" + mg_json_str(dest) + ",\"conflict\":" + conf_s + ",\"conflict_reason\":" + mg_json_str(conflict_reason) + ",\"links_converted\":" + links_cnt.str() + ",\"bytes\":" + d.bytes.str() + "}"
+            total_files = total_files + 1
+        }
+        i = i + 1
+    }
+
+    return "{\"ok\":true,\"source_dir\":" + mg_json_str(src_canon) + ",\"target_subdir\":" + mg_json_str(sub_norm) + ",\"target_fmt\":" + mg_json_str(fmt) + ",\"total_files\":" + total_files.str() + ",\"importable_count\":" + importable_count.str() + ",\"conflict_count\":" + conflict_count.str() + ",\"items\":[" + items_sb + "]}"
+}
+
+// ===== Endpoint 2: POST /api/migrate_import (Exclusive Create, ZERO Overwrite) =====
+
+pub fn migrate_import_impl(source_dir str, target_subdir str, strip_notion_id bool, convert_links bool, target_fmt str) str {
+    var src_chk str = mg_validate_source_dir(source_dir)
+    if !src_chk.starts_with("OK:") {
+        var err_msg str = src_chk.slice(4, src_chk.len())
+        return "{\"ok\":false,\"error\":" + mg_json_str(err_msg) + "}"
+    }
+    var src_canon str = src_chk.slice(3, src_chk.len())
+
+    var sub_chk str = mg_validate_target_subdir(target_subdir)
+    if !sub_chk.starts_with("OK:") {
+        var err_sub str = sub_chk.slice(4, sub_chk.len())
+        return "{\"ok\":false,\"error\":" + mg_json_str(err_sub) + "}"
+    }
+    var sub_norm str = sub_chk.slice(3, sub_chk.len())
+
+    var fmt str = target_fmt.trim().lower()
+    if fmt == "" {
+        fmt = "ad"
+    }
+    if fmt != "ad" && fmt != "md" {
+        return "{\"ok\":false,\"error\":\"目标格式仅支持 ad 或 md\"}"
+    }
+
+    var ws_c str = mg_ws_canon()
+    var docs List<SourceDoc> = mg_scan_source_docs(src_canon)
+    var seen_dests List<str> = []
+    var items_sb str = ""
+    var emitted int = 0
+    var imported_count int = 0
+    var skipped_count int = 0
+
+    var i int = 0
+    while i < docs.len() {
+        var d SourceDoc = docs[i]
+        var dest str = mg_clean_dest_path(d.src_rel, sub_norm, strip_notion_id, fmt)
+        if dest != "" {
+            var status str = ""
+            var err_txt str = ""
+            var links_cnt int = 0
+            var dest_full str = wsys.resolve_path(dest)
+
+            if File.exists(dest_full) {
+                status = "conflict"
+                err_txt = "目标文件已存在，已跳过零覆写"
+                skipped_count = skipped_count + 1
+            } else if mg_list_contains(seen_dests, dest) {
+                status = "conflict"
+                err_txt = "批次内目标路径重名冲突，已跳过"
+                skipped_count = skipped_count + 1
+            } else if !mg_verify_ws_ancestors_non_symlink(ws_c, dest) {
+                status = "error"
+                err_txt = "目标父目录为符号链接或非法文件，拒绝写入"
+                skipped_count = skipped_count + 1
+            } else {
+                seen_dests.push(dest)
+                var final_body str = d.content
+                if convert_links {
+                    var conv ConvertResult = mg_convert_links_in_doc(d.content, strip_notion_id)
+                    final_body = conv.text
+                    links_cnt = conv.count
+                }
+                var parent_full str = mg_parent_dir(dest_full)
+                if parent_full != "" && !File.is_dir(parent_full) {
+                    try {
+                        fs.mkdir_all(parent_full)
+                    } catch (e) {
+                        // checked below
+                    }
+                }
+                if !mg_verify_ws_ancestors_non_symlink(ws_c, dest) {
+                    status = "error"
+                    err_txt = "目标目录校验失败"
+                    skipped_count = skipped_count + 1
+                } else {
+                    // PLAN-044 exclusive create: NEVER overwrites existing files
+                    var wr_raw str = write_source_versioned_impl(dest, "", final_body, "create")
+                    var pf List<str> = mg_split_env(wr_raw)
+                    if pf[0] == "saved" {
+                        status = "imported"
+                        imported_count = imported_count + 1
+                    } else if pf[0] == "exists" || pf[0] == "conflict" {
+                        status = "conflict"
+                        err_txt = "目标文件已存在，排他新建已安全跳过"
+                        skipped_count = skipped_count + 1
+                    } else {
+                        status = "error"
+                        err_txt = pf[0] + ": " + pf[2]
+                        skipped_count = skipped_count + 1
+                    }
+                }
+            }
+
+            if emitted > 0 {
+                items_sb = items_sb + ","
+            }
+            items_sb = items_sb + "{\"src_rel\":" + mg_json_str(d.src_rel) + ",\"dest_path\":" + mg_json_str(dest) + ",\"status\":" + mg_json_str(status) + ",\"links_converted\":" + links_cnt.str() + ",\"error\":" + mg_json_str(err_txt) + "}"
+            emitted = emitted + 1
+        }
+        i = i + 1
+    }
+
+    return "{\"ok\":true,\"source_dir\":" + mg_json_str(src_canon) + ",\"target_subdir\":" + mg_json_str(sub_norm) + ",\"imported_count\":" + imported_count.str() + ",\"skipped_count\":" + skipped_count.str() + ",\"items\":[" + items_sb + "]}"
+}
+
+// ===== Workspace Document Scanning (Shared by Static Site Export & Orphan Assets) =====
+
+type WsDoc = {
+    rel: str
+    stem: str
+    fmt: str
+    folder: str
+    title: str
+    raw: str
+    body: str
+    excerpt: str
+}
+
+fn mg_verify_ws_doc(ws_c str, norm str) bool {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) || File.is_dir(full) {
+        return false
+    }
+    var fc str = ""
+    try {
+        fc = mg_slash_norm(fs.canonical(full))
+    } catch (e) {
+        fc = ""
+    }
+    return fc == ws_c + "/" + norm
+}
+
+fn mg_extract_fm_title(fm_block str) str {
+    if fm_block == "" {
+        return ""
+    }
+    var lines List<str> = fm_block.split("\n")
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i].trim()
+        if ln.lower().starts_with("title:") {
+            var val str = ln.slice(6, ln.len()).trim()
+            if val.len() >= 2 && ((val.starts_with("\"") && val.ends_with("\"")) || (val.starts_with("'") && val.ends_with("'"))) {
+                val = val.slice(1, val.len() - 1).trim()
+            }
+            return val
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn mg_extract_h1_title(body str) str {
+    var lines List<str> = body.split("\n")
+    var in_fence bool = false
+    var fch str = ""
+    var flen int = 0
+    var i int = 0
+    while i < lines.len() {
+        var t str = lines[i].trim()
+        var fr int = mg_fence_run(t)
+        if fr >= 3 {
+            var ch0 str = t.sub(0, 1)
+            if !in_fence {
+                in_fence = true
+                fch = ch0
+                flen = fr
+            } else if ch0 == fch && fr >= flen && t.sub(fr, blen(t)).trim() == "" {
+                in_fence = false
+            }
+        } else if !in_fence {
+            if t.starts_with("# ") {
+                var h str = t.slice(2, t.len()).trim()
+                if h != "" {
+                    return h
+                }
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn mg_make_excerpt(body str) str {
+    var lines List<str> = body.split("\n")
+    var acc str = ""
+    var in_fence bool = false
+    var fch str = ""
+    var flen int = 0
+    var i int = 0
+    while i < lines.len() {
+        var t str = lines[i].trim()
+        var fr int = mg_fence_run(t)
+        if fr >= 3 {
+            var ch0 str = t.sub(0, 1)
+            if !in_fence {
+                in_fence = true
+                fch = ch0
+                flen = fr
+            } else if ch0 == fch && fr >= flen && t.sub(fr, blen(t)).trim() == "" {
+                in_fence = false
+            }
+        } else if !in_fence && t != "" && !t.starts_with("---") {
+            var clean str = t
+            while clean.starts_with("#") {
+                clean = clean.slice(1, clean.len())
+            }
+            clean = clean.trim()
+            if clean != "" {
+                if acc != "" {
+                    acc = acc + " "
+                }
+                acc = acc + clean
+                if acc.len() >= 160 {
+                    return acc.slice(0, 160)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return acc
+}
+
+fn mg_collect_ws_docs() List<WsDoc> {
+    var out List<WsDoc> = []
+    var ws str = wsys.root_dir()
+    var ws_c str = mg_ws_canon()
+    if ws == "" || ws_c == "" {
+        return out
+    }
+    var tj str = ""
+    try {
+        tj = fs.tree(ws, 8)
+    } catch (e) {
+        return out
+    }
+    var segs List<str> = tj.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = mg_decode_tree_id(head[0])
+                var norm str = mg_validate_rel_doc_path(rel)
+                if norm != "" && mg_verify_ws_doc(ws_c, norm) {
+                    var full str = wsys.resolve_path(norm)
+                    var env List<str> = mg_split_env(fs.versioned_read(full))
+                    if env[0] == "ok" {
+                        var raw str = env[3]
+                        var parts List<str> = mg_split_doc_fm(raw)
+                        var fm str = parts[1]
+                        var body str = parts[2]
+                        var stem str = doc_stem_of(norm)
+                        var title str = mg_extract_fm_title(fm)
+                        if title == "" {
+                            title = mg_extract_h1_title(body)
+                        }
+                        if title == "" {
+                            title = stem
+                        }
+                        var folder str = "(根目录)"
+                        if norm.contains("/") {
+                            var fp = util.split_once(norm, "/")
+                            if fp.len() == 2 && fp[0] != "" {
+                                folder = fp[0]
+                            }
+                        }
+                        var exc str = mg_make_excerpt(body)
+                        out.push(WsDoc { rel: norm, stem: stem, fmt: doc_ext_of(norm), folder: folder, title: title, raw: raw, body: body, excerpt: exc })
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// ===== Endpoint 3: POST /api/export_static_site (Pure Read-Only on Workspace) =====
+
+fn mg_resolve_wikilink_idx(docs List<WsDoc>, raw_target str) int {
+    var t str = raw_target.trim()
+    var pp = util.split_once(t, "|")
+    if pp.len() == 2 {
+        t = pp[0].trim()
+    }
+    var hp = util.split_once(t, "#")
+    if hp.len() == 2 {
+        t = hp[0].trim()
+    }
+    if t == "" {
+        return -1
+    }
+    var t_low str = t.lower()
+    // 1. Exact rel match
+    var i int = 0
+    while i < docs.len() {
+        var d WsDoc = docs[i]
+        if d.rel == t || d.rel.lower() == t_low {
+            return i
+        }
+        i = i + 1
+    }
+    // 2. Exact stem match
+    i = 0
+    while i < docs.len() {
+        var d2 WsDoc = docs[i]
+        if d2.stem == t {
+            return i
+        }
+        i = i + 1
+    }
+    // 3. Case-insensitive stem match
+    i = 0
+    while i < docs.len() {
+        var d3 WsDoc = docs[i]
+        if d3.stem.lower() == t_low {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn mg_extract_wikilinks_from_body(body str) List<str> {
+    var out List<str> = []
+    var lines List<str> = body.split("\n")
+    var in_fence bool = false
+    var fch str = ""
+    var flen int = 0
+    var li int = 0
+    while li < lines.len() {
+        var ln str = lines[li]
+        var tr str = ln.trim()
+        var fr int = mg_fence_run(tr)
+        if fr >= 3 {
+            var ch0 str = tr.sub(0, 1)
+            if !in_fence {
+                in_fence = true
+                fch = ch0
+                flen = fr
+            } else if ch0 == fch && fr >= flen && tr.sub(fr, blen(tr)).trim() == "" {
+                in_fence = false
+            }
+        } else if !in_fence {
+            var n int = blen(ln)
+            var i int = 0
+            while i < n {
+                var c str = ln.sub(i, i + 1)
+                if c == "`" {
+                    var r int = 0
+                    while i + r < n && ln.sub(i + r, i + r + 1) == "`" {
+                        r = r + 1
+                    }
+                    var k int = i + r
+                    var end_c int = i + r
+                    while k < n {
+                        if ln.sub(k, k + 1) == "`" {
+                            var r2 int = 0
+                            while k + r2 < n && ln.sub(k + r2, k + r2 + 1) == "`" {
+                                r2 = r2 + 1
+                            }
+                            if r2 == r {
+                                end_c = k + r2
+                                break
+                            }
+                            k = k + r2
+                        } else {
+                            var kw int = cw(ln, k)
+                            if kw <= 0 { kw = 1 }
+                            k = k + kw
+                        }
+                    }
+                    i = end_c
+                } else if c == "[" && i + 1 < n && ln.sub(i + 1, i + 2) == "[" {
+                    var close int = -1
+                    var j int = i + 2
+                    while j + 1 < n {
+                        if ln.sub(j, j + 2) == "]]" {
+                            close = j
+                            break
+                        }
+                        var jw int = cw(ln, j)
+                        if jw <= 0 { jw = 1 }
+                        j = j + jw
+                    }
+                    if close > i + 2 {
+                        out.push(ln.sub(i + 2, close))
+                        i = close + 2
+                    } else {
+                        i = i + 2
+                    }
+                } else {
+                    var w int = cw(ln, i)
+                    if w <= 0 { w = 1 }
+                    i = i + w
+                }
+            }
+        }
+        li = li + 1
+    }
+    return out
+}
+
+fn mg_is_safe_http_href(url str) bool {
+    var u str = url.trim().lower()
+    if u.starts_with("http://") || u.starts_with("https://") || u.starts_with("mailto:") || u.starts_with("#") {
+        return true
+    }
+    return false
+}
+
+fn mg_render_inline_html(line str, docs List<WsDoc>, page_prefix str) str {
+    var n int = blen(line)
+    var out str = ""
+    var i int = 0
+    while i < n {
+        var c str = line.sub(i, i + 1)
+        if c == "" {
+            var w int = cw(line, i)
+            if w <= 0 { w = 1 }
+            out = out + mg_html_esc(line.sub(i, i + w))
+            i = i + w
+        } else if c == "`" {
+            var r int = 0
+            while i + r < n && line.sub(i + r, i + r + 1) == "`" {
+                r = r + 1
+            }
+            var close int = -1
+            var k int = i + r
+            while k < n {
+                if line.sub(k, k + 1) == "`" {
+                    var r2 int = 0
+                    while k + r2 < n && line.sub(k + r2, k + r2 + 1) == "`" {
+                        r2 = r2 + 1
+                    }
+                    if r2 == r {
+                        close = k
+                        break
+                    }
+                    k = k + r2
+                } else {
+                    var kw int = cw(line, k)
+                    if kw <= 0 { kw = 1 }
+                    k = k + kw
+                }
+            }
+            if close > i + r {
+                out = out + "<code>" + mg_html_esc(line.sub(i + r, close)) + "</code>"
+                i = close + r
+            } else {
+                out = out + mg_html_esc(line.sub(i, i + r))
+                i = i + r
+            }
+        } else if c == "[" && i + 1 < n && line.sub(i + 1, i + 2) == "[" {
+            var close_wl int = -1
+            var j int = i + 2
+            while j + 1 < n {
+                if line.sub(j, j + 2) == "]]" {
+                    close_wl = j
+                    break
+                }
+                var jw int = cw(line, j)
+                if jw <= 0 { jw = 1 }
+                j = j + jw
+            }
+            if close_wl > i + 2 {
+                var inner str = line.sub(i + 2, close_wl)
+                var disp str = inner
+                var pp = util.split_once(inner, "|")
+                if pp.len() == 2 {
+                    disp = pp[1].trim()
+                }
+                var tidx int = mg_resolve_wikilink_idx(docs, inner)
+                if tidx >= 0 {
+                    out = out + "<a class=\"wl\" href=\"" + page_prefix + "p-" + tidx.str() + ".html\">" + mg_html_esc(disp) + "</a>"
+                } else {
+                    out = out + "<span class=\"wl-missing\">" + mg_html_esc(disp) + "</span>"
+                }
+                i = close_wl + 2
+            } else {
+                out = out + "[["
+                i = i + 2
+            }
+        } else if c == "[" {
+            // Try [label](url)
+            var matched_md bool = false
+            var j2 int = i + 1
+            var cbr int = -1
+            while j2 < n {
+                var cj str = line.sub(j2, j2 + 1)
+                if cj == "]" {
+                    cbr = j2
+                    break
+                }
+                if cj == "[" {
+                    break
+                }
+                var jw2 int = cw(line, j2)
+                if jw2 <= 0 { jw2 = 1 }
+                j2 = j2 + jw2
+            }
+            if cbr > i + 1 && cbr + 1 < n && line.sub(cbr + 1, cbr + 2) == "(" {
+                var p int = cbr + 2
+                var cpr int = -1
+                var depth int = 1
+                while p < n {
+                    var cp str = line.sub(p, p + 1)
+                    if cp == "(" {
+                        depth = depth + 1
+                    } else if cp == ")" {
+                        depth = depth - 1
+                        if depth == 0 {
+                            cpr = p
+                            break
+                        }
+                    }
+                    var pw int = cw(line, p)
+                    if pw <= 0 { pw = 1 }
+                    p = p + pw
+                }
+                if cpr > cbr + 2 {
+                    var lbl str = line.sub(i + 1, cbr)
+                    var url str = mg_extract_md_href_url(line.sub(cbr + 2, cpr))
+                    if mg_is_safe_http_href(url) {
+                        out = out + "<a href=\"" + mg_html_esc(url) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + mg_html_esc(lbl) + "</a>"
+                    } else {
+                        // Try resolving relative .md/.ad to sibling exported page; block javascript:/data:
+                        var dec_u str = mg_percent_decode(url)
+                        var resolved int = -1
+                        if doc_ext_of(dec_u) != "" {
+                            resolved = mg_resolve_wikilink_idx(docs, doc_stem_of(dec_u))
+                        }
+                        if resolved >= 0 {
+                            out = out + "<a class=\"wl\" href=\"" + page_prefix + "p-" + resolved.str() + ".html\">" + mg_html_esc(lbl) + "</a>"
+                        } else {
+                            out = out + "<span class=\"unsafe-link\">" + mg_html_esc(lbl) + "</span>"
+                        }
+                    }
+                    i = cpr + 1
+                    matched_md = true
+                }
+            }
+            if !matched_md {
+                out = out + mg_html_esc(c)
+                i = i + 1
+            }
+        } else if c == "*" && i + 1 < n && line.sub(i + 1, i + 2) == "*" {
+            var rest_b str = line.sub(i + 2, n)
+            var end_b int = rest_b.find("**")
+            if end_b > 0 {
+                out = out + "<strong>" + mg_html_esc(rest_b.sub(0, end_b)) + "</strong>"
+                i = i + 2 + end_b + 2
+            } else {
+                out = out + "**"
+                i = i + 2
+            }
+        } else {
+            out = out + mg_html_esc(c)
+            i = i + 1
+        }
+    }
+    return out
+}
+
+fn mg_render_body_html(body str, docs List<WsDoc>, page_prefix str) str {
+    var lines List<str> = body.split("\n")
+    var out str = ""
+    var in_fence bool = false
+    var fch str = ""
+    var flen int = 0
+    var in_ul bool = false
+    var i int = 0
+    while i < lines.len() {
+        var raw_line str = lines[i]
+        if raw_line.ends_with("\r") {
+            raw_line = raw_line.sub(0, blen(raw_line) - 1)
+        }
+        var t str = raw_line.trim()
+        var fr int = mg_fence_run(t)
+        if fr >= 3 {
+            var ch0 str = t.sub(0, 1)
+            if !in_fence {
+                if in_ul {
+                    out = out + "</ul>\n"
+                    in_ul = false
+                }
+                in_fence = true
+                fch = ch0
+                flen = fr
+                out = out + "<pre><code>"
+            } else if ch0 == fch && fr >= flen && t.sub(fr, blen(t)).trim() == "" {
+                in_fence = false
+                out = out + "</code></pre>\n"
+            } else {
+                out = out + mg_html_esc(raw_line) + "\n"
+            }
+        } else if in_fence {
+            out = out + mg_html_esc(raw_line) + "\n"
+        } else if t == "" {
+            if in_ul {
+                out = out + "</ul>\n"
+                in_ul = false
+            }
+        } else if t == "---" || t == "***" {
+            if in_ul {
+                out = out + "</ul>\n"
+                in_ul = false
+            }
+            out = out + "<hr/>\n"
+        } else if t.starts_with("###### ") {
+            if in_ul { out = out + "</ul>\n"; in_ul = false }
+            out = out + "<h6>" + mg_render_inline_html(t.slice(7, t.len()), docs, page_prefix) + "</h6>\n"
+        } else if t.starts_with("##### ") {
+            if in_ul { out = out + "</ul>\n"; in_ul = false }
+            out = out + "<h5>" + mg_render_inline_html(t.slice(6, t.len()), docs, page_prefix) + "</h5>\n"
+        } else if t.starts_with("#### ") {
+            if in_ul { out = out + "</ul>\n"; in_ul = false }
+            out = out + "<h4>" + mg_render_inline_html(t.slice(5, t.len()), docs, page_prefix) + "</h4>\n"
+        } else if t.starts_with("### ") {
+            if in_ul { out = out + "</ul>\n"; in_ul = false }
+            out = out + "<h3>" + mg_render_inline_html(t.slice(4, t.len()), docs, page_prefix) + "</h3>\n"
+        } else if t.starts_with("## ") {
+            if in_ul { out = out + "</ul>\n"; in_ul = false }
+            out = out + "<h2>" + mg_render_inline_html(t.slice(3, t.len()), docs, page_prefix) + "</h2>\n"
+        } else if t.starts_with("# ") {
+            if in_ul { out = out + "</ul>\n"; in_ul = false }
+            out = out + "<h1>" + mg_render_inline_html(t.slice(2, t.len()), docs, page_prefix) + "</h1>\n"
+        } else if t.starts_with("> ") {
+            if in_ul { out = out + "</ul>\n"; in_ul = false }
+            out = out + "<blockquote>" + mg_render_inline_html(t.slice(2, t.len()), docs, page_prefix) + "</blockquote>\n"
+        } else if t.starts_with("- [x] ") || t.starts_with("- [X] ") {
+            if !in_ul { out = out + "<ul>\n"; in_ul = true }
+            out = out + "<li class=\"task done\">☑ " + mg_render_inline_html(t.slice(6, t.len()), docs, page_prefix) + "</li>\n"
+        } else if t.starts_with("- [ ] ") {
+            if !in_ul { out = out + "<ul>\n"; in_ul = true }
+            out = out + "<li class=\"task\">☐ " + mg_render_inline_html(t.slice(6, t.len()), docs, page_prefix) + "</li>\n"
+        } else if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+            if !in_ul { out = out + "<ul>\n"; in_ul = true }
+            out = out + "<li>" + mg_render_inline_html(t.slice(2, t.len()), docs, page_prefix) + "</li>\n"
+        } else {
+            if in_ul { out = out + "</ul>\n"; in_ul = false }
+            out = out + "<p>" + mg_render_inline_html(t, docs, page_prefix) + "</p>\n"
+        }
+        i = i + 1
+    }
+    if in_fence {
+        out = out + "</code></pre>\n"
+    }
+    if in_ul {
+        out = out + "</ul>\n"
+    }
+    return out
+}
+
+fn mg_site_css() str {
+    var css str = ":root{--bg:#f8fafc;--surface:#ffffff;--surface2:#f1f5f9;--border:#e2e8f0;--text:#0f172a;--muted:#64748b;--accent:#4f46e5;--accent-bg:rgba(79,70,229,0.10);--code:#eef2ff}"
+    css = css + "[data-theme=\"dark\"]{--bg:#0b0e16;--surface:#131722;--surface2:#1b2131;--border:#262e44;--text:#f1f5f9;--muted:#94a3b8;--accent:#818cf8;--accent-bg:rgba(129,140,248,0.16);--code:#1e2538}"
+    css = css + "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.65;display:flex;min-height:100vh}"
+    css = css + "aside{width:270px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--border);padding:16px;display:flex;flex-direction:column;gap:12px;position:sticky;top:0;height:100vh;overflow:auto}"
+    css = css + ".brand{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;font-size:15px}.brand a{color:var(--text);text-decoration:none}"
+    css = css + ".theme-btn{border:1px solid var(--border);background:var(--surface2);color:var(--text);border-radius:8px;padding:4px 9px;cursor:pointer;font-size:12px}"
+    css = css + ".search-box{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:13px;outline:none}"
+    css = css + ".nav-list{display:flex;flex-direction:column;gap:3px;list-style:none;margin:0;padding:0}"
+    css = css + ".nav-list a{display:block;padding:6px 10px;border-radius:7px;text-decoration:none;color:var(--text);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+    css = css + ".nav-list a:hover,.nav-list a.active{background:var(--accent-bg);color:var(--accent);font-weight:600}"
+    css = css + "main{flex:1;max-width:860px;margin:0 auto;padding:32px 36px;min-width:0}"
+    css = css + ".meta{font-size:12px;color:var(--muted);margin-bottom:18px;display:flex;gap:10px;flex-wrap:wrap}"
+    css = css + "h1,h2,h3{line-height:1.3;margin-top:1.4em}h1{margin-top:0;font-size:28px}"
+    css = css + "a.wl{color:var(--accent);text-decoration:none;background:var(--accent-bg);padding:1px 6px;border-radius:5px;font-weight:500}"
+    css = css + "a.wl:hover{text-decoration:underline}.wl-missing{color:var(--muted);border-bottom:1px dashed var(--muted)}"
+    css = css + "pre{background:var(--code);padding:14px;border-radius:10px;overflow:auto;border:1px solid var(--border)}code{background:var(--code);padding:2px 5px;border-radius:4px;font-size:0.9em}pre code{background:transparent;padding:0}"
+    css = css + "blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--accent);background:var(--surface2);border-radius:0 8px 8px 0}"
+    css = css + ".backlinks{margin-top:36px;padding-top:18px;border-top:1px solid var(--border)}.backlinks h2{font-size:16px;margin-top:0}.bl-list{display:flex;flex-wrap:wrap;gap:8px}"
+    css = css + ".cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-top:20px}"
+    css = css + ".card{display:block;padding:14px 16px;border-radius:12px;background:var(--surface);border:1px solid var(--border);text-decoration:none;color:var(--text)}"
+    css = css + ".card:hover{border-color:var(--accent)}.card-t{font-weight:700;font-size:15px;margin-bottom:6px}.card-p{font-size:12px;color:var(--muted);margin-bottom:6px}.card-e{font-size:13px;color:var(--muted)}"
+    css = css + "@media(max-width:760px){body{flex-direction:column}aside{width:100%;height:auto;position:static}main{padding:20px}}"
+    return css
+}
+
+fn mg_site_script(default_theme str, index_json_safe str, link_prefix str) str {
+    var js str = "(function(){var d=document.documentElement;var saved='';try{saved=localStorage.getItem('automigrate_theme')||'';}catch(e){}"
+    js = js + "d.setAttribute('data-theme',saved||" + mg_json_str(default_theme) + ");"
+    js = js + "var btn=document.getElementById('theme-toggle');if(btn){btn.onclick=function(){var cur=d.getAttribute('data-theme')==='dark'?'light':'dark';d.setAttribute('data-theme',cur);try{localStorage.setItem('automigrate_theme',cur);}catch(e){}};}"
+    js = js + "var IDX=" + index_json_safe + ";"
+    js = js + "var inp=document.getElementById('site-search');var ul=document.getElementById('nav-list');var pre=" + mg_json_str(link_prefix) + ";"
+    js = js + "if(inp&&ul){inp.oninput=function(){var q=(inp.value||'').trim().toLowerCase();var items=ul.querySelectorAll('li[data-idx]');for(var i=0;i<items.length;i++){var li=items[i];var idx=Number(li.getAttribute('data-idx'));var rec=IDX[idx];var hit=!q||(rec&&((rec.title||'').toLowerCase().indexOf(q)>=0||(rec.path||'').toLowerCase().indexOf(q)>=0||(rec.excerpt||'').toLowerCase().indexOf(q)>=0));li.style.display=hit?'':'none';}};}"
+    js = js + "})();"
+    return js
+}
+
+pub fn export_static_site_impl(out_dir str, site_title str, default_theme str) str {
+    var out_chk str = mg_validate_out_dir(out_dir)
+    if !out_chk.starts_with("OK:") {
+        var err_msg str = out_chk.slice(4, out_chk.len())
+        return "{\"ok\":false,\"error\":" + mg_json_str(err_msg) + "}"
+    }
+    var out_norm str = out_chk.slice(3, out_chk.len())
+
+    var title_clean str = site_title.trim()
+    if title_clean == "" {
+        title_clean = "AutoJade Knowledge Site"
+    }
+    var theme_clean str = default_theme.trim().lower()
+    if theme_clean != "light" {
+        theme_clean = "dark"
+    }
+
+    var docs List<WsDoc> = mg_collect_ws_docs()
+    var n int = docs.len()
+
+    // Compute outgoing wikilinks and per-page backlinks (encoded as comma-separated source indices per target)
+    var bl_csv List<str> = []
+    var bl_counts List<int> = []
+    var i int = 0
+    while i < n {
+        bl_csv.push("")
+        bl_counts.push(0)
+        i = i + 1
+    }
+
+    i = 0
+    while i < n {
+        var d WsDoc = docs[i]
+        var raw_links List<str> = mg_extract_wikilinks_from_body(d.body)
+        var seen_targets List<str> = []
+        var li int = 0
+        while li < raw_links.len() {
+            var wl str = raw_links[li]
+            var tidx int = mg_resolve_wikilink_idx(docs, wl)
+            if tidx >= 0 && tidx != i {
+                var key str = tidx.str()
+                if !mg_list_contains(seen_targets, key) {
+                    seen_targets.push(key)
+                    var cur_csv str = bl_csv[tidx]
+                    if cur_csv == "" {
+                        bl_csv[tidx] = i.str()
+                    } else {
+                        bl_csv[tidx] = cur_csv + "," + i.str()
+                    }
+                    bl_counts[tidx] = bl_counts[tidx] + 1
+                }
+            }
+            li = li + 1
+        }
+        i = i + 1
+    }
+
+    // Build search-index.json
+    var idx_sb str = ""
+    i = 0
+    while i < n {
+        var d WsDoc = docs[i]
+        var blc int = bl_counts[i]
+        if i > 0 {
+            idx_sb = idx_sb + ","
+        }
+        idx_sb = idx_sb + "{\"id\":" + i.str() + ",\"path\":" + mg_json_str(d.rel) + ",\"title\":" + mg_json_str(d.title) + ",\"folder\":" + mg_json_str(d.folder) + ",\"href\":" + mg_json_str("pages/p-" + i.str() + ".html") + ",\"excerpt\":" + mg_json_str(d.excerpt) + ",\"backlink_count\":" + blc.str() + "}"
+        i = i + 1
+    }
+    var search_json str = "[" + idx_sb + "]"
+    var safe_script_idx str = mg_script_json_safe(search_json)
+
+    // Ensure output directories exist (strictly outside workspace)
+    var pages_dir str = out_norm + "/pages"
+    try {
+        fs.mkdir_all(pages_dir)
+    } catch (e) {
+        return "{\"ok\":false,\"error\":\"无法创建静态站点输出目录\"}"
+    }
+    if !File.is_dir(pages_dir) {
+        return "{\"ok\":false,\"error\":\"创建静态站点输出目录失败\"}"
+    }
+
+    var css str = mg_site_css()
+    var total_bytes int = 0
+    var files_written int = 0
+
+    // Write search-index.json
+    var idx_file str = out_norm + "/search-index.json"
+    File.write_text(idx_file, search_json)
+    total_bytes = total_bytes + blen(search_json)
+    files_written = files_written + 1
+
+    // Build shared sidebar nav items for pages/ and root
+    var nav_root_sb str = ""
+    var nav_page_sb str = ""
+    i = 0
+    while i < n {
+        var d WsDoc = docs[i]
+        var esc_t str = mg_html_esc(d.title)
+        nav_root_sb = nav_root_sb + "<li data-idx=\"" + i.str() + "\"><a href=\"pages/p-" + i.str() + ".html\">" + esc_t + "</a></li>"
+        nav_page_sb = nav_page_sb + "<li data-idx=\"" + i.str() + "\"><a href=\"p-" + i.str() + ".html\">" + esc_t + "</a></li>"
+        i = i + 1
+    }
+
+    // Write each page: pages/p-<idx>.html
+    var script_page str = mg_site_script(theme_clean, safe_script_idx, "")
+    i = 0
+    while i < n {
+        var d WsDoc = docs[i]
+        var body_html str = mg_render_body_html(d.body, docs, "")
+        var bl_html str = ""
+        var csv str = bl_csv[i]
+        if csv != "" {
+            var bl_parts List<str> = csv.split(",")
+            var bl_items str = ""
+            var bi int = 0
+            while bi < bl_parts.len() {
+                var bidx int = util.parse_int(bl_parts[bi])
+                if bidx >= 0 && bidx < n {
+                    var bd WsDoc = docs[bidx]
+                    bl_items = bl_items + "<a class=\"wl\" href=\"p-" + bidx.str() + ".html\">" + mg_html_esc(bd.title) + "</a>"
+                }
+                bi = bi + 1
+            }
+            bl_html = "<section class=\"backlinks\"><h2>反向链接 (" + bl_parts.len().str() + ")</h2><div class=\"bl-list\">" + bl_items + "</div></section>"
+        } else {
+            bl_html = "<section class=\"backlinks\"><h2>反向链接 (0)</h2><div class=\"meta\">暂无其他页面链接到此文档</div></section>"
+        }
+
+        var p_html str = "<!DOCTYPE html><html lang=\"zh-CN\" data-theme=\"" + theme_clean + "\"><head><meta charset=\"UTF-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><title>" + mg_html_esc(d.title) + " · " + mg_html_esc(title_clean) + "</title><style>" + css + "</style></head><body>"
+        p_html = p_html + "<aside><div class=\"brand\"><a href=\"../index.html\">" + mg_html_esc(title_clean) + "</a><button id=\"theme-toggle\" class=\"theme-btn\" type=\"button\">主题</button></div>"
+        p_html = p_html + "<input id=\"site-search\" class=\"search-box\" type=\"search\" placeholder=\"搜索站点文档…\"/>"
+        p_html = p_html + "<ul id=\"nav-list\" class=\"nav-list\">" + nav_page_sb + "</ul></aside>"
+        p_html = p_html + "<main><div class=\"meta\"><span>" + mg_html_esc(d.rel) + "</span><span>·</span><span>" + mg_html_esc(d.folder) + "</span></div>"
+        p_html = p_html + "<article>" + body_html + "</article>" + bl_html + "</main>"
+        p_html = p_html + "<script>" + script_page + "</script></body></html>"
+
+        var p_file str = pages_dir + "/p-" + i.str() + ".html"
+        File.write_text(p_file, p_html)
+        total_bytes = total_bytes + blen(p_html)
+        files_written = files_written + 1
+        i = i + 1
+    }
+
+    // Write root index.html
+    var cards_sb str = ""
+    i = 0
+    while i < n {
+        var d WsDoc = docs[i]
+        var blc int = bl_counts[i]
+        cards_sb = cards_sb + "<a class=\"card\" href=\"pages/p-" + i.str() + ".html\"><div class=\"card-t\">" + mg_html_esc(d.title) + "</div><div class=\"card-p\">" + mg_html_esc(d.rel) + " · 反链 " + blc.str() + "</div><div class=\"card-e\">" + mg_html_esc(d.excerpt) + "</div></a>"
+        i = i + 1
+    }
+    var script_root str = mg_site_script(theme_clean, safe_script_idx, "pages/")
+    var idx_html str = "<!DOCTYPE html><html lang=\"zh-CN\" data-theme=\"" + theme_clean + "\"><head><meta charset=\"UTF-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><title>" + mg_html_esc(title_clean) + "</title><style>" + css + "</style></head><body>"
+    idx_html = idx_html + "<aside><div class=\"brand\"><a href=\"index.html\">" + mg_html_esc(title_clean) + "</a><button id=\"theme-toggle\" class=\"theme-btn\" type=\"button\">主题</button></div>"
+    idx_html = idx_html + "<input id=\"site-search\" class=\"search-box\" type=\"search\" placeholder=\"搜索站点文档…\"/>"
+    idx_html = idx_html + "<ul id=\"nav-list\" class=\"nav-list\">" + nav_root_sb + "</ul></aside>"
+    idx_html = idx_html + "<main><h1>" + mg_html_esc(title_clean) + "</h1><div class=\"meta\"><span>共 " + n.str() + " 篇离线文档</span><span>·</span><span>纯静态导出 · 支持本地双击离线浏览</span></div>"
+    idx_html = idx_html + "<div class=\"cards\">" + cards_sb + "</div></main>"
+    idx_html = idx_html + "<script>" + script_root + "</script></body></html>"
+
+    var index_path str = out_norm + "/index.html"
+    File.write_text(index_path, idx_html)
+    total_bytes = total_bytes + blen(idx_html)
+    files_written = files_written + 1
+
+    return "{\"ok\":true,\"out_dir\":" + mg_json_str(out_norm) + ",\"index_path\":" + mg_json_str(index_path) + ",\"page_count\":" + n.str() + ",\"total_bytes\":" + total_bytes.str() + ",\"files_written\":" + files_written.str() + "}"
+}
+
+// ===== Endpoint 4: GET /api/orphan_assets (Pure Read-Only, ZERO Disk Writes) =====
+
+type AssetFile = {
+    path: str
+    name: str
+    size: int
+    mtime: int
+}
+
+fn mg_join_rel_norm(doc_dir str, rel_ref str) str {
+    var r str = rel_ref.replace("\\", "/").trim()
+    if r == "" {
+        return ""
+    }
+    var joined str = r
+    if doc_dir != "" && !r.starts_with("/") {
+        joined = doc_dir + "/" + r
+    }
+    var segs List<str> = joined.split("/")
+    var stack List<str> = []
+    var i int = 0
+    while i < segs.len() {
+        var sg str = segs[i]
+        if sg == ".." {
+            if stack.len() > 0 {
+                stack.pop()
+            } else {
+                return ""
+            }
+        } else if sg != "" && sg != "." {
+            stack.push(sg)
+        }
+        i = i + 1
+    }
+    var out str = ""
+    var j int = 0
+    while j < stack.len() {
+        var s str = stack[j]
+        if j > 0 {
+            out = out + "/"
+        }
+        out = out + s
+        j = j + 1
+    }
+    return out
+}
+
+fn mg_collect_asset_refs_from_text(doc_rel str, text str, out_refs List<str>) List<str> {
+    var doc_dir str = mg_parent_dir(doc_rel)
+    var n int = blen(text)
+    var i int = 0
+    while i < n {
+        var c str = text.sub(i, i + 1)
+        if c == "" {
+            var w int = cw(text, i)
+            if w <= 0 { w = 1 }
+            i = i + w
+        } else if c == "!" && i + 2 < n && text.sub(i + 1, i + 3) == "[[" {
+            // ![[embed]] or ![[embed|alias]]
+            var j int = i + 3
+            var cl int = -1
+            while j + 1 < n {
+                var cj str = text.sub(j, j + 1)
+                if cj == "\n" || cj == "\r" {
+                    break
+                }
+                if text.sub(j, j + 2) == "]]" {
+                    cl = j
+                    break
+                }
+                var jw int = cw(text, j)
+                if jw <= 0 { jw = 1 }
+                j = j + jw
+            }
+            if cl > i + 3 {
+                var inner str = text.sub(i + 3, cl).trim()
+                var pp = util.split_once(inner, "|")
+                if pp.len() == 2 { inner = pp[0].trim() }
+                var hp = util.split_once(inner, "#")
+                if hp.len() == 2 { inner = hp[0].trim() }
+                if inner != "" {
+                    out_refs.push(inner)
+                    var dec str = mg_percent_decode(inner)
+                    if dec != inner { out_refs.push(dec) }
+                    var rn str = mg_join_rel_norm(doc_dir, dec)
+                    if rn != "" { out_refs.push(rn) }
+                }
+                i = cl + 2
+            } else {
+                i = i + 3
+            }
+        } else if c == "]" && i + 1 < n && text.sub(i + 1, i + 2) == "(" {
+            // Markdown image or link target: ](href)
+            var p int = i + 2
+            var cpr int = -1
+            var depth int = 1
+            while p < n {
+                var cp str = text.sub(p, p + 1)
+                if cp == "\n" || cp == "\r" {
+                    break
+                }
+                if cp == "(" {
+                    depth = depth + 1
+                    p = p + 1
+                } else if cp == ")" {
+                    depth = depth - 1
+                    if depth == 0 {
+                        cpr = p
+                        break
+                    }
+                    p = p + 1
+                } else {
+                    var pw int = cw(text, p)
+                    if pw <= 0 { pw = 1 }
+                    p = p + pw
+                }
+            }
+            if cpr > i + 2 {
+                var raw_u str = mg_extract_md_href_url(text.sub(i + 2, cpr))
+                if !mg_is_remote_or_special_href(raw_u) {
+                    var u str = raw_u
+                    var hp2 = util.split_once(u, "#")
+                    if hp2.len() == 2 { u = hp2[0] }
+                    var qp2 = util.split_once(u, "?")
+                    if qp2.len() == 2 { u = qp2[0] }
+                    u = u.replace("\\", "/").trim()
+                    if u != "" {
+                        out_refs.push(u)
+                        var dec2 str = mg_percent_decode(u)
+                        if dec2 != u { out_refs.push(dec2) }
+                        var rn1 str = mg_join_rel_norm(doc_dir, u)
+                        if rn1 != "" { out_refs.push(rn1) }
+                        var rn2 str = mg_join_rel_norm(doc_dir, dec2)
+                        if rn2 != "" { out_refs.push(rn2) }
+                    }
+                }
+                i = cpr + 1
+            } else {
+                i = i + 2
+            }
+        } else if c == "s" || c == "S" || c == "h" || c == "H" {
+            // Check HTML src="..." / src='...' / href="..." / href='...'
+            var attr_len int = 0
+            if i + 4 < n {
+                var s4 str = text.sub(i, i + 4).lower()
+                if s4 == "src=" {
+                    attr_len = 4
+                }
+            }
+            if attr_len == 0 && i + 5 < n {
+                var s5 str = text.sub(i, i + 5).lower()
+                if s5 == "href=" {
+                    attr_len = 5
+                }
+            }
+            if attr_len > 0 && i + attr_len + 1 < n {
+                var qch str = text.sub(i + attr_len, i + attr_len + 1)
+                if qch == "\"" || qch == "'" {
+                    var k int = i + attr_len + 1
+                    var qend int = -1
+                    while k < n {
+                        var ck str = text.sub(k, k + 1)
+                        if ck == qch {
+                            qend = k
+                            break
+                        }
+                        if ck == "\n" || ck == "\r" {
+                            break
+                        }
+                        var kw int = cw(text, k)
+                        if kw <= 0 { kw = 1 }
+                        k = k + kw
+                    }
+                    if qend > i + attr_len + 1 {
+                        var val str = text.sub(i + attr_len + 1, qend).trim()
+                        if !mg_is_remote_or_special_href(val) {
+                            var hp3 = util.split_once(val, "#")
+                            if hp3.len() == 2 { val = hp3[0] }
+                            var qp3 = util.split_once(val, "?")
+                            if qp3.len() == 2 { val = qp3[0] }
+                            val = val.replace("\\", "/").trim()
+                            if val != "" {
+                                out_refs.push(val)
+                                var dec3 str = mg_percent_decode(val)
+                                if dec3 != val { out_refs.push(dec3) }
+                                var rn3 str = mg_join_rel_norm(doc_dir, dec3)
+                                if rn3 != "" { out_refs.push(rn3) }
+                            }
+                        }
+                        i = qend + 1
+                    } else {
+                        i = i + 1
+                    }
+                } else {
+                    i = i + 1
+                }
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    return out_refs
+}
+
+fn mg_asset_is_referenced(asset AssetFile, refs List<str>) bool {
+    var ap str = asset.path
+    var an str = asset.name
+    var rel_no_prefix str = ap
+    if ap.starts_with("assets/") {
+        rel_no_prefix = ap.slice(7, ap.len())
+    }
+    var i int = 0
+    while i < refs.len() {
+        var rf str = refs[i]
+        if rf == ap || rf == "./" + ap || rf == an || rf == rel_no_prefix {
+            return true
+        }
+        if rf.ends_with("/" + ap) || rf.ends_with("/" + an) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+pub fn orphan_assets_impl() str {
+    var ws_c str = mg_ws_canon()
+    if ws_c == "" {
+        return "{\"ok\":false,\"error\":\"无法解析工作区根目录\"}"
+    }
+    var assets_dir str = wsys.resolve_path("assets")
+    if !File.exists(assets_dir) || !File.is_dir(assets_dir) {
+        return "{\"ok\":true,\"total_assets\":0,\"referenced_count\":0,\"orphan_count\":0,\"orphan_bytes\":0,\"items\":[]}"
+    }
+    var assets_canon str = ""
+    try {
+        assets_canon = mg_slash_norm(fs.canonical(assets_dir))
+    } catch (e) {
+        assets_canon = ""
+    }
+    if assets_canon != ws_c + "/assets" {
+        return "{\"ok\":true,\"total_assets\":0,\"referenced_count\":0,\"orphan_count\":0,\"orphan_bytes\":0,\"items\":[]}"
+    }
+
+    // Collect canonical non-symlink regular files strictly inside assets/
+    var assets List<AssetFile> = []
+    var tj str = ""
+    try {
+        tj = fs.tree(assets_dir, 8)
+    } catch (e) {
+        tj = ""
+    }
+    var segs List<str> = tj.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel_in_assets str = mg_decode_tree_id(head[0])
+                var clean_rel str = mg_validate_rel_file_path(rel_in_assets)
+                if clean_rel != "" {
+                    var full str = assets_dir + "/" + clean_rel
+                    if File.exists(full) && !File.is_dir(full) {
+                        var fc str = ""
+                        try {
+                            fc = mg_slash_norm(fs.canonical(full))
+                        } catch (e) {
+                            fc = ""
+                        }
+                        if fc == ws_c + "/assets/" + clean_rel {
+                            var sz int = 0
+                            var mt int = 0
+                            try { sz = fs.size(full) } catch (e) { sz = 0 }
+                            try { mt = fs.mtime(full) } catch (e) { mt = 0 }
+                            if sz < 0 { sz = 0 }
+                            if mt < 0 { mt = 0 }
+                            var full_rel str = "assets/" + clean_rel
+                            assets.push(AssetFile { path: full_rel, name: mg_basename(full_rel), size: sz, mtime: mt })
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+
+    if assets.len() == 0 {
+        return "{\"ok\":true,\"total_assets\":0,\"referenced_count\":0,\"orphan_count\":0,\"orphan_bytes\":0,\"items\":[]}"
+    }
+
+    // Collect all references from verified workspace .md/.ad docs
+    var docs List<WsDoc> = mg_collect_ws_docs()
+    var refs List<str> = []
+    var di int = 0
+    while di < docs.len() {
+        var d WsDoc = docs[di]
+        refs = mg_collect_asset_refs_from_text(d.rel, d.raw, refs)
+        di = di + 1
+    }
+
+    var total_assets int = assets.len()
+    var referenced_count int = 0
+    var orphan_count int = 0
+    var orphan_bytes int = 0
+    var items_sb str = ""
+
+    var ai int = 0
+    while ai < assets.len() {
+        var a AssetFile = assets[ai]
+        if mg_asset_is_referenced(a, refs) {
+            referenced_count = referenced_count + 1
+        } else {
+            if orphan_count > 0 {
+                items_sb = items_sb + ","
+            }
+            items_sb = items_sb + "{\"path\":" + mg_json_str(a.path) + ",\"name\":" + mg_json_str(a.name) + ",\"size\":" + a.size.str() + ",\"mtime\":" + a.mtime.str() + "}"
+            orphan_count = orphan_count + 1
+            orphan_bytes = orphan_bytes + a.size
+        }
+        ai = ai + 1
+    }
+
+    return "{\"ok\":true,\"total_assets\":" + total_assets.str() + ",\"referenced_count\":" + referenced_count.str() + ",\"orphan_count\":" + orphan_count.str() + ",\"orphan_bytes\":" + orphan_bytes.str() + ",\"items\":[" + items_sb + "]}"
+}
+
+// ===== Endpoint 5: POST /api/orphan_assets_trash (Reversible Archive to .auto-jade/trash/assets/) =====
+
+fn mg_safe_trash_name(asset_rel str) str {
+    var trimmed str = asset_rel
+    if trimmed.starts_with("assets/") {
+        trimmed = trimmed.slice(7, trimmed.len())
+    }
+    var r str = trimmed.replace("/", "__")
+    r = r.replace("\\", "_")
+    r = r.replace(":", "_")
+    r = r.replace("..", "_")
+    if r == "" || r.starts_with(".") {
+        r = "asset_" + r
+    }
+    return r
+}
+
+fn mg_ensure_trash_assets_dir(ws_c str) str {
+    var dirs List<str> = [".auto-jade", ".auto-jade/trash", ".auto-jade/trash/assets"]
+    var i int = 0
+    while i < dirs.len() {
+        var drel str = dirs[i]
+        var dfull str = wsys.resolve_path(drel)
+        if File.exists(dfull) {
+            if !File.is_dir(dfull) {
+                return ""
+            }
+            var dc str = ""
+            try {
+                dc = mg_slash_norm(fs.canonical(dfull))
+            } catch (e) {
+                dc = ""
+            }
+            if dc != ws_c + "/" + drel {
+                return ""
+            }
+        }
+        i = i + 1
+    }
+    var target str = wsys.resolve_path(".auto-jade/trash/assets")
+    if !File.is_dir(target) {
+        try {
+            fs.mkdir_all(target)
+        } catch (e) {
+            return ""
+        }
+    }
+    var tc str = ""
+    try {
+        tc = mg_slash_norm(fs.canonical(target))
+    } catch (e) {
+        tc = ""
+    }
+    if tc != ws_c + "/.auto-jade/trash/assets" {
+        return ""
+    }
+    return target
+}
+
+pub fn orphan_assets_trash_impl(paths_json str) str {
+    var ws_c str = mg_ws_canon()
+    if ws_c == "" {
+        return "{\"ok\":false,\"error\":\"无法解析工作区根目录\"}"
+    }
+    var root = json.parse("[]")
+    var parse_ok bool = true
+    try {
+        root = json.parse(paths_json)
+    } catch (e) {
+        parse_ok = false
+    }
+    if !parse_ok {
+        return "{\"ok\":false,\"error\":\"paths_json 不是合法的 JSON 数组\"}"
+    }
+    var cnt int = json.len(root)
+    if cnt <= 0 {
+        return "{\"ok\":true,\"archived_count\":0,\"failed_count\":0,\"archived_bytes\":0,\"results\":[]}"
+    }
+
+    var ts_sec int = 0
+    try { ts_sec = time.now_sec() } catch (e) { ts_sec = 0 }
+    var ts_str str = ts_sec.str()
+    var trash_dir_ready bool = false
+    var trash_dir_abs str = ""
+
+    var results_sb str = ""
+    var archived_count int = 0
+    var failed_count int = 0
+    var archived_bytes int = 0
+
+    var idx int = 0
+    while idx < cnt {
+        var raw_p str = ""
+        try {
+            raw_p = json.as_string(json.get_at(root, idx))
+        } catch (e) {
+            raw_p = ""
+        }
+        var norm str = mg_validate_rel_file_path(raw_p)
+        var status str = ""
+        var trash_rel str = ""
+        var item_size int = 0
+        var err_txt str = ""
+
+        if norm == "" || !norm.starts_with("assets/") {
+            status = "invalid"
+            err_txt = "仅允许归档工作区 assets/ 目录下的合法常规文件"
+            failed_count = failed_count + 1
+        } else {
+            var full str = wsys.resolve_path(norm)
+            if !File.exists(full) || File.is_dir(full) {
+                status = "invalid"
+                err_txt = "目标附件不存在或为目录"
+                failed_count = failed_count + 1
+            } else {
+                var fc str = ""
+                try {
+                    fc = mg_slash_norm(fs.canonical(full))
+                } catch (e) {
+                    fc = ""
+                }
+                if fc != ws_c + "/" + norm {
+                    status = "invalid"
+                    err_txt = "拒绝符号链接或工作区外路径"
+                    failed_count = failed_count + 1
+                } else {
+                    if !trash_dir_ready {
+                        trash_dir_abs = mg_ensure_trash_assets_dir(ws_c)
+                        if trash_dir_abs != "" {
+                            trash_dir_ready = true
+                        }
+                    }
+                    if !trash_dir_ready {
+                        status = "error"
+                        err_txt = "无法初始化安全回收站目录 .auto-jade/trash/assets/"
+                        failed_count = failed_count + 1
+                    } else {
+                        var orig_size int = 0
+                        try { orig_size = fs.size(full) } catch (e) { orig_size = -1 }
+                        var env_raw str = fs.read_file_b64(full)
+                        var f List<str> = mg_split_lines_n(env_raw, 6)
+                        var f_status str = f[0]
+                        var f_sha str = f[2]
+                        var f_b64 str = f[5]
+
+                        var safe_nm str = mg_safe_trash_name(norm)
+                        var moved_ok bool = false
+                        var final_trash_name str = ""
+
+                        if f_status == "ok" {
+                            // Exclusive binary copy + SHA-256 readback verification before deleting original
+                            var attempt int = 0
+                            while attempt < 50 {
+                                var cand_name str = ts_str + "-" + idx.str() + "-" + safe_nm
+                                if attempt > 0 {
+                                    cand_name = ts_str + "-" + idx.str() + "-" + attempt.str() + "-" + safe_nm
+                                }
+                                var cand_abs str = trash_dir_abs + "/" + cand_name
+                                var wr_raw str = fs.write_b64_exclusive(cand_abs, f_b64)
+                                var wf List<str> = mg_split_lines_n(wr_raw, 4)
+                                if wf[0] == "ok" {
+                                    var dst_sz int = 0
+                                    try { dst_sz = fs.size(cand_abs) } catch (e) { dst_sz = -1 }
+                                    if File.exists(cand_abs) && dst_sz == orig_size && wf[2] == f_sha {
+                                        final_trash_name = cand_name
+                                        moved_ok = true
+                                    } else {
+                                        try { fs.delete(cand_abs) } catch (e) {}
+                                        err_txt = "归档副本完整性校验失败，原文件已保留"
+                                    }
+                                    break
+                                } else if wf[0] == "exists" {
+                                    attempt = attempt + 1
+                                } else {
+                                    err_txt = "归档写入失败：" + wf[0]
+                                    break
+                                }
+                            }
+                            if moved_ok {
+                                try {
+                                    fs.delete(full)
+                                } catch (e) {
+                                    // checked below
+                                }
+                                if File.exists(full) {
+                                    status = "error"
+                                    err_txt = "归档副本已保存但移除原文件失败"
+                                    failed_count = failed_count + 1
+                                } else {
+                                    status = "archived"
+                                    trash_rel = ".auto-jade/trash/assets/" + final_trash_name
+                                    item_size = orig_size
+                                    archived_count = archived_count + 1
+                                    archived_bytes = archived_bytes + orig_size
+                                }
+                            } else {
+                                status = "error"
+                                if err_txt == "" {
+                                    err_txt = "未能生成唯一归档目标"
+                                }
+                                failed_count = failed_count + 1
+                            }
+                        } else if f_status == "too-large" {
+                            // Large file fallback: exclusive rename to unique trash path + size check
+                            var cand_lg str = ts_str + "-" + idx.str() + "-" + safe_nm
+                            var cand_lg_abs str = trash_dir_abs + "/" + cand_lg
+                            var lg_try int = 1
+                            while File.exists(cand_lg_abs) && lg_try < 50 {
+                                cand_lg = ts_str + "-" + idx.str() + "-" + lg_try.str() + "-" + safe_nm
+                                cand_lg_abs = trash_dir_abs + "/" + cand_lg
+                                lg_try = lg_try + 1
+                            }
+                            if !File.exists(cand_lg_abs) {
+                                try {
+                                    fs.rename(full, cand_lg_abs)
+                                } catch (e) {}
+                            }
+                            var dst_lg_sz int = 0
+                            try { dst_lg_sz = fs.size(cand_lg_abs) } catch (e) { dst_lg_sz = -1 }
+                            if File.exists(cand_lg_abs) && !File.exists(full) && dst_lg_sz == orig_size {
+                                status = "archived"
+                                trash_rel = ".auto-jade/trash/assets/" + cand_lg
+                                item_size = orig_size
+                                archived_count = archived_count + 1
+                                archived_bytes = archived_bytes + orig_size
+                            } else {
+                                status = "error"
+                                err_txt = "大文件安全归档失败，原文件已保留"
+                                failed_count = failed_count + 1
+                            }
+                        } else if f_status == "symlink" {
+                            status = "invalid"
+                            err_txt = "拒绝归档符号链接"
+                            failed_count = failed_count + 1
+                        } else {
+                            status = "error"
+                            err_txt = "读取原附件失败：" + f_status
+                            failed_count = failed_count + 1
+                        }
+                    }
+                }
+            }
+        }
+
+        if idx > 0 {
+            results_sb = results_sb + ","
+        }
+        results_sb = results_sb + "{\"path\":" + mg_json_str(raw_p) + ",\"status\":" + mg_json_str(status) + ",\"trash_path\":" + mg_json_str(trash_rel) + ",\"size\":" + item_size.str() + ",\"error\":" + mg_json_str(err_txt) + "}"
+        idx = idx + 1
+    }
+
+    return "{\"ok\":true,\"archived_count\":" + archived_count.str() + ",\"failed_count\":" + failed_count.str() + ",\"archived_bytes\":" + archived_bytes.str() + ",\"results\":[" + results_sb + "]}"
+}

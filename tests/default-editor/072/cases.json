@@ -1,0 +1,31 @@
+{
+  "plan": "072",
+  "cases": [
+    {
+      "id": "072-v01-migrate-export-assets-backend",
+      "plan": "072",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: POST /api/migrate_preview (ZERO disk writes) & POST /api/migrate_import (Notion 32-hex folder/stem stripping, UTF-8 percent-decoded relative link -> [[wikilink]] conversion skipping FM/code fences/inline backticks, PLAN-044 exclusive create skipping existing conflicts with ZERO overwrite, rejecting workspace self-recursion/symlinks/dotdirs); POST /api/export_static_site (offline index.html + pages/*.html + search-index.json + resolved links & backlinks + HTML/script XSS escaping + rejecting workspace-inside out_dir + ZERO workspace writes); GET /api/orphan_assets (ZERO disk writes, %20-decoded & ![[embed]] ref matching, symlink exclusion) & POST /api/orphan_assets_trash (verified reversible archive to .auto-jade/trash/assets/, rejecting non-assets/traversal/symlinks)",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/072/v01-migrate-export-assets-backend.test.mjs"],
+      "expected_assertions": 46,
+      "result_file": "tests/default-editor/072/.results/072-v01-migrate-export-assets-backend.json"
+    },
+    {
+      "id": "072-v02-automigrate-hub-vue",
+      "plan": "072",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium E2E test for AutoMigrate 3-tab modal: Command Palette / File menu / Ribbon (.jade-ribbon-migrate) opening, Tab 1 Notion preview (emerald 安全新建 + amber 同名冲突 + teal [[双链]] pills) & safe import refreshing workspace tree & opening imported doc, Tab 2 offline static HTML site export receipt & disk index.html verification, Tab 3 orphan assets scan & reversible archive to .auto-jade/trash/assets/, XSS escaping, Escape returning focus to .cm-content, and genuine Dark + Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/072/v02-automigrate-hub-vue.test.mjs"],
+      "expected_assertions": 30,
+      "result_file": "tests/default-editor/072/.results/072-v02-automigrate-hub-vue.json"
+    }
+  ]
+}

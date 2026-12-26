@@ -451,5 +451,21 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - 渲染与点击勾选前均检查 `EditorStore.tabs`：若源文档打开且 `dirty === true`，复选框强制禁用并展示琥珀色守卫徽章（`.jade-task-dirty-badge`：「文档有未保存修改 · 请先保存」），零后端请求、零磁盘写入；快速收集前同样检查今日笔记是否打开且脏，若脏则拒写并展示 `.jade-tasks-dirty-guard`（零磁盘写入）。
    - 干净打开标签在勾选或快速收集写回成功后，立即调用 `store.BaseSyncCleanTab(path, content, expected_version)` 原地同步正文与磁盘版本，保持 `dirty === false`；单调 `querySeq` 与在途勾选锁防止陈旧行误操作；全链路经 `json.encode(s)` 与 `escapeHtml` 杜绝注入与 XSS。
 
+## 18. AutoMigrate 导入自循环/冲突防覆写、静态站输出隔离与孤儿附件可逆归档不变式（PLAN-072 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/migrate.at`、`scripts/automigrate-client.ts`。验证：`tests/default-editor/072/`（`072-v01` 与 `072-v02`）。
+
+1. **导入源边界与排他零覆写不变式（`POST /api/migrate_preview` & `POST /api/migrate_import`）**：
+   - **源目录自循环与软链拒绝**：`source_dir` 必须为存在的绝对非根目录路径，且经 `fs.canonical` 核验等于自身规范路径（拒绝符号链接及含符号链接的父路径），并且**严禁等于、位于当前工作区内部或作为当前工作区的祖先目录**（彻底杜绝导入自循环递归）。
+   - **目标子目录边界**：`target_subdir` 逐段校验，拒绝首尾 `/`、`.`、`..`、点前缀隐藏目录（`.auto-jade`/`.trash`/`.hidden`）、反斜杠、冒号与控制字符；写盘前复核工作区内既有祖先目录非符号链接。
+   - **预览零写盘与排他落盘**：`migrate_preview` 全程严格零写盘；`migrate_import` 跳过所有已存在目标或批次内重名冲突文件（`status: "conflict"`），仅对无冲突文档调用 PLAN-044 `write_source_versioned_impl(dest, "", content, "create")` 排他新建，既有工作区文件 100% 字节恒等绝不覆写。
+   - **链接改写语法保护**：相对 `.md`/`.ad` 链接转 `[[双链]]` 严格跳过 UTF-8 BOM、YAML Frontmatter、围栏代码块（```` ``` ```` / `~~~`）、行内反引号与反斜杠转义，仅在正文安全区执行并支持完整 UTF-8 百分号解码与 Notion 32 位 Hex UUID 剥离。
+2. **离线静态 HTML 知识站输出隔离与防 XSS 不变式（`POST /api/export_static_site`）**：
+   - **输出目录严格隔离**：`out_dir` 必须为绝对非根目录路径，最深已有祖先目录必须为非符号链接真实目录，且 `out_dir` **严禁等于、位于当前工作区内部或作为当前工作区的祖先目录**；导出全程对当前工作区执行**零磁盘写入**。
+   - **全链路 HTML/Script 防 XSS**：所有文档标题、路径、正文、反链与站点标题经严格 HTML 转义（`& < > " '`），Markdown 链接阻断 `javascript:`/`vbscript:`/`data:` 危险协议，内嵌至 `<script>` 的搜索索引 JSON 将 `<`、`>`、`&` 转义为 `\u003c`/`\u003e`/`\u0026`，杜绝 `</script>` 逃逸与 `<img onerror>` 执行。
+3. **孤儿附件纯只读巡检与校验后可逆归档不变式（`GET /api/orphan_assets` & `POST /api/orphan_assets_trash`）**：
+   - **范围与软链守卫**：仅扫描并操作严格位于 `<ws_root>/assets/` 内的规范非符号链接常规文件（`fs.canonical(full) == <ws_canon>/assets/<rel>`）；`orphan_assets` 全程零写盘，引用比对同时覆盖原始路径与 URL 百分号解码路径（含 Markdown 图片/链接、HTML `src`/`href` 与 `![[...]]` 嵌入）。
+   - **先验后删可逆归档**：`orphan_assets_trash` 拒绝任意非 `assets/` 路径、路径穿越、点路径或符号链接；先核验 `.auto-jade/trash/assets/` 非符号链接，再以 `O_EXCL` 排他方式将原始字节写入 `.auto-jade/trash/assets/<ts>-<idx>-<safe_name>`，完成磁盘存在性、字节大小与 SHA-256 完整性读回校验后才移除 `assets/` 源文件，严禁不可逆硬删或覆写既有归档。
+
 
 

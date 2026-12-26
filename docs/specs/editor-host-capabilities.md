@@ -394,6 +394,20 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoPulse 仪表盘与多年度跨年切换留待后续批次评估。
 
+### 1.27 AutoMigrate 本地知识资产迁移、离线静态 HTML 知识站导出与孤儿附件安全清理（PLAN-072 · SD-01）
+
+> 状态：**已交付（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成）**。权威实现：`auto-jade` `src/back/{migrate,api}.at`、`src/front/{migrate_panel,editor_store,pkm_util,app}.at`、`scripts/{automigrate-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/072/`（`072-v01-migrate-export-assets-backend`、`072-v02-automigrate-hub-vue`）。
+
+| 能力 | Vue 轨（`MigrateOverlay` / `automigrate.ts`） | 后端契约（`src/back/migrate.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| AutoMigrate 三标签中心（`.jade-migrate-overlay`） | 支持文件菜单「迁移、导出与清理…」、左侧 Ribbon 图标（`.jade-ribbon-migrate`）与 `Ctrl+Shift+P`「知识资产迁移、静态站导出与孤儿附件清理 (AutoMigrate)」唤起；不卸载编辑器，与其他全部浮层互斥，`Escape` 关闭并归还焦点至 `.cm-content` | 统一承载 5 个端点：`POST /api/migrate_preview`、`POST /api/migrate_import`、`POST /api/export_static_site`、`GET /api/orphan_assets`、`POST /api/orphan_assets_trash`；全部 JSON 字符串经 `json.encode(s)` 转义 | 前端所有文件名/路径/错误/回执均经 `escapeHtml` 转义杜绝 XSS；单调请求序号防乱序回写 |
+| Tab 1：Notion / Markdown 目录无损预览与排他导入 | 配置源目录、目标子目录（默认 `imported/notion`）、`.ad`/`.md` 格式切换与「剥离 Notion 32位 UUID」「相对链接转 `[[双链]]`」勾选；预览表以翠绿 `安全新建` 徽章与 `N 处转 [[双链]]` 胶囊区分琥珀锁定 `同名冲突 · 零覆写跳过`；执行导入后自动刷新工作区文件树、双链与名称索引，并支持点击回执胶囊直接打开新文档 | `migrate_preview`（纯只读零写盘）与 `migrate_import`（经 PLAN-044 `write_source_versioned_impl(..., "create")` 排他新建）：自动剥离目录名与文件名末尾 Notion 32 位 Hex UUID（` <32 hex>`），将相对 `.md`/`.ad` 链接（含 UTF-8 百分号解码）转为 `[[Target]]`/`[[Target|label]]` 且严格跳过 Frontmatter、围栏代码块与行内反引号 | 严禁导入源为工作区自身/子目录/祖先目录（防自循环递归）或符号链接；既有同名文件与批次内重名一律跳过零覆写 |
+| Tab 2：零依赖离线静态 HTML 知识站导出 | 配置工作区外输出目录、站点标题与默认 `Dark`/`Light` 主题，导出后展示 `page_count`、`files_written`、`total_bytes` 与 `index_path` 回执 | `export_static_site` 纯只读扫描工作区合法非软链 UTF-8 `.md`/`.ad`，写出 `index.html`、`pages/p-<idx>.html` 与 `search-index.json`；内联离线明暗主题切换、左侧导航树、即时全文搜索过滤、解析后的可点击双链与每页反向链接区 | 严格拒输出目录等于/落入/包含工作区或含符号链接；源工作区零写盘；严格 HTML 转义、阻断 `javascript:`/`data:` 协议并对 `<script>` 内嵌 JSON 执行 `\u003c` 转义 |
+| Tab 3：孤儿附件安全巡检与可逆归档 | 展示 `总附件数`/`已引用`/`孤儿附件`/`可释放空间` 4 项 KPI 与可勾选未引用清单，支持一键可逆归档并回显 `.auto-jade/trash/assets/` 归档路径 | `orphan_assets`（纯只读零写盘）扫描 `assets/` 常规非软链文件并与全库 `.md`/`.ad` 的 Markdown 图片/链接、HTML `src`/`href` 及 `![[...]]` 嵌入（含 URL 百分号解码与相对目录解析）交叉比对；`orphan_assets_trash` 经二进制读回 + `O_EXCL` 排他写盘 + 大小/SHA-256 核验后移入 `.auto-jade/trash/assets/<ts>-<idx>-<name>` | 严禁不可逆硬删；拒绝非 `assets/` 路径、路径穿越与符号链接 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoMigrate 弹层以及离线静态站的嵌套图片附件自动拷贝留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

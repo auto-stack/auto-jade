@@ -974,6 +974,9 @@ store EditorStore {
         // —— PLAN-071: AutoPulse 知识库全景统计、365 天写作热力图与知识中心度仪表盘 ——
         var pulse_open bool = false
         var pulse_refresh_seq int = 0
+        // —— PLAN-072: AutoMigrate 本地知识资产迁移、离线静态 HTML 知识站导出与孤儿附件安全清理 ——
+        var migrate_open bool = false
+        var migrate_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1064,6 +1067,8 @@ store EditorStore {
         MindmapOpen, MindmapClose, MindmapToggle, MindmapBumpRefresh,
         // PLAN-071: AutoPulse Vault Analytics & 365-Day Writing Heatmap
         PulseOpen, PulseClose, PulseToggle, PulseBumpRefresh,
+        // PLAN-072: AutoMigrate Asset Importer, Static HTML Site Exporter & Orphan Assets
+        MigrateOpen, MigrateClose, MigrateToggle, MigrateBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6424,6 +6429,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .pub_open = true
             .pub_result_ok = false
             .pub_result_path = ""
@@ -6558,6 +6564,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .graph_open = true
             .graph_refresh_seq = .graph_refresh_seq + 1
         }
@@ -6643,6 +6650,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .base_open = true
             .base_refresh_seq = .base_refresh_seq + 1
         }
@@ -6698,6 +6706,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .tpl_mode = if mode == "new" { "new" } else { "insert" }
             .tpl_open = true
             .tpl_refresh_seq = .tpl_refresh_seq + 1
@@ -6745,6 +6754,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .canvas_open = true
             .canvas_refresh_seq = .canvas_refresh_seq + 1
         }
@@ -6780,6 +6790,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .health_open = true
             .health_refresh_seq = .health_refresh_seq + 1
         }
@@ -6805,6 +6816,7 @@ store EditorStore {
 
         .CalendarOpen -> {
             .pulse_open = false
+            .migrate_open = false
             .calendar_open = true
             .calendar_refresh_seq = .calendar_refresh_seq + 1
         }
@@ -6834,6 +6846,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .hybrid_open = true
             .hybrid_refresh_seq = .hybrid_refresh_seq + 1
         }
@@ -6869,6 +6882,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .tasks_open = true
             .tasks_refresh_seq = .tasks_refresh_seq + 1
         }
@@ -6906,6 +6920,7 @@ store EditorStore {
             .tasks_open = false
             .mindmap_open = false
             .pulse_open = false
+            .migrate_open = false
             .slides_open = true
             .slides_refresh_seq = .slides_refresh_seq + 1
         }
@@ -6942,6 +6957,7 @@ store EditorStore {
             .tasks_open = false
             .slides_open = false
             .pulse_open = false
+            .migrate_open = false
             .mindmap_open = true
             .mindmap_refresh_seq = .mindmap_refresh_seq + 1
         }
@@ -6980,6 +6996,7 @@ store EditorStore {
             .tasks_open = false
             .slides_open = false
             .mindmap_open = false
+            .migrate_open = false
             .pulse_open = true
             .pulse_refresh_seq = .pulse_refresh_seq + 1
         }
@@ -7001,6 +7018,45 @@ store EditorStore {
 
         .PulseBumpRefresh -> {
             .pulse_refresh_seq = .pulse_refresh_seq + 1
+        }
+
+        // ---- PLAN-072: AutoMigrate Local Asset Importer, Static HTML Site Exporter & Orphan Assets ----
+
+        .MigrateOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = false
+            .canvas_open = false
+            .health_open = false
+            .calendar_open = false
+            .hybrid_open = false
+            .pub_open = false
+            .tpl_open = false
+            .tasks_open = false
+            .slides_open = false
+            .mindmap_open = false
+            .pulse_open = false
+            .migrate_open = true
+            .migrate_refresh_seq = .migrate_refresh_seq + 1
+        }
+
+        .MigrateClose -> {
+            if .migrate_open {
+                .migrate_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .MigrateToggle -> {
+            if .migrate_open {
+                store.MigrateClose()
+            } else {
+                store.MigrateOpen()
+            }
+        }
+
+        .MigrateBumpRefresh -> {
+            .migrate_refresh_seq = .migrate_refresh_seq + 1
         }
     }
 }

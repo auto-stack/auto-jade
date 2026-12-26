@@ -1,0 +1,26 @@
+// migrate_panel.at — PLAN-072 AutoMigrate Local Knowledge Asset Importer,
+// Offline Static HTML Knowledge Site Exporter & Reversible Orphan Asset Archiver
+// 3-tab modal overlay (.jade-migrate-overlay -> .jade-migrate-host).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape closes
+// cleanly and returns focus to .cm-content. Driven by scripts/automigrate-client.ts.
+
+use editor_store: EditorStore
+
+widget MigrateOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.migrate_open {
+            div (style: "jade-migrate-overlay fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6 overflow-hidden") {
+                div (style: "jade-migrate-host relative w-full max-w-[980px] max-h-[88vh] flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.MigrateClose() }
+    }
+}

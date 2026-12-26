@@ -39,6 +39,7 @@ use vault_health: unlinked_mentions_impl, link_mention_impl, calendar_overview_i
 use hybrid_search: hybrid_search_impl, workspace_replace_plan_impl, workspace_replace_commit_impl
 use tasks: tasks_query_impl, task_toggle_impl, task_quick_add_impl
 use pulse: vault_pulse_impl
+use migrate: migrate_preview_impl, migrate_import_impl, export_static_site_impl, orphan_assets_impl, orphan_assets_trash_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
@@ -1040,6 +1041,43 @@ pub fn task_quick_add(text str, due str, priority str, date_override str) str {
 #[api(method = "GET", path = "/api/vault_pulse")]
 pub fn vault_pulse() str {
     return vault_pulse_impl()
+}
+
+// ---- AutoMigrate 本地知识资产迁移、离线静态 HTML 知识站导出与孤儿附件安全清理契约（PLAN-072；实现 src/back/migrate.at） ----
+
+/// 纯只读预览外部 Notion/Markdown 目录导入计划：清理 32 位 UUID、统计相对链接转 [[双链]] 与工作区同名冲突（零写盘）。
+/// POST /api/migrate_preview
+#[api(method = "POST", path = "/api/migrate_preview")]
+pub fn migrate_preview(source_dir str, target_subdir str, strip_notion_id bool, convert_links bool, target_fmt str) str {
+    return migrate_preview_impl(source_dir, target_subdir, strip_notion_id, convert_links, target_fmt)
+}
+
+/// 排他新建安全导入（经 PLAN-044 mode="create"）：绝不覆写工作区既有同名文件，严防自循环递归与符号链接。
+/// POST /api/migrate_import
+#[api(method = "POST", path = "/api/migrate_import")]
+pub fn migrate_import(source_dir str, target_subdir str, strip_notion_id bool, convert_links bool, target_fmt str) str {
+    return migrate_import_impl(source_dir, target_subdir, strip_notion_id, convert_links, target_fmt)
+}
+
+/// 纯只读工作区导出零依赖离线静态 HTML 知识站至工作区外独立目录（含全文搜索、双链跳转、反链与严格防 XSS）。
+/// POST /api/export_static_site
+#[api(method = "POST", path = "/api/export_static_site")]
+pub fn export_static_site(out_dir str, site_title str, default_theme str) str {
+    return export_static_site_impl(out_dir, site_title, default_theme)
+}
+
+/// 纯只读扫描工作区 assets/ 下未被任何 .md/.ad 引用的孤儿附件（支持 URL 百分号解码匹配，零写盘）。
+/// GET /api/orphan_assets
+#[api(method = "GET", path = "/api/orphan_assets")]
+pub fn orphan_assets() str {
+    return orphan_assets_impl()
+}
+
+/// 安全可逆归档孤儿附件至 .auto-jade/trash/assets/（逐字节 SHA-256 校验后移出，严禁不可逆硬删）。
+/// POST /api/orphan_assets_trash
+#[api(method = "POST", path = "/api/orphan_assets_trash")]
+pub fn orphan_assets_trash(paths_json str) str {
+    return orphan_assets_trash_impl(paths_json)
 }
 
 // ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────
