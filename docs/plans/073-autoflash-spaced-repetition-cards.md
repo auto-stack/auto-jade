@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-073
-status: execution_done
+status: reviewed
 feature_name: AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎（零污染原文）
 author: [codex]
 created_at: 2026-12-26T12:35:00Z
-updated_at: 2026-12-26T14:30:00Z
+updated_at: 2026-12-26T14:35:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-072]
 affects: [auto-jade]
@@ -63,7 +63,7 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/flashcards.at` + `src/back/api.at`（闪卡抽取、隔离 SM-2 调度与损坏回退）。
 - [x] T-02（work · V-02/AC-02）实现 `src/front/flashcards_panel.at` + `scripts/autoflash-client.ts`（沉浸式复习舞台、键盘翻卡评分与跳源定位；Round 2 已修复 `F-01` 后台 `.cm-content` 失焦接管与翻面前 `1`–`4` / 翻面后 `Space` 兜底拦截，并补齐 `N-01` 动作快捷键元数据）。
 - [x] T-03（work）补齐 `tests/default-editor/073/`、明暗截图与 SD-01/SD-02，确认 `--plan 073` 与 `--plan 071`/`072` 零回归（Round 2 已补齐 `F-01` 焦点接管、翻面前 `1`–`4` 零改文档/零草稿、翻面后再次 `Space` 零泄漏及外部 `<input>` 避让回归断言并连续 2 轮全绿）。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-073-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-073-review.md`（Round 2 @ `ea17574` 终审 `pass`）。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-073`。
 
 ## 6. 复审记录
@@ -80,3 +80,4 @@ touched_goals:
   - `src/front/app.at`：`action (id: "view.flashcards", ...)` 补齐 `shortcut: "Ctrl+Shift+R"`（`N-01`）；
   - `tests/default-editor/073/v02-autoflash-review-vue.test.mjs` 新增 7 项 `F-01` 与外部 `<input>` 回归断言（总计 36 项）；
   - 验证：`AUTO_JADE_073_PORT=9737 AUTO_JADE_073_FRONT_PORT=7381 node scripts/editor-check.mjs --plan 073` 连续 2 轮 2/2 PASS：Run 1 (`073-v01` 47/47 in `205 ms`, `073-v02` 36/36 in `3985 ms`), Run 2 (`073-v01` 47/47 in `186 ms`, `073-v02` 36/36 in `4074 ms`)，全部 `wallMs <= 10000 ms`；`next: review`（T-04 Round 2 聚焦复审）。
+- 2026-12-26 · `stage: review`（Round 2 聚焦终审）· PLAN-073 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: ea17574`（`plan-073-dev`, base `c85d4d6`）· 详见 [PLAN-073-review.md](../reviews/PLAN-073-review.md) · `F-01` 与 `N-01` 全部闭环，独立复跑 `--plan 073` 2/2 x2 PASS（`073-v01` 47/47 `204/180 ms`，`073-v02` 36/36 `4021/4121 ms`）+ `F-01` 专项对抗探针 22/22 PASS（合计 48/48 探针全过），SD-01/SD-02 冻结一致 · `next: merge`（T-05）。
