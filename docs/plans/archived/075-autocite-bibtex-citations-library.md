@@ -1,10 +1,10 @@
 ---
 plan_id: PLAN-075
-status: reviewed
+status: done
 feature_name: AutoCite 本地学术书目库（BibTeX / CSL-JSON）、[@citekey] 补全与参考文献引擎
 author: [codex]
 created_at: 2026-12-26T14:48:00Z
-updated_at: 2026-12-26T14:48:00Z
+updated_at: 2026-12-26T16:15:00Z
 plan_revision: 1
 current_step: 5
 total_steps: 5
@@ -67,11 +67,12 @@ touched_goals:
 - [x] T-02（work · V-02/AC-02）实现 `src/front/citations_panel.at` + `scripts/autocite-client.ts`（双模学术工作台、GB/T 7714 / APA / IEEE 引擎、`[@` 补全与预览悬停卡、焦点隔离与互斥）。
 - [x] T-03（work）补齐 `tests/default-editor/075/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 075` 连续 2 轮全绿及 `--plan 073`/`074` 零回归。（已补齐 `F-01`/`F-02` 回归断言并连续 2 轮全绿）
 - [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-075-review.md`。
-- [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-075`。
+- [x] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-075`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-075 r1 · `outcome: pass` · `next: work`。
 - 2026-12-26 · `stage: work` · PLAN-075 r1 · T-01..T-03 全部交付：`src/back/citations.at` + `src/back/api.at`、`src/front/citations_panel.at` + `scripts/autocite-client.ts` + `src/front/{editor_store,pkm_util,app}.at` + `scripts/regen-vue.mjs`、`tests/default-editor/075/`、`docs/specs/editor-host-capabilities.md` §1.30、`docs/specs/editor-safety.md` §21 及明暗双主题视觉截图验收（`plan-artifacts/plan-075/v01-autocite-{dark,light}.png`）；`--plan 075` 连续 2 轮全绿（`075-v01` 69/69、`075-v02` 35/35，均 `wallMs <= 10000 ms`），`--plan 074` 与 `--plan 073` 零回归 · `next: review`。
-- 2026-12-26 · `stage: review` · PLAN-075 r1 · `reviewed_commit: 8c74ff2` · `outcome: needs_fix` · 独立终审发现 2 条可复现后端阻断缺陷（`F-01`：`ct_sanitize_bib_field` 未中和尾部奇数个 `\` 导致 `citation_add_bib` 写入 `{...\}` 破坏 `.bib` 并丢失条目；`F-02`：`ct_sanitize_bib_field` 与 `ct_clean_bib_value` 在 `\` 后硬编码 `+2` 字节切片导致多字节 UTF-8 中文字符被静默删毁）；前端对抗探针 22/22 PASS、15 浮层双向互斥 15/15、视觉双主题通过、`--plan 075` 2 轮全绿及 `074`/`073` 零回归；重开 T-01/T-03，详见 [PLAN-075-review.md](../reviews/PLAN-075-review.md) · `next: work`。
+- 2026-12-26 · `stage: review` · PLAN-075 r1 · `reviewed_commit: 8c74ff2` · `outcome: needs_fix` · 独立终审发现 2 条可复现后端阻断缺陷（`F-01`：`ct_sanitize_bib_field` 未中和尾部奇数个 `\` 导致 `citation_add_bib` 写入 `{...\}` 破坏 `.bib` 并丢失条目；`F-02`：`ct_sanitize_bib_field` 与 `ct_clean_bib_value` 在 `\` 后硬编码 `+2` 字节切片导致多字节 UTF-8 中文字符被静默删毁）；前端对抗探针 22/22 PASS、15 浮层双向互斥 15/15、视觉双主题通过、`--plan 075` 2 轮全绿及 `074`/`073` 零回归；重开 T-01/T-03，详见 [PLAN-075-review.md](../../reviews/PLAN-075-review.md) · `next: work`。
 - 2026-12-26 · `stage: work` · PLAN-075 r1 (Round 2 fix) · 定向闭环 `F-01` 与 `F-02`：① `src/back/citations.at` 新增 `ct_guard_trailing_backslashes` 并将 `\\` 纳入 `ct_clean_bib_value` 反转义，确保字段末尾 1/2/3+ 个连续反斜杠均不转义闭合 `}` 且零告警精确往返；② `ct_sanitize_bib_field`（Pass 1/2）与 `ct_clean_bib_value` 在 `\` 后全面改用 UTF-8 标量宽度 `cw(s, pos + 1)` 步进与切片（全文件反斜杠循环审计零残留）；③ `tests/default-editor/075/v01-citations-backend.test.mjs` 新增 `F-01`（尾部 1/2/3 个反斜杠）与 `F-02`（`测试\中文 {未闭合` / `\中文` / `李\明` / `王\芳`）回归断言（82/82）；重编后端并复跑 `--plan 075` 连续 2 轮全绿（Run 1: `578 ms` / `6025 ms`，Run 2: `598 ms` / `5959 ms`，均 `<= 10000 ms`）· `next: review`。
-- 2026-12-26 · `stage: review` · PLAN-075 r1 (Round 2) · `reviewed_commit: ef880d8` · `outcome: pass` · 聚焦复审验证 `F-01`、`F-02` 全部闭环（Round 2 专项对抗探针 31/31 PASS，覆盖单 `\` / 2-4 尾部 `\` / 中间 `\\` / `a\{b}` / `a\\{b` / 3 字节中文与 4 字节 Emoji 组合，BOM+CRLF 原字节 100% 逐字节保真且零告警）；`--plan 075` 连续 2 轮 2/2 全绿（`075-v01` 82/82 `581/579 ms`、`075-v02` 35/35 `6516/6178 ms`，全案 `<= 10000 ms`），0 条未闭环阻断发现；SD-01/SD-02 冻结一致，勾选 T-04，详见 [PLAN-075-review.md](../reviews/PLAN-075-review.md) · `next: merge`。
+- 2026-12-26 · `stage: review` · PLAN-075 r1 (Round 2) · `reviewed_commit: ef880d8` · `outcome: pass` · 聚焦复审验证 `F-01`、`F-02` 全部闭环（Round 2 专项对抗探针 31/31 PASS，覆盖单 `\` / 2-4 尾部 `\` / 中间 `\\` / `a\{b}` / `a\\{b` / 3 字节中文与 4 字节 Emoji 组合，BOM+CRLF 原字节 100% 逐字节保真且零告警）；`--plan 075` 连续 2 轮 2/2 全绿（`075-v01` 82/82 `581/579 ms`、`075-v02` 35/35 `6516/6178 ms`，全案 `<= 10000 ms`），0 条未闭环阻断发现；SD-01/SD-02 冻结一致，勾选 T-04，详见 [PLAN-075-review.md](../../reviews/PLAN-075-review.md) · `next: merge`。
+- 2026-12-26 · `stage: merge` · PLAN-075 r1 · `outcome: done` · fast-forward 合入 `auto-jade@main`（`8c74ff2` / `ef880d8` / `e34722e`），归档至 `docs/plans/archived/075-autocite-bibtex-citations-library.md`，已清理 `.wt/jade-075` 与 `plan-075-dev`。
