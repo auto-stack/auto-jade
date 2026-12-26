@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-069
-status: execution_done
+status: reviewed
 feature_name: AutoTasks 全局待办任务中心（全库 - [ ] 实时聚合与 1 字节无损原地勾选写回）
 author: [codex]
 created_at: 2026-12-26T10:45:00Z
-updated_at: 2026-12-26T11:36:00Z
+updated_at: 2026-12-26T12:05:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-068]
 affects: [auto-jade]
@@ -60,9 +60,10 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/tasks.at` + `src/back/api.at`（`tasks_query` / `task_toggle` / `task_quick_add`）。
 - [x] T-02（work · V-02/AC-02）实现 `src/front/tasks_panel.at` + `scripts/autotasks-client.ts`（AutoTasks 工作台、1 字节无损勾选、快速收集与跳源）。
 - [x] T-03（work）补齐 `tests/default-editor/069/`、明暗截图与 SD-01/SD-02，确认 `--plan 069` 与 `--plan 067`/`068` 零回归。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-069-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-069-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-069`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-069 r1 · `outcome: pass` · `next: work`。
 - 2026-12-26 · `stage: work` · PLAN-069 r1 · `outcome: execution_done` · `worktree: /home/zpm/autostack/.wt/jade-069/auto-jade` · `branch: plan-069-dev` · `base: ca8e274` · `tasks: T-01..T-03` · `acceptance: V-01/AC-01, V-02/AC-02, SD-01/SD-02` · `app.at: 9481 lines (< 9700)` · 验证：`AUTO_JADE_069_PORT=9697 AUTO_JADE_069_FRONT_PORT=6981 node scripts/editor-check.mjs --plan 069`（2/2 PASS：`069-v01-tasks-backend-one-byte-toggle` 64/64 in 361 ms、`069-v02-autotasks-hub-vue` 32/32 in 4499 ms）；回归 `node scripts/editor-check.mjs --plan 068`（2/2 PASS：50/50 in 228 ms + 27/27 in 4072 ms）与 `--plan 067`（2/2 PASS：68/68 in 193 ms + 28/28 in 4736 ms）；视觉截图已逐一 `read_file` 人工核验（`/home/zpm/autostack/plan-artifacts/plan-069/v01-autotasks-dark.png` 与 `v01-autotasks-light.png`）；`pending_gates: T-04 (review), T-05 (merge)` · `next: review`。
+- 2026-12-26 · `stage: review` · PLAN-069 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: 6934f48` · `base: ca8e274` · `affected_ids: AC-01/V-01, AC-02/V-02, SD-01, SD-02` · 独立复验：`--plan 069` 连续 2/2 PASS（`069-v01`: 64/64 in 370/375 ms，`069-v02`: 32/32 in 3820/3841 ms，0 抖动），回归 `--plan 068` 2/2 PASS、`--plan 067` 2/2 PASS、`--plan 053` 抽检确认快捷键变更零回归，独立前后端对抗探针 52/52 PASS，明暗截图高保真通过，上游 5 仓/`vendor/themes`/`specs.json` 零改动，`app.at` 9481 行；`findings: 0` · `review_doc: [PLAN-069-review.md](../reviews/PLAN-069-review.md)` · `pending_gates: T-05 (merge)` · `next: merge`。
