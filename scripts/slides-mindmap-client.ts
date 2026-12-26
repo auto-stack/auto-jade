@@ -1129,13 +1129,32 @@ class SlidesMindmapEngine {
     if (this.slideIndex >= count) this.slideIndex = Math.max(0, count - 1)
     if (this.slideIndex < 0) this.slideIndex = 0
 
+    // Immediately blur hidden background editor so there is zero focus race before rAF
+    if (
+      justOpened &&
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement &&
+      !document.activeElement.closest('.jade-slides-overlay')
+    ) {
+      document.activeElement.blur()
+    }
+
     // Retry once on next frame if Vue hasn't committed host DOM yet
+    const focusSlidesShell = () => {
+      const shell = document.querySelector('.jade-slides-overlay .jade-slides-shell') as HTMLElement | null
+      if (shell) {
+        shell.focus({ preventScroll: true })
+      }
+    }
     if (!this.renderSlides(snap)) {
       requestAnimationFrame(() => {
         if (Boolean(unrefVal(this.getStore()?.slides_open))) {
           this.renderSlides(this.readActiveDocSnapshot())
+          if (justOpened) focusSlidesShell()
         }
       })
+    } else if (justOpened) {
+      focusSlidesShell()
     }
   }
 
@@ -1188,6 +1207,44 @@ class SlidesMindmapEngine {
     this.renderSlides(this.readActiveDocSnapshot())
   }
 
+  private isExternalModalOrEditableFocused(e: KeyboardEvent, ownOverlaySelector: string): boolean {
+    const st = this.getStore()
+    const app = this.getApp()
+    if (
+      Boolean(unrefVal(st?.hybrid_open)) ||
+      Boolean(unrefVal(st?.pub_open)) ||
+      Boolean(unrefVal(st?.tpl_open)) ||
+      Boolean(unrefVal(app?.cmd_open))
+    ) {
+      return true
+    }
+
+    if (typeof document !== 'undefined') {
+      const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')) as HTMLElement[]
+      for (const dlg of dialogs) {
+        if (dlg.closest(ownOverlaySelector)) continue
+        if (dlg.getAttribute('data-state') === 'closed') continue
+        const rect = dlg.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) return true
+      }
+    }
+
+    const isEditableEl = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false
+      const tag = el.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+      // Background .cm-content is covered beneath our overlay; any other contentEditable is live
+      if (el.closest('.jade-editor-stage')) return false
+      if (el.isContentEditable) return true
+      return false
+    }
+
+    if (isEditableEl(e.target) || isEditableEl(typeof document !== 'undefined' ? document.activeElement : null)) {
+      return true
+    }
+    return false
+  }
+
   /**
    * Handles keyboard navigation while AutoSlides is open.
    * Returns true if the event was consumed.
@@ -1195,6 +1252,9 @@ class SlidesMindmapEngine {
   public handleSlidesKeydown(e: KeyboardEvent): boolean {
     const st = this.getStore()
     if (!Boolean(unrefVal(st?.slides_open))) return false
+
+    // Do not intercept when another modal/dialog is open or an editable input/control has focus
+    if (this.isExternalModalOrEditableFocused(e, '.jade-slides-overlay')) return false
 
     // Do not intercept modifier shortcuts (except Escape)
     if (e.ctrlKey || e.metaKey || e.altKey) return false
@@ -1322,6 +1382,7 @@ class SlidesMindmapEngine {
 
     host.innerHTML = `
       <div class="jade-slides-shell"
+           tabindex="-1"
            data-slide-theme="${this.slideTheme}"
            data-slide-index="${this.slideIndex}"
            data-slide-total="${total}"
@@ -1428,6 +1489,24 @@ class SlidesMindmapEngine {
 
   // ==================== Interactive Mindmap View ====================
 
+  /**
+   * Handles Escape key while Mindmap is open (guarded against external dialogs / editable inputs).
+   */
+  public handleMindmapKeydown(e: KeyboardEvent): boolean {
+    const st = this.getStore()
+    if (!Boolean(unrefVal(st?.mindmap_open))) return false
+    if (this.isExternalModalOrEditableFocused(e, '.jade-mindmap-overlay')) return false
+    if (e.ctrlKey || e.metaKey || e.altKey) return false
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      st?.MindmapClose?.()
+      this.focusEditorSoon()
+      return true
+    }
+    return false
+  }
+
   public onMindmapSync(justOpened: boolean): void {
     ensureStyles()
     const st = this.getStore()
@@ -1447,12 +1526,29 @@ class SlidesMindmapEngine {
     this.mmRoot = parseMindmapTree(snap.body, snap.title)
     this.mmLayout = layoutMindmapTree(this.mmRoot, this.mmCollapsedIds)
 
+    // Immediately blur hidden background editor so Escape works without any rAF focus race
+    if (
+      justOpened &&
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement &&
+      !document.activeElement.closest('.jade-mindmap-overlay')
+    ) {
+      document.activeElement.blur()
+    }
+
+    const focusMmShell = () => {
+      const shell = document.querySelector('.jade-mindmap-overlay .jade-mm-shell') as HTMLElement | null
+      if (shell) shell.focus({ preventScroll: true })
+    }
     if (!this.renderMindmap(snap)) {
       requestAnimationFrame(() => {
         if (Boolean(unrefVal(this.getStore()?.mindmap_open))) {
           this.renderMindmap(this.readActiveDocSnapshot())
+          if (justOpened) focusMmShell()
         }
       })
+    } else if (justOpened) {
+      focusMmShell()
     }
   }
 
@@ -1648,6 +1744,7 @@ class SlidesMindmapEngine {
 
     host.innerHTML = `
       <div class="jade-mm-shell"
+           tabindex="-1"
            data-mm-theme="${theme}"
            data-visible-nodes="${layout.nodes.length}"
            data-total-nodes="${layout.totalNodeCount}">

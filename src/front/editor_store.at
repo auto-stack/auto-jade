@@ -6416,6 +6416,8 @@ store EditorStore {
         }
 
         .PubOpen -> {
+            .slides_open = false
+            .mindmap_open = false
             .pub_open = true
             .pub_result_ok = false
             .pub_result_path = ""
@@ -6685,6 +6687,8 @@ store EditorStore {
         // ---- PLAN-064: Smart Template Picker Modal ----
 
         .TplOpen(mode str) -> {
+            .slides_open = false
+            .mindmap_open = false
             .tpl_mode = if mode == "new" { "new" } else { "insert" }
             .tpl_open = true
             .tpl_refresh_seq = .tpl_refresh_seq + 1
@@ -6815,6 +6819,8 @@ store EditorStore {
         // ---- PLAN-068: Hybrid Relevance Search (BM25) & Cross-File Safe Batch Replace ----
 
         .HybridSearchOpen -> {
+            .slides_open = false
+            .mindmap_open = false
             .hybrid_open = true
             .hybrid_refresh_seq = .hybrid_refresh_seq + 1
         }
@@ -6880,6 +6886,9 @@ store EditorStore {
             .canvas_open = false
             .health_open = false
             .calendar_open = false
+            .hybrid_open = false
+            .pub_open = false
+            .tpl_open = false
             .tasks_open = false
             .mindmap_open = false
             .slides_open = true
@@ -6912,6 +6921,9 @@ store EditorStore {
             .canvas_open = false
             .health_open = false
             .calendar_open = false
+            .hybrid_open = false
+            .pub_open = false
+            .tpl_open = false
             .tasks_open = false
             .slides_open = false
             .mindmap_open = true

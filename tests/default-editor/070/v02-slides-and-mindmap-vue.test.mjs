@@ -225,6 +225,31 @@ try {
   r.check(eqBuf(readBytes(docPath), docOrigBuf), 'AutoSlides produces ZERO disk writes on active document')
   r.eq(snapshotDir(ws), wsSnapAfterEdit, 'AutoSlides leaves entire workspace tree byte-identical')
 
+  // F-01 Regression: AutoSlides mutual exclusion with HybridSearchModal & zero keystroke hijacking in inputs
+  await page.keyboard.press('Control+Shift+M')
+  await page.waitForSelector('.jade-slides-overlay .jade-slides-card', { timeout: 4000 })
+  await page.keyboard.press('Control+Shift+H')
+  await page.waitForSelector('.jade-hybrid-modal input', { timeout: 4000 })
+  const f01OpenState = await page.evaluate(() => {
+    const st = window.__autoJadeStore
+    return {
+      slidesOpen: Boolean(st?.slides_open?.value ?? st?.slides_open),
+      hybridOpen: Boolean(st?.hybrid_open?.value ?? st?.hybrid_open),
+    }
+  })
+  r.eq(f01OpenState.slidesOpen, false, 'F-01: Ctrl+Shift+H while AutoSlides open closes slides_open')
+  r.eq(f01OpenState.hybridOpen, true, 'F-01: Ctrl+Shift+H opens hybrid_open cleanly')
+  const hsInput = page.locator('.jade-hybrid-modal input').first()
+  await hsInput.focus()
+  await page.keyboard.type('not ')
+  r.eq(await hsInput.inputValue(), 'not ', 'F-01: typing "not " into HybridSearch input has zero swallowed keystrokes')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(
+    () => !Boolean(window.__autoJadeStore?.hybrid_open?.value ?? window.__autoJadeStore?.hybrid_open),
+    { timeout: 4000 },
+  )
+  r.check(true, 'F-01: Escape closes HybridSearchModal cleanly')
+
   // ==================== 2. Interactive Document Mindmap View ====================
   // Open via Ctrl+Shift+P Command Palette ("打开文档思维导图 (Mindmap)")
   await page.keyboard.press('Control+Shift+P')
