@@ -2,10 +2,10 @@
 
 - plan_id: PLAN-068 · plan_revision: 1 · feature_name: 混合相关性检索引擎（BM25 + 结构化算子）与跨文件预览式安全批量替换
 - review_scope: **final**
-- verdict: **`needs_fix`**（发现 **1 条可稳定复现的阻断缺陷 `F-01`**：在受审提交 `a37a7d7` 上连续 4 次独立执行 `AUTO_JADE_068_PORT=9687 AUTO_JADE_068_FRONT_PORT=6881 node scripts/editor-check.mjs --plan 068`，必选验收用例 `068-v02-hybrid-search-replace-vue` 有 **2/4 次（50%）失败**，报错 `FAIL Smart Search hit reports exact 1-based line 14 ({"actual":2,"expected":14})`。根因为 `scripts/hybrid-search-client.ts` 在发起新一轮检索/替换计划请求（`searchLoading` / `planLoading`）期间未屏蔽旧结果 DOM（仍渲染上一次查询的过期卡片且替换提交按钮在 `planLoading` 期间未禁用），叠加 `068-v02` 测试等待选择器未绑定当前查询。其余全部后端引擎与安全不变式、`068-v01`（50/50，`200–246 ms`）、32/32 独立后端对抗探针、9/9 独立前端对抗探针、`--plan 067`（2/2 PASS）、`knowledge-provider/1/health` 兼容、SD-01/SD-02/SD-03 规范增量、`src/back/api.at` 冲突标记清理、明暗双主题视觉截图与体量红线均已验证通过；仅需对 `F-01` 做小范围定向修复并复审即可放行。）
-- 审阅日期：2026-12-26
+- verdict: **`pass`**（Round 2 独立复审通过，受审实现提交 **`f452653`**：`F-01` 已彻底关闭。`scripts/hybrid-search-client.ts` 已在 `searchLoading` / `planLoading` 期间屏蔽过期卡片并渲染加载占位、为 `.jade-hs-results` / `.jade-hs-plan-files` 绑定 `data-query` / `data-find`、增设 `planSeq` 乱序防串台守卫并在 `planLoading` 期间禁用 `.jade-hs-commit-btn` 与拦截 `commitReplace()`，`gen/front/vue/src/hybrid-search.ts` 同步一致；`068-v02` 等待选择器绑定当前查询/查找串。独立连续 3 轮复跑 `--plan 068` **3/3 全绿（0 抖动，50/50 + 27/27，全案 `wallMs <= 10000 ms`）**，9/9 独立前端对抗探针复验通过；叠加 Round 1 未受影响证据（`068-v01`、32/32 后端对抗探针、`--plan 067` 2/2 PASS、`knowledge-provider/1/health` HTTP 200、明暗双主题视觉截图与 SD-01/SD-02/SD-03 冻结一致，上游 5 仓、`vendor/themes`、`specs.json` 零改动，`app.at` = `9447` 行 `< 9700`），0 条遗留阻断发现，可移交 T-05 归档合入。）
+- 审阅日期：2026-12-26（Round 1 `needs_fix` @ `a37a7d7` → Round 2 `pass` @ `f452653`）
 - reviewed_commit：
-  - `auto-jade`：**`a37a7d7d3207f46a6f11c77975c1922df5892ab1`**（分支 `plan-068-dev`，基点 `1fe5edc79cdca09c1e32e42030147766077f84e1`）
+  - `auto-jade`：**`f4526532a62245b559aa56dfb06a015171f4bd4a`**（分支 `plan-068-dev`，基点 `1fe5edc79cdca09c1e32e42030147766077f84e1`；Round 1 基线 `a37a7d7d3207f46a6f11c77975c1922df5892ab1`）
   - `auto-ui`：**`054fe4b4638af8a74a3d0902b0bef375d4e460ca`**（干净零改动）
   - `auto-down`：**`ec81459e1beb996235032d3f077124276cb858ab`**（干净零改动）
   - `auto-lang`：**`94d10faf0ed8b7b79f2e3ae740f77a75b8c1689d`**（干净零改动）
@@ -33,7 +33,7 @@
 
 | 仓 | 分支 | 基点 | 受审 HEAD (`reviewed_commit`) | 改动范围核查 |
 | --- | --- | --- | --- | --- |
-| `auto-jade` | `plan-068-dev` | `1fe5edc` | **`a37a7d7d3207f46a6f11c77975c1922df5892ab1`** | 20 文件（+4755/-11）；`app.at` 9447 行（`< 9700`）；`api.at` 残留冲突标记已清零；**零改 `vendor/themes`、零写 legacy `specs.json`** |
+| `auto-jade` | `plan-068-dev` | `1fe5edc` | **`f4526532a62245b559aa56dfb06a015171f4bd4a`** | 20 实现/测试文件 + 审阅文档；`app.at` 9447 行（`< 9700`）；`api.at` 残留冲突标记已清零；`scripts/hybrid-search-client.ts` 与 `gen/front/vue/src/hybrid-search.ts` 逐字节一致；**零改 `vendor/themes`、零写 legacy `specs.json`** |
 | `auto-ui` | detached `HEAD` | `054fe4b4` | **`054fe4b4638af8a74a3d0902b0bef375d4e460ca`** | 只读零改动 |
 | `auto-down` | detached `HEAD` | `ec81459e` | **`ec81459e1beb996235032d3f077124276cb858ab`** | 只读零改动 |
 | `auto-lang` | detached `HEAD` | `94d10faf` | **`94d10faf0ed8b7b79f2e3ae740f77a75b8c1689d`** | 只读零改动 |
@@ -48,8 +48,8 @@
 | 验收项 | 状态 | 实测与核查摘要 |
 | --- | --- | --- |
 | **AC-01 / V-01（T-01）** 后端 `hybrid_search`、`workspace_replace_plan`、`workspace_replace_commit` 与四重安全校验 | **通过** | `068-v01-hybrid-search-and-replace-backend` **50/50（4/4 次全绿，`200–246 ms`）** + 独立后端对抗探针 **32/32 PASS**：BM25 多字段加权（标题/H1 3.0× > 标签 2.2× > 正文 1.0× + 短语 +2.5）排序确定且空工作区/单文档/0 字节文档零除零错误；CJK 单字/双字 bigram + ASCII 小写词元分词与 9 类算子（`path:`/`tag:`/`status:`/`priority:`/`ext:`/`has:tasks`/`has:links`/`-exclude`/`"phrase"`）及未闭合引号/空算子值全部优雅处理；纯只读扫描零写盘并排除点目录/点文件/软链/非 UTF-8；`workspace_replace_plan` 跳过 BOM+CRLF Frontmatter 及 ```` ``` ````/`~~~` 围栏代码块；`workspace_replace_commit` 严密拦截工作区内/外软链、点目录/点文件、`.txt`、路径穿越、陈旧版本（`conflict`）、mid-UTF-8 3 字节 CJK 与 4 字节 emoji 偏移（零 panic）、重叠区间 `[0,5)+[3,8)` 与重复区间 `[0,5)+[0,5)`（`mismatch` 零写盘）；支持 `replace: ""` 删除与相邻非重叠区间乱序提交、单文件失败隔离，BOM/CRLF 与未命中字节 100% 逐字节恒等；JSON 字符串经 `json.encode` 完整转义 RFC 8259。 |
-| **AC-02 / V-02（T-02）** 双模工作台 UI、XSS 防护、脏标签自动禁选、干净标签同步与 `Escape` 归焦 | **待修复（`F-01`）** | 9/9 独立前端对抗探针（标题/标签/正文/查询/查找/替换/回执全链路 XSS 转义；脏标签即使在程序强制篡改 checkbox 与 `checkedPaths` 后仍零磁盘写入；`BaseSyncCleanTab` 同步后二次用户编辑 + `Ctrl+S` 保存零版本冲突；UI 空串删除；`Escape` 归焦 `.cm-content`）全部通过；但 `scripts/hybrid-search-client.ts` 在 `searchLoading` / `planLoading` 期间仍展示上一次查询/计划的过期 DOM 且未禁用替换提交按钮，导致 `068-v02` 连续 4 次运行中 2 次失败（见 §5 `F-01`）。 |
-| **T-03 测试覆盖、回归与体量红线** | **待修复（`F-01`）** | `068-v01` 4/4 PASS（`<= 246 ms`）、`--plan 067` 2/2 PASS（`203 ms` / `4717 ms`）、`app.at` = `9447` 行（`< 9700`）、明暗双主题截图视觉高保真通过；`068-v02` 存在 `F-01` 竞态失败，需随 `F-01` 修复并连续 3 轮全绿。 |
+| **AC-02 / V-02（T-02）** 双模工作台 UI、XSS 防护、脏标签自动禁选、干净标签同步与 `Escape` 归焦 | **通过（Round 2 @ `f452653`）** | `F-01` 已关闭：`scripts/hybrid-search-client.ts` 在 `searchLoading` / `planLoading` 期间渲染加载占位不展示旧卡片、标注 `data-query` / `data-find`、增设 `planSeq` 守卫并在 `planLoading` 期间禁用 `.jade-hs-commit-btn` 与保护 `commitReplace()`，`gen/front/vue/src/hybrid-search.ts` 完全同步；`068-v02` 连续 3 轮 27/27 PASS（`3974–4080 ms`），9/9 独立前端对抗探针（全链路 XSS 转义、脏标签程序篡改 DOM/Set 仍零写盘、`BaseSyncCleanTab` 同步后二次编辑 + `Ctrl+S` 零冲突、UI 空串删除、`Escape` 归焦 `.cm-content`）全部通过。 |
+| **T-03 测试覆盖、回归与体量红线** | **通过（Round 2 @ `f452653`）** | `--plan 068` 连续 3 轮 **3/3 PASS**（`068-v01`: 50/50 `199–222 ms`；`068-v02`: 27/27 `3974–4080 ms`，全案 `<= 10000 ms`）、`--plan 067` 2/2 PASS（`203 ms` / `4717 ms`）、`app.at` = `9447` 行（`< 9700`）、明暗双主题截图视觉高保真通过。 |
 | **SD-01 / SD-02 / SD-03 规范增量** | **冻结一致** | `docs/specs/name-search.md` §6、`docs/specs/editor-host-capabilities.md` §1.23 与 `docs/specs/editor-safety.md` §16 准确覆盖全部接口、算子、四重校验、脏标签守卫与已知限制；零 legacy `specs.json` 写入。 |
 
 ## 4. 实测记录
@@ -69,6 +69,18 @@
 | `067-v02-health-calendar-mentions-vue` | 独立复跑 | 28/28（≥28） | `4717 ms` | 是 | **PASS** |
 | `POST /api/knowledge-provider/1/health` | 独立探针 | HTTP 200 | `< 50 ms` | 是 | **PASS** |
 
+### 4.1b Round 2 定向复验（独立复跑 @ `f452653`）
+
+| 套件 / 用例 | 轮次 | 断言（实测 / 下限） | wallMs | ≤ 10000 ms | 结果 |
+| --- | --- | --- | --- | --- | --- |
+| `068-v01-hybrid-search-and-replace-backend` | Run 1/3 | 50/50（≥42） | `211 ms` | 是 | **PASS** |
+| `068-v02-hybrid-search-replace-vue` | Run 1/3 | 27/27（≥26） | `4080 ms` | 是 | **PASS** |
+| `068-v01-hybrid-search-and-replace-backend` | Run 2/3 | 50/50（≥42） | `222 ms` | 是 | **PASS** |
+| `068-v02-hybrid-search-replace-vue` | Run 2/3 | 27/27（≥26） | `3974 ms` | 是 | **PASS** |
+| `068-v01-hybrid-search-and-replace-backend` | Run 3/3 | 50/50（≥42） | `199 ms` | 是 | **PASS** |
+| `068-v02-hybrid-search-replace-vue` | Run 3/3 | 27/27（≥26） | `3993 ms` | 是 | **PASS** |
+| 独立前端对抗探针（FE1–FE5 复验） | Round 2 | 9/9 | `< 5000 ms` | 是 | **PASS** |
+
 ### 4.2 独立对抗探针（@ `a37a7d7`）
 
 | 组别 | 探针覆盖场景 | 结果 | 摘要 |
@@ -83,9 +95,11 @@
 | **后端 P3g–h** | 无 Frontmatter 的 BOM+CRLF 文档同行多处 `replace: ""` 删除、大小写开关对比、重叠失败+合法删除混合批处理隔离、乱序相邻非重叠区间 `[AA]+[BB]` | **PASS (9/9)** | 单文件失败严格隔离，合法文件 BOM+CRLF 与未命中字节 100% 恒等 |
 | **前端 FE1–FE5** | 标题/标签/正文/查询/查找/替换/回执全链路 XSS 载荷；脏标签程序篡改 checkbox + `checkedPaths.add` 绕过尝试；UI 空串 `replace: ""` 删除；`Escape` 归焦 `.cm-content`；`BaseSyncCleanTab` 同步后二次用户输入 + `Ctrl+S` 保存 | **PASS (9/9)** | 全链路零脚本执行；脏标签即使被程序篡改 DOM/Set 仍零磁盘写入；同步后二次编辑 `Ctrl+S` 保存 `conflict_open=false, dirty=false` 且磁盘同时保留替换结果与新编辑内容 |
 
-## 5. 阻断发现（Blocking Findings）
+## 5. 发现与闭环记录
 
-### `F-01`（Blocking）· 新一轮检索/替换计划加载期未隔离过期 DOM，导致 `068-v02` 50% 概率读到上一轮搜索结果失败
+**当前遗留阻断发现：0 条（0 open blocking findings）。**
+
+### `F-01`（Round 1 Blocking → **Round 2 已验证关闭 @ `f452653`**）· 新一轮检索/替换计划加载期未隔离过期 DOM，导致 `068-v02` 50% 概率读到上一轮搜索结果失败
 
 - **违反契约 / 不变式**：PLAN-068 §4 `068-v02-hybrid-search-replace-vue` 必选验收测试稳定通过，以及前端异步检索/替换预览状态一致性（禁止在新查询/新计划请求在途时展示可点击的上一轮过期卡片或允许提交过期替换计划）。
 - **复现输入与现象**：
@@ -108,6 +122,7 @@
   2. `tests/default-editor/068/v02-hybrid-search-replace-vue.test.mjs`：等待绑定当前查询的新结果（如 `.jade-hs-results[data-query="LegacyToken"] .jade-hs-card[data-path="notes/检索引擎规范.ad"] .jade-hs-hit`）。
   3. 执行 `node scripts/regen-vue.mjs` 同步 Vue 侧脚本。
   4. 最小复验：在修复提交上连续执行 **3 次** `AUTO_JADE_068_PORT=9687 AUTO_JADE_068_FRONT_PORT=6881 node scripts/editor-check.mjs --plan 068`，须 **3/3 全绿（50/50 + 27/27，全案 `wallMs <= 10000 ms`）**。
+- **Round 2 关闭验证（@ `f452653`）**：已核验 `git diff e8b6c98..f452653`（全部 3 项修复到位并额外补齐 `planSeq` 乱序防串台守卫与 `commitReplace()` 护栏，`diff -u scripts/hybrid-search-client.ts gen/front/vue/src/hybrid-search.ts` 零差异），连续 3 轮独立执行 `--plan 068` **3/3 PASS**（`068-v01`: `211 / 222 / 199 ms`；`068-v02`: `4080 / 3974 / 3993 ms`）且 9/9 前端对抗探针复验全绿，正式关闭 `F-01`。
 
 ## 6. 视觉审查（对照 `068-hybrid-search-and-safe-replace.jpg`）
 
@@ -117,8 +132,8 @@
 
 ## 7. 冻结规范增量与后续关口
 
-- **规范增量状态**（内容与实现核对一致，待 `F-01` 修复终审通过后随 T-05 发布）：
+- **规范增量状态**（冻结一致，随 T-05 合入发布）：
   - `SD-01`：`docs/specs/name-search.md` §6
   - `SD-02`：`docs/specs/editor-host-capabilities.md` §1.23
   - `SD-03`：`docs/specs/editor-safety.md` §16
-- **下一步动作**：退回 `work` 对 `F-01` 做定向修复（无需重跑已验证的后端对抗探针，只需定向复审修复 diff 并 3/3 连续复跑 `--plan 068`）。
+- **待关闭关口**：T-05（`merge`）— fast-forward 合入 `plan-068-dev`、更新路线图与计划归档并清理 `/home/zpm/autostack/.wt/jade-068`。

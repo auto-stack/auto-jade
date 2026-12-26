@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-068
-status: execution_done
+status: reviewed
 feature_name: 混合相关性检索引擎（BM25 + 结构化算子）与跨文件预览式安全批量替换
 author: [codex]
 created_at: 2026-12-26T10:45:00Z
-updated_at: 2026-12-26T11:20:00Z
+updated_at: 2026-12-26T11:25:00Z
 plan_revision: 1
-current_step: 3
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-067]
 affects: [auto-jade]
@@ -66,7 +66,7 @@ touched_goals:
 - [x] T-01（work · V-01/AC-01）实现 `src/back/hybrid_search.at` + `src/back/api.at`（`hybrid_search` / `workspace_replace_plan` / `workspace_replace_commit`）。
 - [x] T-02（work · V-02/AC-02）实现 `src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts`（混合检索 + 跨文件预览式安全批量替换工作台）。
 - [x] T-03（work）补齐 `tests/default-editor/068/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 068`、`--plan 067` 及 `058` 知识提供方后端零回归。
-- [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-068-review.md`。
+- [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-068-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-068`。
 
 ## 6. 复审记录
@@ -83,3 +83,6 @@ touched_goals:
   - Run 2/3：`068-v01` 50/50 (`278 ms`)、`068-v02` 27/27 (`5392 ms`)
   - Run 3/3：`068-v01` 50/50 (`218 ms`)、`068-v02` 27/27 (`4046 ms`)
   - `next: review`（交回 T-04 独立复审）。
+- 2026-12-26 · `stage: review`（Round 2 独立复审）· PLAN-068 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: f452653` · 正式评审报告见 [PLAN-068-review.md](../reviews/PLAN-068-review.md)。
+  - `F-01` 已验证关闭（`searchLoading`/`planLoading` 加载占位与 `data-query`/`data-find` 绑定、`planSeq` 乱序守卫、`.jade-hs-commit-btn` 与 `commitReplace()` 护栏、`gen/front/vue/src/hybrid-search.ts` 完全同步）；独立连续 3 轮执行 `--plan 068` **3/3 PASS**（Run 1: `211 ms` / `4080 ms`；Run 2: `222 ms` / `3974 ms`；Run 3: `199 ms` / `3993 ms`，全案 `wallMs <= 10000 ms`）且 9/9 前端对抗探针复验通过，上游 5 仓、`vendor/themes`、`specs.json` 零改动，0 条遗留阻断发现。
+  - `next: merge`（移交 T-05 归档合入并清理 `.wt/jade-068`）。
