@@ -782,6 +782,7 @@ class HybridSearchEngine {
   private committing = false
   private commitReceipt: ReplaceCommitResponse | null = null
   private searchSeq = 0
+  private planSeq = 0
 
   private getStore(): any {
     return (globalThis as any).__autoJadeStore
@@ -869,12 +870,14 @@ class HybridSearchEngine {
   }
 
   public async runReplacePlan(): Promise<void> {
+    const mySeq = ++this.planSeq
     this.commitReceipt = null
     this.planError = ''
     if (!this.findText) {
       this.planError = '请输入要查找的文本'
       this.planResp = null
       this.checkedPaths.clear()
+      this.planLoading = false
       this.rerenderIfMounted()
       return
     }
@@ -888,6 +891,7 @@ class HybridSearchEngine {
         case_sensitive: this.caseSensitive,
         skip_fm_and_code: this.skipFmAndCode,
       })) as ReplacePlanResponse
+      if (mySeq !== this.planSeq) return
       if (!resp || resp.ok === false) {
         this.planError = resp?.error || '生成替换预览失败'
         this.planResp = null
@@ -904,15 +908,18 @@ class HybridSearchEngine {
         }
       }
     } catch (err: any) {
+      if (mySeq !== this.planSeq) return
       this.planError = String(err?.message ?? err ?? '替换预览请求失败')
     } finally {
-      this.planLoading = false
-      this.rerenderIfMounted()
+      if (mySeq === this.planSeq) {
+        this.planLoading = false
+        this.rerenderIfMounted()
+      }
     }
   }
 
   public async commitReplace(): Promise<void> {
-    if (!this.planResp || this.committing) return
+    if (!this.planResp || this.committing || this.planLoading) return
     const dirtySet = this.getDirtyPathSet()
     const payloadFiles: Array<{
       path: string
@@ -1061,12 +1068,14 @@ class HybridSearchEngine {
         <span>纯只读 · 零写盘</span>
       `
 
-      if (this.searchError) {
+      if (this.searchLoading) {
+        bodyHtml = `<div class="jade-hs-empty jade-hs-loading">正在计算 BM25 相关性评分…</div>`
+      } else if (this.searchError) {
         bodyHtml = `<div class="jade-hs-error">${escapeHtml(this.searchError)}</div>`
       } else if (!resp || (resp.items ?? []).length === 0) {
-        bodyHtml = `<div class="jade-hs-empty">${this.searchLoading ? '检索中…' : '未找到匹配文档，试试调整关键词或结构化算子'}</div>`
+        bodyHtml = `<div class="jade-hs-empty" data-query="${escapeHtml(resp?.query ?? this.query)}">未找到匹配文档，试试调整关键词或结构化算子</div>`
       } else {
-        bodyHtml = `<div class="jade-hs-results">${resp.items
+        bodyHtml = `<div class="jade-hs-results" data-query="${escapeHtml(resp.query)}">${resp.items
           .map((item) => {
             const metaPills: string[] = []
             if (item.status) metaPills.push(`<span class="jade-hs-meta-pill">status: ${escapeHtml(item.status)}</span>`)
@@ -1144,17 +1153,19 @@ class HybridSearchEngine {
 
       statusBarHtml = `
         <span>${
-          plan
-            ? `命中 <strong>${plan.total_files}</strong> 个文件 · <strong>${plan.total_matches}</strong> 处 · 已勾选 <strong>${checkedCleanCount}</strong> 个干净文件（${checkedMatchesCount} 处）${dirtyCount > 0 ? ` · 自动保护 <strong>${dirtyCount}</strong> 个脏标签` : ''}`
-            : '预览阶段纯只读零写盘 · 自动保护所有未保存脏标签 · PLAN-044 原子落盘'
+          this.planLoading
+            ? '正在只读扫描跨文件替换预览…'
+            : plan
+              ? `命中 <strong>${plan.total_files}</strong> 个文件 · <strong>${plan.total_matches}</strong> 处 · 已勾选 <strong>${checkedCleanCount}</strong> 个干净文件（${checkedMatchesCount} 处）${dirtyCount > 0 ? ` · 自动保护 <strong>${dirtyCount}</strong> 个脏标签` : ''}`
+              : '预览阶段纯只读零写盘 · 自动保护所有未保存脏标签 · PLAN-044 原子落盘'
         }</span>
         <div style="display:flex;align-items:center;gap:6px;">
           ${
-            plan && files.length > 0
+            !this.planLoading && plan && files.length > 0
               ? `
                 <button type="button" class="jade-hs-btn-ghost jade-hs-select-all">全选干净文件</button>
                 <button type="button" class="jade-hs-btn-ghost jade-hs-deselect-all">取消全选</button>
-                <button type="button" class="jade-hs-btn-primary jade-hs-commit-btn"${checkedCleanCount === 0 || this.committing ? ' disabled' : ''}>${
+                <button type="button" class="jade-hs-btn-primary jade-hs-commit-btn"${checkedCleanCount === 0 || this.committing || this.planLoading ? ' disabled' : ''}>${
                   this.committing ? '安全写入中…' : `执行安全批量替换 (PLAN-044)`
                 }</button>
               `
@@ -1187,17 +1198,19 @@ class HybridSearchEngine {
         `)
       }
 
-      if (!plan) {
+      if (this.planLoading) {
+        sections.push(`<div class="jade-hs-empty jade-hs-loading">正在只读扫描跨文件替换预览…</div>`)
+      } else if (!plan) {
         sections.push(`<div class="jade-hs-empty">输入「查找」与「替换为」后点击「生成替换预览」，逐文件审查 Diff 后再执行安全替换</div>`)
       } else if (files.length === 0) {
-        sections.push(`<div class="jade-hs-empty">当前范围下没有命中可替换项</div>`)
+        sections.push(`<div class="jade-hs-empty" data-find="${escapeHtml(plan.find)}">当前范围下没有命中可替换项</div>`)
       } else {
         const resultByPath = new Map<string, ReplaceCommitResult>()
         for (const r of this.commitReceipt?.results ?? []) {
           resultByPath.set(normPath(r.path), r)
         }
         sections.push(
-          `<div class="jade-hs-plan-files">${files
+          `<div class="jade-hs-plan-files" data-find="${escapeHtml(plan.find)}">${files
             .map((f) => {
               const np = normPath(f.path)
               const isDirty = dirtySet.has(np)

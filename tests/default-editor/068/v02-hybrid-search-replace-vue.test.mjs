@@ -132,7 +132,7 @@ try {
   // 2. Smart Search (BM25 + structured operator + XSS check + click-hit jump to exact line)
   await page.fill('.jade-hs-query-input', 'tag:架构 混合检索引擎')
   await page.click('.jade-hs-run-btn')
-  await page.waitForSelector('.jade-hs-card', { timeout: 6000 })
+  await page.waitForSelector('.jade-hs-results[data-query="tag:架构 混合检索引擎"] .jade-hs-card', { timeout: 6000 })
   const firstCardPath = await page.locator('.jade-hs-card').first().getAttribute('data-path')
   r.eq(firstCardPath, 'notes/检索引擎规范.ad', 'BM25 structured search ranks title-matching doc #1')
   const scoreBadge = await page.locator('.jade-hs-score-badge').first().innerText()
@@ -141,12 +141,12 @@ try {
   // Search for XSS payload token to verify escaping in Smart Search snippets
   await page.fill('.jade-hs-query-input', 'LegacyToken')
   await page.click('.jade-hs-run-btn')
-  await page.waitForSelector('.jade-hs-card[data-path="notes/检索引擎规范.ad"] .jade-hs-hit', { timeout: 6000 })
+  await page.waitForSelector('.jade-hs-results[data-query="LegacyToken"] .jade-hs-card[data-path="notes/检索引擎规范.ad"] .jade-hs-hit', { timeout: 6000 })
   const xssAfterSearch = await page.evaluate(() => window.__xss068)
   r.eq(xssAfterSearch, undefined, 'Smart Search snippet strictly escapes HTML/XSS payload')
 
   // Click exact hit on notes/检索引擎规范.ad (line 14) -> closes modal, opens doc, jumps to line 14
-  const targetHit = page.locator('.jade-hs-card[data-path="notes/检索引擎规范.ad"] .jade-hs-hit').first()
+  const targetHit = page.locator('.jade-hs-results[data-query="LegacyToken"] .jade-hs-card[data-path="notes/检索引擎规范.ad"] .jade-hs-hit').first()
   const hitLineAttr = Number(await targetHit.getAttribute('data-open-line'))
   r.eq(hitLineAttr, 14, 'Smart Search hit reports exact 1-based line 14')
   await targetHit.click()
@@ -203,7 +203,7 @@ try {
   await page.fill('.jade-hs-find-input', 'LegacyToken')
   await page.fill('.jade-hs-replace-input', 'ModernToken')
   await page.click('.jade-hs-plan-btn')
-  await page.waitForSelector('.jade-hs-plan-file', { timeout: 6000 })
+  await page.waitForSelector('.jade-hs-plan-files[data-find="LegacyToken"] .jade-hs-plan-file', { timeout: 6000 })
 
   const planFileCount = await page.locator('.jade-hs-plan-file').count()
   r.eq(planFileCount, 3, 'replace preview lists all 3 matching files')
