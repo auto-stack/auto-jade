@@ -144,7 +144,7 @@ body="" 非空恒 dirty 需另存）；**空文副本不被 body==original 普�
 
 ## 6. 未保存草稿检查点与本地版本历史的独立保留边界（PLAN-055 · SD-01）
 
-> 状态：**已实现（T-01/T-03），待复审**。权威实现：`src/back/history.at`、
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`src/back/history.at`、
 > `src/back/versioned_save.at`（两阶段暂存提交）、`src/back/lifecycle.at`
 > （改名/移动来源映射 `h_remap`）、`src/back/api.at`（`history_list` /
 > `history_read` / `history_diff` / `history_pin` / `history_prune` /
@@ -167,7 +167,7 @@ body="" 非空恒 dirty 需另存）；**空文副本不被 body==original 普�
 
 ## 7. 快速输入草稿检查点合并与退出强制排空（PLAN-051 · SD-02）
 
-> 状态：**已实现（T-03），待复审**。权威实现：`src/front/editor_store.at`
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`src/front/editor_store.at`
 > （`Edit` / `DraftDrainOf` / `DraftForceDrain` / `SaveSeq` / `ConfirmKeepClose` /
 > `QuitKeepClose`、`draft_coalesced_count` / `draft_checkpoint_writes` / `draft_force_drains`）
 > 与 `scripts/regen-vue.mjs`（80 ms 单文档去抖排空调度）。验证：`tests/default-editor/051/v03-coalesce-and-inc-index.test.mjs`。

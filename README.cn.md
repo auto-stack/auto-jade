@@ -25,7 +25,12 @@ AutoJade 是面向 AutoDown（`.ad`）文档和本地知识库的编辑器，将
 | 标签与页面属性 | 浏览元数据标签和行内标签，编辑显示标题、别名与标签 |
 | 每日笔记与最近打开 | 创建今日笔记，跨会话返回近期页面 |
 | 文件与目录 | 新建、改名、移动和删除页面及目录，从回收站恢复误删页面 |
-| 草稿保护 | 为未保存内容建立本地检查点，重启后恢复为独立副本 |
+| 草稿保护与版本时光机 | 本地草稿检查点、单文档版本历史，以及零 `.git` 依赖的 **AutoSnap** 整库内容寻址快照与可视化多文件 Diff（`Ctrl+Shift+Y`） |
+| 块级无损富文本与多视图 | 飞书/Notion 风格块级编辑（`+`/`⋮⋮`、`/` 斜杠菜单、Bubble Menu）、左右分屏（`Ctrl+\`）、只读阅读模式（`Ctrl+Shift+E`）与 **AutoSlides** 幻灯片 / 思维导图 |
+| 图谱、白板与知识自愈 | 全局与局部交互知识图谱（`Ctrl+G`）、开放 JSON Canvas 1.0 **AutoCanvas** 无限白板（`Ctrl+Shift+C`）、未链接提及转双链、周期日历与健康巡检 |
+| 数据库与动态活文档 | **AutoBase** 本地可编辑表格/看板/画廊数据库（`Ctrl+Shift+K`）、**AutoQuery** 内嵌 ```` ```autoquery ```` 实时动态查询块与无代码构建器（`Ctrl+Shift+X`）、`![[...]]` 块级转嵌与模板/书签 |
+| 检索、任务、学习与学术 | BM25 混合检索与跨文件安全批量替换（`Ctrl+Shift+H`）、**AutoTasks** 全局待办（`Ctrl+Shift+L`）、**AutoPulse** 365 天写作热力图（`Ctrl+Shift+U`）、**AutoFlash** 隔离 SM-2 闪卡（`Ctrl+Shift+R`）、**AutoCite** BibTeX/CSL-JSON 与 GB/T 7714 参考文献（`Ctrl+Shift+Q`） |
+| 本地 AI 与知识资产主权 | 本地优先 `aaid` AI 知识副驾驶（行级 Diff 单步撤销，`Ctrl+Shift+I`）、**AutoMigrate** 导入/离线静态 HTML 知识站导出/孤儿附件清理，以及 **AutoPub** ACS 出版级导出桥接 |
 
 ### 看看实际知识工作流
 

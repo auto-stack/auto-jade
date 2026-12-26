@@ -25,7 +25,12 @@ Start with a page, write, and save. Add `[[Page name]]` links as ideas become re
 | Tags and page properties | Browse frontmatter and inline tags; edit a page's display title, aliases, and tags |
 | Daily notes and recent pages | Create today's note and return to recently opened pages across sessions |
 | Files and directories | Create, rename, move, and delete pages and directories; recover deleted pages from the trash |
-| Draft protection | Checkpoint unsaved content locally and recover it as a separate copy after restart |
+| Drafts & vault snapshots | Local draft checkpoints, per-document version history, and zero-Git **AutoSnap** content-addressed vault snapshots with multi-file visual Diff (`Ctrl+Shift+Y`) |
+| Block rich editor & views | Feishu/Notion-style lossless block editing (`+`/`⋮⋮`, `/` slash menu, Bubble Menu), split panes (`Ctrl+\`), reading mode (`Ctrl+Shift+E`), and **AutoSlides** / interactive Mindmap |
+| Graph, canvas & self-healing | Interactive global & local Knowledge Graph (`Ctrl+G`), open JSON Canvas 1.0 **AutoCanvas** whiteboard (`Ctrl+Shift+C`), unlinked mentions to wikilinks, periodic calendar, and vault health |
+| Database & live queries | **AutoBase** editable Table/Kanban/Gallery views over YAML frontmatter (`Ctrl+Shift+K`), **AutoQuery** embedded live ```` ```autoquery ```` blocks & visual builder (`Ctrl+Shift+X`), `![[...]]` transclusion, templates, and bookmarks |
+| Search, tasks, SRS & citations | Hybrid BM25 search & safe cross-file replace (`Ctrl+Shift+H`), **AutoTasks** 1-byte checklist hub (`Ctrl+Shift+L`), **AutoPulse** 365-day heatmap (`Ctrl+Shift+U`), **AutoFlash** zero-pollution SM-2 flashcards (`Ctrl+Shift+R`), and **AutoCite** BibTeX/CSL-JSON citations (`Ctrl+Shift+Q`) |
+| Local AI & data portability | Local-first `aaid` AI Copilot with line-diff single-step undo (`Ctrl+Shift+I`), **AutoMigrate** import / offline static HTML site export / orphan asset cleanup, and **AutoPub** ACS publishing handoff |
 
 ### See the knowledge workflow
 

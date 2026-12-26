@@ -250,7 +250,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 8. 历史版本只读比较、恢复副本与写回冲突保护（PLAN-055 · SD-02）
 
-> 状态：**已实现（T-02），待复审**。权威实现：`src/front/history_panel.at`、
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`src/front/history_panel.at`、
 > `src/front/editor_store.at`（`HistoryToggle` / `HistoryDiffOpen` /
 > `HistoryDiffClose` / `HistoryRestoreCopy` / `HistoryWriteBackGo` /
 > `HistoryWarnCancel` / `HistoryWarnProceed`）、`src/front/app.at`
@@ -325,7 +325,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 11. 块级无损补丁（增删移转/行内格式）字节不变式与保护边界（PLAN-059 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-down` `src/editor/engine/lossless-rich-patch.ts`（`toggleTaskItemPatch` / `insertListItemAfterPatch` / `insertBlockAfterPatch` / `deleteBlockPatch` / `duplicateBlockPatch` / `moveBlockPatch` / `convertBlockTypePatch` / `toggleInlineMarkPatch` / `editCodeBlockLangPatch` / `editCodeBlockBodyPatch` / `editCalloutTypePatch` / `editTableCellPatch` / `addTableRowPatch` / `addTableColPatch`）、`auto-ui` `crates/auto-ui-runtime/src/ui/autodown_editor/lossless.rs`、`auto-jade` `src/front/editor_store.at`。验证：`tests/default-editor/059/`（`059-v01` / `059-v02` / `059-v03`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-down` `src/editor/engine/lossless-rich-patch.ts`（`toggleTaskItemPatch` / `insertListItemAfterPatch` / `insertBlockAfterPatch` / `deleteBlockPatch` / `duplicateBlockPatch` / `moveBlockPatch` / `convertBlockTypePatch` / `toggleInlineMarkPatch` / `editCodeBlockLangPatch` / `editCodeBlockBodyPatch` / `editCalloutTypePatch` / `editTableCellPatch` / `addTableRowPatch` / `addTableColPatch`）、`auto-ui` `crates/auto-ui-runtime/src/ui/autodown_editor/lossless.rs`、`auto-jade` `src/front/editor_store.at`。验证：`tests/default-editor/059/`（`059-v01` / `059-v02` / `059-v03`）。
 
 1. **单笔最小包围字节区间不变式**：
    - 全部 12+ 类块级操作均生成**单笔精确 UTF-8 字节区间 `SrcPatch`（`[byteStart, byteEnd) -> replacement`）**，严禁调用整文 `serialize()`。
@@ -342,7 +342,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 12. AutoBase 属性写回 `[0, fmEnd)` 字节不变式、脏缓冲防覆写与并发冲突拒绝（PLAN-063 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/base.at`（`base_query_impl` / `base_patch_prop_impl` / `base_views_{get,set}_impl`）、`src/front/editor_store.at`（`BaseSyncCleanTab`）、`scripts/autobase-client.ts`。验证：`tests/default-editor/063/`（`063-v01` 60/60 断言、`063-v02` 28/28 断言）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/base.at`（`base_query_impl` / `base_patch_prop_impl` / `base_views_{get,set}_impl`）、`src/front/editor_store.at`（`BaseSyncCleanTab`）、`scripts/autobase-client.ts`。验证：`tests/default-editor/063/`（`063-v01` 60/60 断言、`063-v02` 28/28 断言）。
 
 1. **`[0, fmEnd)` 逐字节无损正文不变式**：
    - `POST /api/base_patch_prop` 采用无损剖分（`b_split_doc`），仅允许在可选前导 UTF-8 BOM（`EF BB BF`）之后、闭合界符 `---` 之前的 `[0, fmEnd)` YAML Frontmatter 区间内执行单键替换/新增/删除。
@@ -360,7 +360,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 13. AI 副驾驶零自动覆写、回环地址 SSRF 防护、行级 Diff 修订门禁与单步撤销应用契约（PLAN-065 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/ai_copilot.at`、`src/front/bricks/ai-copilot-ape-contrib.json`、`scripts/ai-copilot-client.ts`。验证：`tests/default-editor/065/`（`065-v01` 与 `065-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/ai_copilot.at`、`src/front/bricks/ai-copilot-ape-contrib.json`、`scripts/ai-copilot-client.ts`。验证：`tests/default-editor/065/`（`065-v01` 与 `065-v02`）。
 
 1. **严格回环 SSRF 防护与零密钥托管**：
    - `auto-jade` 绝不持久化或直接透传任何第三方 LLM API Key，仅通过本地 `auto-ai-daemon`（`aaid`）消费 AI 能力。
@@ -378,7 +378,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 14. AutoCanvas `.canvas` 路径边界隔离、损坏 JSON 零静默覆写与 PLAN-044 版本保存契约（PLAN-066 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/canvas.at`、`scripts/autocanvas-client.ts`。验证：`tests/default-editor/066/`（`066-v01` 与 `066-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/canvas.at`、`scripts/autocanvas-client.ts`。验证：`tests/default-editor/066/`（`066-v01` 与 `066-v02`）。
 
 1. **严格 `.canvas` 工作区路径与符号链接拒绝**：
    - `cv_validate_rel_path` 仅接受工作区相对 `.canvas` 文件（后缀不区分大小写且必须具非空 stem），前置拒绝绝对路径、Windows 盘符/冒号、反斜杠、控制字符、空段、`.`/`..` 穿越段及任何点前缀隐藏段（如 `.auto-jade/`、`.trash/`、`.hidden.canvas`）。
@@ -395,7 +395,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 15. `/api/link_mention` 字节区间内容复核、周期笔记排他新建与脏缓冲防覆写不变式（PLAN-067 · SD-03）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/vault_health.at`、`scripts/health-calendar-client.ts`。验证：`tests/default-editor/067/`（`067-v01` 与 `067-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/vault_health.at`、`scripts/health-calendar-client.ts`。验证：`tests/default-editor/067/`（`067-v01` 与 `067-v02`）。
 
 1. **`POST /api/link_mention` 写入前四重核验与单区间逐字节恒等不变式**：
    - ① **工作区与符号链接边界**：前置校验工作区相对 `.md`/`.ad` 路径（拒绝穿越段、绝对路径、反斜杠、控制字符、点目录/点文件），经 `fs.canonical` 严格核验文件规范路径等于 `<ws_canon>/<rel>`，且经 `fs.versioned_read` 确认合法 UTF-8。
@@ -414,7 +414,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 16. 跨文件批量替换四重校验、脏标签自动禁选与逐字节恒等不变式（PLAN-068 · SD-03）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/hybrid_search.at`、`scripts/hybrid-search-client.ts`。验证：`tests/default-editor/068/`（`068-v01` 与 `068-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/hybrid_search.at`、`scripts/hybrid-search-client.ts`。验证：`tests/default-editor/068/`（`068-v01` 与 `068-v02`）。
 
 1. **检索与替换计划严格只读零写盘**：
    - `POST /api/hybrid_search` 与 `POST /api/workspace_replace_plan` 均为纯只读扫描，严禁产生任何工作区或缓存文件写入，并自动跳过点目录、符号链接与非 UTF-8 二进制文件。
@@ -433,7 +433,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 17. `/api/task_toggle` 精确 1 字节原地替换不变式、今日快速收集安全与脏缓冲守卫（PLAN-069 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/tasks.at`、`scripts/autotasks-client.ts`。验证：`tests/default-editor/069/`（`069-v01` 与 `069-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/tasks.at`、`scripts/autotasks-client.ts`。验证：`tests/default-editor/069/`（`069-v01` 与 `069-v02`）。
 
 1. **全库任务查询严格只读零写盘**：
    - `GET /api/tasks_query` 严禁产生任何工作区或缓存磁盘写入，自动跳过点目录/点文件、符号链接与非 UTF-8 二进制文件。
@@ -453,7 +453,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 18. AutoMigrate 导入自循环/冲突防覆写、静态站输出隔离与孤儿附件可逆归档不变式（PLAN-072 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/migrate.at`、`scripts/automigrate-client.ts`。验证：`tests/default-editor/072/`（`072-v01` 与 `072-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/migrate.at`、`scripts/automigrate-client.ts`。验证：`tests/default-editor/072/`（`072-v01` 与 `072-v02`）。
 
 1. **导入源边界与排他零覆写不变式（`POST /api/migrate_preview` & `POST /api/migrate_import`）**：
    - **源目录自循环与软链拒绝**：`source_dir` 必须为存在的绝对非根目录路径，且经 `fs.canonical` 核验等于自身规范路径（拒绝符号链接及含符号链接的父路径），并且**严禁等于、位于当前工作区内部或作为当前工作区的祖先目录**（彻底杜绝导入自循环递归）。
@@ -469,7 +469,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 19. AutoFlash 零文档污染隔离状态存储、损坏回退与 SM-2 校验契约（PLAN-073 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/flashcards.at`、`scripts/autoflash-client.ts`。验证：`tests/default-editor/073/`（`073-v01` 与 `073-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/flashcards.at`、`scripts/autoflash-client.ts`。验证：`tests/default-editor/073/`（`073-v01` 与 `073-v02`）。
 
 1. **工作区与原文档 100% 零写盘红线**：
    - `GET /api/flashcards_query`、`POST /api/flashcard_review` 与 `POST /api/flashcard_reset` 全程对用户工作区目录及任意 `.md`/`.ad` 原文档执行**严格零磁盘写入**，绝不向笔记正文写入 `<!--SR:...-->` 注释或修改 Frontmatter。
@@ -483,7 +483,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 20. AutoSnap 内容寻址快照隔离、SHA-256 完整性校验、损坏降级与恢复安全契约（PLAN-074 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/snapshots.at`、`scripts/autosnap-client.ts`。验证：`tests/default-editor/074/`（`074-v01` 与 `074-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/snapshots.at`、`scripts/autosnap-client.ts`。验证：`tests/default-editor/074/`（`074-v01` 与 `074-v02`）。
 
 1. **零 `.git` 污染与只读零写盘不变式**：
    - 全部快照数据唯一落盘于 `<ws_root>/.auto-jade/snapshots/v1/`（`blobs/<sha256>` 与 `manifests/<snap_id>.json`），零外部 `git` 依赖；每次读写均核验路径前缀 `.auto-jade/snapshots/v1/{blobs,manifests}` 为工作区规范非符号链接目录。
@@ -499,7 +499,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 21. AutoCite 书目解析隔离、`.bib` 无损版本追加、文献笔记排他创建与防 XSS 契约（PLAN-075 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/citations.at`、`scripts/autocite-client.ts`。验证：`tests/default-editor/075/`（`075-v01` 与 `075-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/citations.at`、`scripts/autocite-client.ts`。验证：`tests/default-editor/075/`（`075-v01` 与 `075-v02`）。
 
 1. **纯只读联合索引与损坏隔离不变式**：
    - `GET /api/citations_index` 严格只读（100% 零写盘）；工作区扫描仅纳入经 `fs.canonical` 核验的非符号链接常规 UTF-8 `*.bib`、`*.csl.json` 及 `.md`/`.ad` 文件，跳过隐藏点目录/点文件（`.hidden/`、`.git/`、`.auto-jade/`）、越界符号链接与非 UTF-8 字节流。
@@ -515,7 +515,7 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 
 ## 22. AutoQuery 纯只读求值隔离、DSL 边界校验、防脚本注入/XSS 与单步可撤销插入契约（PLAN-076 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/autoquery.at`、`scripts/autoquery-client.ts`。验证：`tests/default-editor/076/`（`076-v01` 与 `076-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/autoquery.at`、`scripts/autoquery-client.ts`。验证：`tests/default-editor/076/`（`076-v01` 与 `076-v02`）。
 
 1. **100% 纯只读求值与 DoS / 路径穿越红线**：
    - `POST /api/autoquery_eval` 对用户工作区目录及 `<user_data_dir>` 全程执行**严格零磁盘写入**；工作区扫描仅纳入经 `fs.canonical` 核验等于 `<ws_canon>/<norm>` 的规范非符号链接 UTF-8 `.md`/`.ad` 文件，严格跳过隐藏点目录/点文件（`.hidden/`、`.git/`、`.auto-jade/`）、越界符号链接与非法 UTF-8 字节流。

@@ -210,7 +210,7 @@ auto-down 引擎包），不承诺独立安装包或单独静态 dist 可运行�
 
 ## 8. 启动、输入与索引性能预算及大文件观察边界（PLAN-051 · SD-01）
 
-> 状态：**已实现（T-01..T-03），待复审**。权威实现：`src/front/app.at`（独立首开
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`src/front/app.at`（独立首开
 > 与工作区延迟索引、去除 `link_index` 双取、`links_seq/gen` 与 `tags_seq/gen` 防旧回填）、
 > `src/back/{wsys,api,versioned_save,lifecycle}.at`（`.auto-jade/index-cache/v1/` 按
 > `mtime+size+fmt` 键入的增量工作区索引缓存、`dirty.txt`/`gen.txt` 变更失效、损坏回退

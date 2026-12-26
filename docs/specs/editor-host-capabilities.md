@@ -209,7 +209,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.14 飞书 / Notion 风格块级无损富文本编辑（PLAN-059 · SD-01）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-down` `src/editor/engine/lossless-rich-patch.ts` + `EngineEditor.vue`（`losslessMode`）+ `autodown-editor.css`、`auto-ui` `crates/auto-ui-runtime/src/ui/autodown_editor/lossless.rs`、`auto-jade` `src/front/app.at` + `scripts/regen-vue.mjs`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-down` `src/editor/engine/lossless-rich-patch.ts` + `EngineEditor.vue`（`losslessMode`）+ `autodown-editor.css`、`auto-ui` `crates/auto-ui-runtime/src/ui/autodown_editor/lossless.rs`、`auto-jade` `src/front/app.at` + `scripts/regen-vue.mjs`。
 > 证据：`tests/default-editor/059/`（`node scripts/editor-check.mjs --plan 059`，3 案 83/83 断言；含 `@autodown/engine` Vitest 16/16 与 `auto-ui-runtime` `plan059_` 6/6）及视觉截图 `/home/zpm/autostack/plan-artifacts/plan-059/`。
 
 | 能力 | Vue 轨（`EngineEditor.vue` `losslessMode` + `app.at` + `vm-natives.ts`） | 原生内核（`auto-ui-runtime::ui::autodown_editor::lossless`） | 约束 |
@@ -225,7 +225,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.15 Obsidian 知识库效率工作流：命令面板、编辑态 `[[`/`#` 自动补全、左右分屏、固定标签与 Properties 属性卡（PLAN-060 · SD-01）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/front/{app,editor_store}.at` + `src/back/wsys.at` + `scripts/regen-vue.mjs`、`auto-ui` `crates/auto-ui-tools/src/vue.rs`（`codeEditorCaretContext` / `codeEditorCompleteRange` / `codeEditorScrollElement`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/front/{app,editor_store}.at` + `src/back/wsys.at` + `scripts/regen-vue.mjs`、`auto-ui` `crates/auto-ui-tools/src/vue.rs`（`codeEditorCaretContext` / `codeEditorCompleteRange` / `codeEditorScrollElement`）。
 > 证据：`tests/default-editor/060/`（`node scripts/editor-check.mjs --plan 060`，3 案 71/71 断言，全案 `wallMs <= 2.4s`）、`auto-ui-tools` `plan060_editor_bridge_emits_caret_context_and_complete_range`（1/1）、PLAN-058 回归（4 案 112/112 断言）及视觉截图 `/home/zpm/autostack/plan-artifacts/plan-060/`。
 
 | 能力 | Vue 轨（`app.at` / `editor_store.at` / `wsys.at` / `vm-natives.ts` / `editorBridge.ts`） | 原生内核 / 后端 | 约束 |
@@ -241,7 +241,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.16 出版能力消费口（`publishing.fpack/1`）、优雅降级与 `JadeEditor Brick` 双向块定位（PLAN-061 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/publishing.at` + `src/back/api.at`、`src/front/{publish_panel,jade_editor_brick,pkm_util,editor_store,app}.at`、`src/front/bricks/*.json`、`scripts/{regen-vue,pub-service-bridge}.mjs`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/publishing.at` + `src/back/api.at`、`src/front/{publish_panel,jade_editor_brick,pkm_util,editor_store,app}.at`、`src/front/bricks/*.json`、`scripts/{regen-vue,pub-service-bridge}.mjs`。
 > 证据：`tests/default-editor/061/`（`node scripts/editor-check.mjs --plan 061`，3 案 99/99 断言，全案 `wallMs <= 6.4s`）、PLAN-060 回归（3 案 71/71）、PLAN-059 回归（3 案 83/83）及视觉截图 `/home/zpm/autostack/plan-artifacts/plan-061/`。
 
 | 能力 | Vue 轨（`PublishPanel` / `JadeEditorBrickBar` / `vm-natives.ts`） | 生成 Rust 后端（`src/back/publishing.at`） | 约束 |
@@ -255,7 +255,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.17 可操作知识图谱（全局 + 右栏局部星图）、聚类筛选与幽灵节点建页入口（PLAN-062 · SD-01）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/front/{graph_panel,editor_store,pkm_util,app}.at` + `scripts/{knowledge-graph-client.ts,regen-vue.mjs}`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/front/{graph_panel,editor_store,pkm_util,app}.at` + `scripts/{knowledge-graph-client.ts,regen-vue.mjs}`。
 > 证据：`tests/default-editor/062/`（`node scripts/editor-check.mjs --plan 062`，2 案 61/61 断言，全案 `wallMs <= 4.2s`，200 节点确定性力导向布局 `9.2 ms`）、PLAN-060 回归（3 案 71/71）、PLAN-061 回归（3 案 119/119）及视觉截图 `/home/zpm/autostack/plan-artifacts/plan-062/`。
 
 | 能力 | Vue 轨（`GraphGlobalOverlay` / `GraphLocalPanel` / `knowledge-graph.ts`） | 数据源与后端契约 | 约束 |
@@ -270,7 +270,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.18 AutoBase 本地可编辑多维数据库视图（表格 / 看板 / 画廊）与独立视图持久化（PLAN-063 · SD-01）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{base,api}.at`、`src/front/{base_panel,editor_store,pkm_util,app}.at`、`scripts/{autobase-client.ts,regen-vue.mjs}`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/{base,api}.at`、`src/front/{base_panel,editor_store,pkm_util,app}.at`、`scripts/{autobase-client.ts,regen-vue.mjs}`。
 > 证据：`tests/default-editor/063/`（`node scripts/editor-check.mjs --plan 063`，2 案 88/88 断言：`063-v01` 60/60 断言 `248 ms`，`063-v02` 28/28 断言 `5728 ms`，全案 `wallMs <= 10s`）、PLAN-062/061 回归及明暗视觉截图 `/home/zpm/autostack/plan-artifacts/plan-063/`。
 
 | 能力 | Vue 轨（`BaseOverlay` / `autobase.ts` / `EditorStore`） | 后端契约（`src/back/base.at` + `api.at`） | 约束 |
@@ -286,7 +286,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.19 智能模板引擎、今日笔记自动套用与独立书签系统（PLAN-064 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{templates_bookmarks,api,layout_prefs}.at`、`src/front/{template_bookmarks_panel,editor_store,pkm_util,app}.at`、`scripts/{transclusion-templates-client.ts,regen-vue.mjs}`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/{templates_bookmarks,api,layout_prefs}.at`、`src/front/{template_bookmarks_panel,editor_store,pkm_util,app}.at`、`scripts/{transclusion-templates-client.ts,regen-vue.mjs}`。
 > 证据：`tests/default-editor/064/`（`node scripts/editor-check.mjs --plan 064`，2 案全通过且每案 `wallMs <= 10s`）及明暗视觉截图 `/home/zpm/autostack/plan-artifacts/plan-064/`。
 
 | 能力 | Vue 轨（`TemplateModal` / `BookmarksPanel` / `transclusion-templates.ts`） | 后端契约（`src/back/templates_bookmarks.at` + `api.at`） | 约束 |
@@ -301,7 +301,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.20 本地优先 AI 知识副驾驶、`auto-ai` `aaid` ACS 消费口、1 跳邻域透明上下文与离线回退（PLAN-065 · SD-01）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{ai_copilot,api,layout_prefs}.at`、`src/front/{ai_panel,editor_store,pkm_util,app}.at`、`src/front/bricks/ai-copilot-ape-contrib.json`、`scripts/{ai-copilot-client.ts,regen-vue.mjs}`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/{ai_copilot,api,layout_prefs}.at`、`src/front/{ai_panel,editor_store,pkm_util,app}.at`、`src/front/bricks/ai-copilot-ape-contrib.json`、`scripts/{ai-copilot-client.ts,regen-vue.mjs}`。
 > 证据：`tests/default-editor/065/`（`node scripts/editor-check.mjs --plan 065`，2 案全通过且每案 `wallMs <= 10s`）、PLAN-063/064 回归及明暗双主题视觉截图 `/home/zpm/autostack/plan-artifacts/plan-065/`。
 
 | 能力 | Vue 轨（`AiCopilotPanel` / `ai-copilot.ts`） | 后端契约（`src/back/ai_copilot.at` + `api.at`） | 约束 |
@@ -316,7 +316,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.21 AutoCanvas 无限空间白板（JSON Canvas 1.0）、图谱一键入画布与思考卡转独立笔记（PLAN-066 · SD-01）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{canvas,api}.at`、`src/front/{canvas_panel,editor_store,pkm_util,app}.at`、`scripts/{autocanvas-client.ts,regen-vue.mjs}`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/{canvas,api}.at`、`src/front/{canvas_panel,editor_store,pkm_util,app}.at`、`scripts/{autocanvas-client.ts,regen-vue.mjs}`。
 > 证据：`tests/default-editor/066/`（`node scripts/editor-check.mjs --plan 066`，2 案全通过且每案 `wallMs <= 10s`）、PLAN-064/065 回归及明暗双主题视觉截图 `/home/zpm/autostack/plan-artifacts/plan-066/`。
 
 | 能力 | Vue 轨（`CanvasOverlay` / `autocanvas.ts`） | 后端契约（`src/back/canvas.at` + `api.at`） | 约束 |
@@ -330,7 +330,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.22 周期日历 / 周记面板与知识库健康巡检中心（PLAN-067 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{vault_health,api,templates_bookmarks,wsys}.at`、`src/front/{health_calendar_panel,editor_store,pkm_util,app}.at`、`scripts/{health-calendar-client.ts,regen-vue.mjs}`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/{vault_health,api,templates_bookmarks,wsys}.at`、`src/front/{health_calendar_panel,editor_store,pkm_util,app}.at`、`scripts/{health-calendar-client.ts,regen-vue.mjs}`。
 > 证据：`tests/default-editor/067/`（`node scripts/editor-check.mjs --plan 067`，2 案全通过且每案 `wallMs <= 10s`）、PLAN-065/066 回归及明暗双主题视觉截图 `/home/zpm/autostack/plan-artifacts/plan-067/`。
 
 | 能力 | Vue 轨（`HealthOverlay` / `CalendarPopover` / `UnlinkedMentionsHost` / `health-calendar.ts`） | 后端契约（`src/back/vault_health.at` + `api.at`） | 约束 |
@@ -344,7 +344,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.23 高级检索（BM25 + 结构化算子）与跨文件预览式安全批量替换工作台（PLAN-068 · SD-02）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{hybrid_search,api}.at`、`src/front/{hybrid_search_panel,editor_store,pkm_util,app}.at`、`scripts/{hybrid-search-client.ts,regen-vue.mjs}`。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/{hybrid_search,api}.at`、`src/front/{hybrid_search_panel,editor_store,pkm_util,app}.at`、`scripts/{hybrid-search-client.ts,regen-vue.mjs}`。
 > 证据：`tests/default-editor/068/`（`AUTO_JADE_068_PORT=9687 AUTO_JADE_068_FRONT_PORT=6881 node scripts/editor-check.mjs --plan 068`，2 案全通过且每案 `wallMs <= 10s`）、PLAN-067 与 AutoLookup `058` 回归及明暗双主题视觉截图 `/home/zpm/autostack/plan-artifacts/plan-068/`。
 
 | 能力 | Vue 轨（`HybridSearchModal` / `hybrid-search.ts`） | 后端契约（`src/back/hybrid_search.at` + `api.at`） | 约束 |
@@ -436,7 +436,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.30 AutoCite 本地学术书目库（BibTeX / CSL-JSON / 文献笔记）、`[@citekey]` 补全与参考文献引擎（PLAN-075 · SD-01）
 
-> 状态：**已实现（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{citations,api}.at`、`src/front/{citations_panel,editor_store,pkm_util,app}.at`、`scripts/{autocite-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/075/`（`075-v01-citations-backend`、`075-v02-autocite-workbench-vue`）。
+> 状态：**已交付并独立终审通过（Vue 轨 + 生成 Rust 后端，已归档）**。权威实现：`auto-jade` `src/back/{citations,api}.at`、`src/front/{citations_panel,editor_store,pkm_util,app}.at`、`scripts/{autocite-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/075/`（`075-v01-citations-backend`、`075-v02-autocite-workbench-vue`）。
 
 | 能力 | Vue 轨（`CitationsOverlay` / `autocite.ts`） | 后端契约（`src/back/citations.at` + `api.at`） | 约束 |
 | --- | --- | --- | --- |
@@ -449,7 +449,7 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 
 ### 1.31 AutoQuery 文档内嵌实时动态查询块（```` ```autoquery ```` 活视图）与无代码查询构建器（PLAN-076 · SD-01）
 
-> 状态：**已实现（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{autoquery,api}.at`、`src/front/{autoquery_panel,editor_store,pkm_util,app}.at`、`scripts/{autoquery-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/076/`（`076-v01-autoquery-backend`、`076-v02-autoquery-live-vue`）。
+> 状态：**已交付并独立终审通过（Vue 轨 + 生成 Rust 后端，已归档）**。权威实现：`auto-jade` `src/back/{autoquery,api}.at`、`src/front/{autoquery_panel,editor_store,pkm_util,app}.at`、`scripts/{autoquery-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/076/`（`076-v01-autoquery-backend`、`076-v02-autoquery-live-vue`）。
 
 | 能力 | Vue 轨（`AutoQueryOverlay` / `autoquery.ts`） | 后端契约（`src/back/autoquery.at` + `api.at`） | 约束 |
 | --- | --- | --- | --- |

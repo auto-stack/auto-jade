@@ -1,4 +1,4 @@
-> **编号说明**：本独立复审报告原记为 PLAN-059；集成至 origin/main（327b79b）时改号为 PLAN-074，并在该基线上重新编译执行 	ests/default-editor/074/run.mjs 复验。
+> **编号说明**：本独立复审报告原记为 PLAN-059（`jade.ref-intake/1` 外部受权引用接入）；集成至 origin/main（327b79b）时改号为 PLAN-074，并在该基线上重新编译执行 `tests/default-editor/074/run.mjs` 复验。同号并行演进的 AutoSnap 知识库安全快照计划独立复审报告见 [PLAN-074-autosnap-review.md](PLAN-074-autosnap-review.md)。
 
 # PLAN-059 Independent Review
 

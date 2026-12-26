@@ -2,7 +2,7 @@
 
 **知识库快查（提供方后端已合入）**　[PLAN-058 按文档授权查询与原文精确定位](plans/058-authorized-knowledge-query-and-reveal.md) 为 [AutoLookup PLAN-002](https://github.com/auto-stack/auto-lookup/blob/main/docs/plans/002-autojade-knowledge-lookup.md) 提供只读查询与回访能力。首轮用 14 页示例库副本验证授权范围、撤权和命中位置。见[架构边界](ARCHITECTURE.md#knowledge-lookup-provider)。
 
-> 2026-12-22 · [默认编辑器可用性评估](analysis/2026-12-22-default-editor-readiness.md) · [P0–P2 与收尾计划](analysis/2026-12-22-default-editor-roadmap.md) · [041](plans/archived/041-editor-runtime-and-scoped-checks.md)、[042](plans/archived/042-source-ranges-and-fixtures.md)、[043](plans/archived/043-source-editor-and-preview.md)、[044](plans/archived/044-versioned-atomic-save.md) 已归档（后续 045–067 亦已全部归档）。
+> 2026-12-22 · [默认编辑器可用性评估](analysis/2026-12-22-default-editor-readiness.md) · [P0–P2 与收尾计划](analysis/2026-12-22-default-editor-roadmap.md) · [041](plans/archived/041-editor-runtime-and-scoped-checks.md)、[042](plans/archived/042-source-ranges-and-fixtures.md)、[043](plans/archived/043-source-editor-and-preview.md)、[044](plans/archived/044-versioned-atomic-save.md) 已归档（后续 045–076 亦已全部归档，路线总览见 [三期至七期演进路线](analysis/2026-12-25-beyond-obsidian-notion-phase3-roadmap.md)）。
 > 本系列仅做各案新增或修复能力的定向验证，完整功能套件集中到 057 的最终阶段。下文保留历史运行与测试记录。
 
 > 产品介绍、实拍截图与示例知识库入口：[中文 README](../README.cn.md) ·
@@ -973,3 +973,16 @@ PLAN-081 本体在 auto-down 主检出 `docs/plans/archived/081-jade-edit-bootst
 ---
 
 **PLAN-074**（`jade.ref-intake/1` 授权引用接收与撤销 API，原本地 `PLAN-059` 改号集成至 `origin/main@327b79b`）已交付归档：[计划](plans/archived/074-authorized-ref-intake.md) · [规格](specs/ref-intake-provider.md) · [复审](reviews/PLAN-074-review.md) · 验证 `tests/default-editor/074/run.mjs`。
+
+---
+
+### 三期至七期演进交付归档（PLAN-058 ～ PLAN-076，超越 Obsidian & Notion）
+
+总览路线：[2026-12-25-beyond-obsidian-notion-phase3-roadmap.md](analysis/2026-12-25-beyond-obsidian-notion-phase3-roadmap.md) · 核心规格：[editor-host-capabilities.md](specs/editor-host-capabilities.md)（§1.13–§1.31）· [editor-safety.md](specs/editor-safety.md)（§11–§22）· [publishing-and-editor-brick.md](specs/publishing-and-editor-brick.md)
+
+- **二期基础与块级编辑（058–061）**：[058 现代写作壳与排版](plans/archived/058-modern-writing-shell-and-polish.md) · [059 飞书/Notion 块级无损富文本](plans/archived/059-block-level-lossless-rich-editor.md) · [060 命令面板/分屏/补全/属性卡](plans/archived/060-obsidian-pkm-power-workflows.md) · [061 AutoPub 出版桥接与 JadeEditor Brick](plans/archived/061-publishing-capability-and-editor-brick.md)
+- **三期支柱（062–064）**：[062 可操作知识图谱](plans/archived/062-interactive-knowledge-graph.md) · [063 AutoBase 表格/看板/画廊数据库](plans/archived/063-autobase-editable-views.md) · [064 实时块级转嵌/模板/书签](plans/archived/064-transclusion-templates-bookmarks.md)
+- **四期智能与空间自愈（065–067）**：[065 本地 AI 副驾驶](plans/archived/065-local-ai-knowledge-copilot.md) · [066 AutoCanvas JSON Canvas 1.0 白板](plans/archived/066-autocanvas-spatial-whiteboard.md) · [067 未链接提及/周期日历/健康巡检](plans/archived/067-unlinked-mentions-calendar-vault-health.md)
+- **五期检索、待办与表达（068–070）**：[068 BM25 混合检索与跨文件安全替换](plans/archived/068-hybrid-search-and-safe-replace.md) · [069 AutoTasks 1 字节无损待办中心](plans/archived/069-autotasks-global-checklist-hub.md) · [070 AutoSlides 演示与交互思维导图](plans/archived/070-autoslides-and-mindmap-view.md)
+- **六期洞察、主权与记忆（071–073）**：[071 AutoPulse 365 天热力图仪表盘](plans/archived/071-autopulse-heatmap-vault-analytics.md)（[复审](reviews/PLAN-071-review.md)）· [072 AutoMigrate 导入/静态站导出/孤儿附件](plans/archived/072-automigrate-import-static-site-assets.md)（[复审](reviews/PLAN-072-review.md)）· [073 AutoFlash 隔离 SM-2 闪卡](plans/archived/073-autoflash-spaced-repetition-cards.md)（[复审](reviews/PLAN-073-review.md)）
+- **七期时间主权、学术引文与动态活文档（074–076）**：[074 AutoSnap 内容寻址快照与多文件 Diff](plans/archived/074-autosnap-vault-snapshots-diff.md)（[复审](reviews/PLAN-074-autosnap-review.md)）· [075 AutoCite 本地 BibTeX/CSL-JSON 书目与参考文献](plans/archived/075-autocite-bibtex-citations-library.md)（[复审](reviews/PLAN-075-review.md)）· [076 AutoQuery 内嵌动态查询块与无代码构建器](plans/archived/076-autoquery-live-embedded-queries.md)（[复审](reviews/PLAN-076-review.md)）

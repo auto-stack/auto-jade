@@ -161,7 +161,7 @@ PLAN-046 起 `.md` 与 `.ad` 在同一工作区并存。本节修订 §1.1 的�
 
 ## 6. 本地 BM25 混合相关性排序与 9 类结构化查询算子契约（PLAN-068 · SD-01）
 
-> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{hybrid_search,api}.at`、`src/front/{hybrid_search_panel,editor_store,pkm_util,app}.at`、`scripts/hybrid-search-client.ts`。验证：`tests/default-editor/068/`（`068-v01` 与 `068-v02`）。
+> 状态：**已交付并独立终审通过（已归档）**。权威实现：`auto-jade` `src/back/{hybrid_search,api}.at`、`src/front/{hybrid_search_panel,editor_store,pkm_util,app}.at`、`scripts/hybrid-search-client.ts`。验证：`tests/default-editor/068/`（`068-v01` 与 `068-v02`）。
 
 本节在保持既有 `GET /api/page_names` 与 `POST /api/search_wiki` 契约 100% 向后兼容的前提下，新增本地混合相关性检索引擎 `POST /api/hybrid_search`。
 
