@@ -1,0 +1,2674 @@
+// back/citations.at — PLAN-075 AutoCite Local Academic Bibliography (BibTeX / CSL-JSON / Literature Notes),
+// Backlink Citation Scanner, Safe Versioned .bib Append & Exclusive Literature Note Creator.
+//
+// Invariants:
+//   - GET /api/citations_index is 100% READ-ONLY (ZERO disk writes):
+//       * Scans canonical non-symlink UTF-8 `*.bib`, `*.csl.json`, and `*.md`/`*.ad` files inside workspace
+//         (strictly skipping hidden dotdirs/dotfiles, symlinks, and non-UTF-8 files).
+//       * Parses BibTeX entries (`@article`, `@book`, `@inproceedings`, `@incollection`, `@misc`,
+//         `@techreport`, `@phdthesis`, `@mastersthesis`, `@proceedings`, case-insensitive), handling
+//         nested braces `{Auto{Jade}}`, `"..."` values, multi-line fields, unquoted numeric years,
+//         trailing commas, and `%` line comments. Malformed/truncated entries are isolated in
+//         `parse_warnings[]` without crashing or dropping valid entries.
+//       * Parses CSL-JSON (`*.csl.json`) arrays (`id`, `type`, `title`, `author`, `issued`,
+//         `container-title`, `DOI`, `URL`, `abstract`, `volume`, `issue`, `page`, `publisher`).
+//       * Parses YAML Frontmatter literature notes carrying `citekey:`, attaching `note_path` to
+//         matching entries or synthesizing an entry when only a literature note exists.
+//       * Scans `.md`/`.ad` documents (strictly skipping BOM+CRLF YAML Frontmatter, multi-length
+//         fenced code blocks ``` / ~~~, and single/multi-backtick inline code) for Pandoc/AutoDown
+//         citations `[@citekey]` and multi-citations `[@k1; @k2, p. 42]`. Only matches `@key`
+//         immediately following `[` or `;` (+ optional whitespace), where `key` starts with ASCII
+//         alnum and contains `[A-Za-z0-9_.:-]+` (never matches emails `user@host.com` or `[a@b]`).
+//   - POST /api/citation_add_bib:
+//       * Validates `citekey` (`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$`), `entry_type` allowlist,
+//         non-empty `title`, and canonical non-symlink workspace-relative `.bib` `bib_path`.
+//       * Sanitizes control chars and unbalanced braces in field values; rejects workspace-wide
+//         duplicate `citekey` (`status: "duplicate"`, ZERO writes).
+//       * Creates missing `.bib` exclusively via PLAN-044 `create` (`O_EXCL`); when target exists,
+//         REQUIRES matching `expected_version` (`status: "conflict"` with ZERO writes if stale/empty)
+//         and atomically appends preserving all existing bytes 100% verbatim.
+//   - POST /api/citation_create_note:
+//       * Validates `citekey` and canonical non-symlink workspace-relative `folder` (default `literature`).
+//       * Exclusively creates `<folder>/<safe_citekey>.ad` via PLAN-044 `create` (`O_EXCL`);
+//         returns `status: "exists"` with ZERO overwrite if already present.
+//   - All JSON string serialization uses `json.encode(...)` (RFC 8259).
+
+use wsys
+use util
+use ranges: blen, cw
+use versioned_save: write_source_versioned_impl
+
+// ===== Data Types =====
+
+type CtCiteHit = {
+    citekey: str
+    path: str
+    title: str
+    line: int
+    byte_start: int
+    snippet: str
+}
+
+type CtBibFile = {
+    path: str
+    version: str
+}
+
+type CtParseWarn = {
+    file: str
+    line: int
+    message: str
+}
+
+type CtEntry = {
+    citekey: str
+    entry_type: str
+    title: str
+    author: str
+    authors: List<str>
+    year: str
+    venue: str
+    doi: str
+    url: str
+    volume: str
+    number: str
+    pages: str
+    publisher: str
+    abstract_text: str
+    source_kind: str
+    source_file: str
+    line: int
+    note_path: str
+    cited_by: List<CtCiteHit>
+}
+
+type CtParseOut = {
+    entries: List<CtEntry>
+    warnings: List<CtParseWarn>
+}
+
+type CtIndex = {
+    entries: List<CtEntry>
+    unresolved: List<CtCiteHit>
+    bib_files: List<CtBibFile>
+    parse_warnings: List<CtParseWarn>
+}
+
+// ===== JSON, String & Byte Helpers =====
+
+fn ct_bool_str(b bool) str {
+    if b { return "true" }
+    return "false"
+}
+
+fn ct_json_str(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc
+    }
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return "\"" + r + "\""
+}
+
+fn ct_err_json(status str, msg str) str {
+    return "{\"ok\":false,\"status\":" + ct_json_str(status) + ",\"error\":" + ct_json_str(msg) + "}"
+}
+
+fn ct_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn ct_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn ct_is_ws_byte(ch str) bool {
+    return ch == " " || ch == "\t" || ch == "\n" || ch == "\r"
+}
+
+fn ct_is_hspace_byte(ch str) bool {
+    return ch == " " || ch == "\t"
+}
+
+fn ct_is_digit_byte(ch str) bool {
+    return blen(ch) == 1 && ch >= "0" && ch <= "9"
+}
+
+fn ct_is_ascii_alnum_byte(ch str) bool {
+    if blen(ch) != 1 { return false }
+    if ch >= "0" && ch <= "9" { return true }
+    if ch >= "A" && ch <= "Z" { return true }
+    if ch >= "a" && ch <= "z" { return true }
+    return false
+}
+
+fn ct_is_citekey_char(ch str) bool {
+    if ct_is_ascii_alnum_byte(ch) { return true }
+    if ch == "_" || ch == "." || ch == ":" || ch == "-" { return true }
+    return false
+}
+
+fn ct_is_valid_citekey(raw str) bool {
+    var n int = blen(raw)
+    if n < 1 || n > 96 { return false }
+    if !ct_is_ascii_alnum_byte(raw.sub(0, 1)) { return false }
+    var i int = 1
+    while i < n {
+        if !ct_is_citekey_char(raw.sub(i, i + 1)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn ct_ascii_lower_byte(ch str) str {
+    if ch == "A" { return "a" }
+    if ch == "B" { return "b" }
+    if ch == "C" { return "c" }
+    if ch == "D" { return "d" }
+    if ch == "E" { return "e" }
+    if ch == "F" { return "f" }
+    if ch == "G" { return "g" }
+    if ch == "H" { return "h" }
+    if ch == "I" { return "i" }
+    if ch == "J" { return "j" }
+    if ch == "K" { return "k" }
+    if ch == "L" { return "l" }
+    if ch == "M" { return "m" }
+    if ch == "N" { return "n" }
+    if ch == "O" { return "o" }
+    if ch == "P" { return "p" }
+    if ch == "Q" { return "q" }
+    if ch == "R" { return "r" }
+    if ch == "S" { return "s" }
+    if ch == "T" { return "t" }
+    if ch == "U" { return "u" }
+    if ch == "V" { return "v" }
+    if ch == "W" { return "w" }
+    if ch == "X" { return "x" }
+    if ch == "Y" { return "y" }
+    if ch == "Z" { return "z" }
+    return ch
+}
+
+fn ct_ascii_lower(s str) str {
+    var n int = blen(s)
+    var i int = 0
+    var out str = ""
+    while i < n {
+        var w int = cw(s, i)
+        if w <= 0 { w = 1 }
+        if w == 1 {
+            out = out + ct_ascii_lower_byte(s.sub(i, i + 1))
+        } else {
+            out = out + s.sub(i, i + w)
+        }
+        i = i + w
+    }
+    return out
+}
+
+fn ct_is_pure_ascii(s str) bool {
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c < 1 || c > 127 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn ct_has_control_or_backslash(s str) bool {
+    if s.contains("\\") { return true }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn ct_count_newlines(s str) int {
+    var n int = blen(s)
+    var i int = 0
+    var cnt int = 0
+    while i < n {
+        if s.sub(i, i + 1) == "\n" {
+            cnt = cnt + 1
+        }
+        i = i + 1
+    }
+    return cnt
+}
+
+fn ct_collapse_ws(s str) str {
+    var n int = blen(s)
+    var i int = 0
+    var out str = ""
+    var prev_sp bool = false
+    while i < n {
+        var w int = cw(s, i)
+        if w <= 0 { w = 1 }
+        var ch str = s.sub(i, i + w)
+        if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
+            if out != "" && !prev_sp {
+                out = out + " "
+                prev_sp = true
+            }
+        } else {
+            out = out + ch
+            prev_sp = false
+        }
+        i = i + w
+    }
+    return out.trim()
+}
+
+fn ct_extract_4digit_year(raw str) str {
+    var s str = raw.trim()
+    var n int = blen(s)
+    var i int = 0
+    while i + 4 <= n {
+        if ct_is_digit_byte(s.sub(i, i + 1)) && ct_is_digit_byte(s.sub(i + 1, i + 2)) && ct_is_digit_byte(s.sub(i + 2, i + 3)) && ct_is_digit_byte(s.sub(i + 3, i + 4)) {
+            return s.sub(i, i + 4)
+        }
+        i = i + 1
+    }
+    return s
+}
+
+fn ct_is_allowed_entry_type(t str) bool {
+    var tl str = ct_ascii_lower(t.trim())
+    if tl == "article" { return true }
+    if tl == "book" { return true }
+    if tl == "inproceedings" { return true }
+    if tl == "incollection" { return true }
+    if tl == "misc" { return true }
+    if tl == "techreport" { return true }
+    if tl == "phdthesis" { return true }
+    if tl == "mastersthesis" { return true }
+    if tl == "proceedings" { return true }
+    return false
+}
+
+fn ct_is_parsed_bib_type(t str) bool {
+    if ct_is_allowed_entry_type(t) { return true }
+    var tl str = ct_ascii_lower(t.trim())
+    if tl == "conference" || tl == "inbook" || tl == "manual" || tl == "unpublished" || tl == "booklet" || tl == "online" || tl == "dataset" {
+        return true
+    }
+    return false
+}
+
+fn ct_map_csl_type(raw str) str {
+    var tl str = ct_ascii_lower(raw.trim())
+    if tl == "article-journal" || tl == "article-magazine" || tl == "article-newspaper" || tl == "article" { return "article" }
+    if tl == "paper-conference" || tl == "inproceedings" { return "inproceedings" }
+    if tl == "chapter" || tl == "incollection" { return "incollection" }
+    if tl == "book" { return "book" }
+    if tl == "report" || tl == "techreport" { return "techreport" }
+    if tl == "thesis" || tl == "phdthesis" { return "phdthesis" }
+    if tl == "mastersthesis" { return "mastersthesis" }
+    if tl == "proceedings" { return "proceedings" }
+    return "misc"
+}
+
+// ===== Path Validation & Canonical Non-Symlink Guards =====
+
+fn ct_file_kind_of(rel str) str {
+    var n int = rel.len()
+    if n >= 10 {
+        var tail9 str = rel.slice(n - 9, n)
+        if ct_is_pure_ascii(tail9) && tail9.lower() == ".csl.json" {
+            var stem9 str = rel.slice(0, n - 9)
+            if stem9 != "" && !stem9.ends_with("/") {
+                return "csl"
+            }
+        }
+    }
+    if n >= 5 {
+        var tail4 str = rel.slice(n - 4, n)
+        if ct_is_pure_ascii(tail4) && tail4.lower() == ".bib" {
+            var stem4 str = rel.slice(0, n - 4)
+            if stem4 != "" && !stem4.ends_with("/") {
+                return "bib"
+            }
+        }
+    }
+    if n >= 4 {
+        var tail3 str = rel.slice(n - 3, n)
+        if ct_is_pure_ascii(tail3) {
+            var low3 str = tail3.lower()
+            if low3 == ".md" || low3 == ".ad" {
+                var stem3 str = rel.slice(0, n - 3)
+                if stem3 != "" && !stem3.ends_with("/") {
+                    return "doc"
+                }
+            }
+        }
+    }
+    return ""
+}
+
+fn ct_validate_rel_segments(raw str) str {
+    var t str = raw.trim()
+    if t == "" { return "" }
+    if ct_has_control_or_backslash(raw) || ct_has_control_or_backslash(t) { return "" }
+    if t.starts_with("/") || t.ends_with("/") { return "" }
+    if t.contains(":") { return "" }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." { return "" }
+        if seg.starts_with(".") { return "" }
+        i = i + 1
+    }
+    return t
+}
+
+fn ct_validate_bib_path(raw str) str {
+    var t str = ct_validate_rel_segments(raw)
+    if t == "" { return "" }
+    if ct_file_kind_of(t) != "bib" { return "" }
+    return t
+}
+
+fn ct_validate_folder_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" { return "literature" }
+    while t.ends_with("/") && t.len() > 1 {
+        t = t.slice(0, t.len() - 1)
+    }
+    return ct_validate_rel_segments(t)
+}
+
+fn ct_verify_existing_file(norm str) str {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) { return "not-found" }
+    if File.is_dir(full) { return "is-dir" }
+    var ws_canon str = ct_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = ct_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" { return "out-of-scope" }
+    if file_canon != ws_canon + "/" + norm { return "out-of-scope" }
+    return "ok"
+}
+
+fn ct_verify_ancestors_for_write(norm str) str {
+    var ws_canon str = ct_slash_norm(fs.canonical(wsys.root_dir()))
+    if ws_canon == "" { return "out-of-scope" }
+    var segs = norm.split("/")
+    var acc str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        var seg str = segs[i]
+        if acc == "" { acc = seg } else { acc = acc + "/" + seg }
+        var anc_full str = wsys.resolve_path(acc)
+        if File.exists(anc_full) {
+            if !File.is_dir(anc_full) { return "out-of-scope" }
+            var ac str = ct_slash_norm(fs.canonical(anc_full))
+            if ac == "" || ac != ws_canon + "/" + acc { return "out-of-scope" }
+        }
+        i = i + 1
+    }
+    var full str = wsys.resolve_path(norm)
+    if File.exists(full) {
+        if File.is_dir(full) { return "is-dir" }
+        var tc str = ct_slash_norm(fs.canonical(full))
+        if tc == "" || tc != ws_canon + "/" + norm { return "out-of-scope" }
+        return "exists"
+    }
+    var mc str = ct_slash_norm(fs.canonical(full))
+    if mc != "" && mc != ws_canon + "/" + norm { return "out-of-scope" }
+    return "missing"
+}
+
+fn ct_ensure_parent_dirs(norm str) str {
+    var ws_canon str = ct_slash_norm(fs.canonical(wsys.root_dir()))
+    if ws_canon == "" { return "out-of-scope" }
+    var segs = norm.split("/")
+    var acc str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        var seg str = segs[i]
+        if acc == "" { acc = seg } else { acc = acc + "/" + seg }
+        var anc_full str = wsys.resolve_path(acc)
+        if File.exists(anc_full) {
+            if !File.is_dir(anc_full) { return "out-of-scope" }
+            var ac str = ct_slash_norm(fs.canonical(anc_full))
+            if ac == "" || ac != ws_canon + "/" + acc { return "out-of-scope" }
+        } else {
+            var ok bool = true
+            try {
+                fs.create_dir(anc_full)
+            } catch (e) {
+                ok = false
+            }
+            if !ok || !File.is_dir(anc_full) { return "failed" }
+            var ac2 str = ct_slash_norm(fs.canonical(anc_full))
+            if ac2 == "" || ac2 != ws_canon + "/" + acc { return "out-of-scope" }
+        }
+        i = i + 1
+    }
+    return "ok"
+}
+
+fn ct_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+fn ct_sort_strings(items List<str>) List<str> {
+    var out List<str> = []
+    var k int = 0
+    while k < items.len() {
+        out.push(items[k])
+        k = k + 1
+    }
+    var a int = 1
+    while a < out.len() {
+        var cur str = out[a]
+        var b int = a - 1
+        while b >= 0 && out[b] > cur {
+            out[b + 1] = out[b]
+            b = b - 1
+        }
+        out[b + 1] = cur
+        a = a + 1
+    }
+    return out
+}
+
+fn ct_doc_stem(rel str) str {
+    var segs = rel.split("/")
+    var base str = segs[segs.len() - 1]
+    if base.len() > 3 {
+        return base.slice(0, base.len() - 3)
+    }
+    return base
+}
+
+// ===== Author Splitting & Normalization =====
+
+/// Splits a BibTeX/metadata author string on ` and ` (case-insensitive) or `;`.
+fn ct_split_authors(raw str) List<str> {
+    var out List<str> = []
+    var s str = ct_collapse_ws(raw)
+    if s == "" { return out }
+    var slen int = blen(s)
+    var start int = 0
+    var i int = 0
+    var brace_depth int = 0
+    while i < slen {
+        var w int = cw(s, i)
+        if w <= 0 { w = 1 }
+        var ch str = s.sub(i, i + w)
+        if ch == "{" {
+            brace_depth = brace_depth + 1
+            i = i + 1
+        } else if ch == "}" {
+            if brace_depth > 0 { brace_depth = brace_depth - 1 }
+            i = i + 1
+        } else if brace_depth == 0 && i + 5 <= slen {
+            var seg5 str = ct_ascii_lower(s.sub(i, i + 5))
+            if seg5 == " and " {
+                var part str = s.sub(start, i).trim()
+                if part != "" { out.push(part) }
+                i = i + 5
+                start = i
+            } else if ch == ";" {
+                var part2 str = s.sub(start, i).trim()
+                if part2 != "" { out.push(part2) }
+                i = i + 1
+                start = i
+            } else {
+                i = i + w
+            }
+        } else if brace_depth == 0 && ch == ";" {
+            var part3 str = s.sub(start, i).trim()
+            if part3 != "" { out.push(part3) }
+            i = i + 1
+            start = i
+        } else {
+            i = i + w
+        }
+    }
+    var tail str = s.sub(start, slen).trim()
+    if tail != "" { out.push(tail) }
+    return out
+}
+
+fn ct_normalize_author_name(raw str) str {
+    var t str = ct_collapse_ws(raw)
+    if t == "" { return "" }
+    // Convert "Last, First" -> "First Last" when single comma separates family & given
+    if t.contains(",") {
+        var parts = util.split_once(t, ",")
+        if parts.len() == 2 && !parts[1].contains(",") {
+            var fam str = parts[0].trim()
+            var giv str = parts[1].trim()
+            if fam != "" && giv != "" {
+                return giv + " " + fam
+            }
+        }
+    }
+    return t
+}
+
+fn ct_normalize_authors_list(raw_list List<str>) List<str> {
+    var out List<str> = []
+    var i int = 0
+    while i < raw_list.len() {
+        var nm str = ct_normalize_author_name(raw_list[i])
+        if nm != "" {
+            out.push(nm)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn ct_join_authors(authors List<str>) str {
+    var out str = ""
+    var i int = 0
+    while i < authors.len() {
+        if i > 0 { out = out + ", " }
+        out = out + authors[i]
+        i = i + 1
+    }
+    return out
+}
+
+// ===== BibTeX Field Value Cleaner =====
+
+/// Cleans a BibTeX value: removes unescaped grouping braces `{Auto{Jade}}` -> `AutoJade`,
+/// unescapes `\{`, `\}`, `\"`, `\%`, `\&`, `\_`, and collapses multi-line whitespace.
+fn ct_clean_bib_value(raw str) str {
+    var n int = blen(raw)
+    var i int = 0
+    var out str = ""
+    while i < n {
+        var w int = cw(raw, i)
+        if w <= 0 { w = 1 }
+        var ch str = raw.sub(i, i + w)
+        if ch == "\\" && i + 1 < n {
+            var nxt str = raw.sub(i + 1, i + 2)
+            if nxt == "{" || nxt == "}" || nxt == "\"" || nxt == "%" || nxt == "&" || nxt == "_" || nxt == "$" || nxt == "#" {
+                out = out + nxt
+                i = i + 2
+            } else if nxt == "~" {
+                out = out + " "
+                i = i + 2
+            } else {
+                out = out + ch
+                i = i + 1
+            }
+        } else if ch == "{" || ch == "}" {
+            i = i + 1
+        } else {
+            out = out + ch
+            i = i + w
+        }
+    }
+    return ct_collapse_ws(out)
+}
+
+/// Sanitizes user-supplied field values before writing into `.bib`:
+/// strips control chars and neutralizes unbalanced `{` / `}` braces.
+fn ct_sanitize_bib_field(raw str) str {
+    var cleaned str = ""
+    var n int = raw.len()
+    var i int = 0
+    while i < n {
+        var cp int = raw.char_at(i).to_codepoint()
+        if cp == 9 || cp == 10 || cp == 13 {
+            cleaned = cleaned + " "
+        } else if cp >= 32 && cp != 127 {
+            cleaned = cleaned + raw.slice(i, i + 1)
+        }
+        i = i + 1
+    }
+    var trimmed str = ct_collapse_ws(cleaned)
+    // Pass 1: check brace balance
+    var bl int = blen(trimmed)
+    var depth int = 0
+    var balanced bool = true
+    var p int = 0
+    while p < bl {
+        var w int = cw(trimmed, p)
+        if w <= 0 { w = 1 }
+        var ch str = trimmed.sub(p, p + w)
+        if ch == "\\" && p + 1 < bl {
+            p = p + 2
+        } else if ch == "{" {
+            depth = depth + 1
+            p = p + 1
+        } else if ch == "}" {
+            depth = depth - 1
+            if depth < 0 {
+                balanced = false
+                depth = 0
+            }
+            p = p + 1
+        } else {
+            p = p + w
+        }
+    }
+    if depth != 0 { balanced = false }
+    if balanced {
+        return trimmed
+    }
+    // Pass 2: escape all unescaped braces so the BibTeX entry stays 100% syntactically valid
+    var safe str = ""
+    p = 0
+    while p < bl {
+        var w2 int = cw(trimmed, p)
+        if w2 <= 0 { w2 = 1 }
+        var ch2 str = trimmed.sub(p, p + w2)
+        if ch2 == "\\" && p + 1 < bl {
+            safe = safe + trimmed.sub(p, p + 2)
+            p = p + 2
+        } else if ch2 == "{" || ch2 == "}" {
+            safe = safe + "\\" + ch2
+            p = p + 1
+        } else {
+            safe = safe + ch2
+            p = p + w2
+        }
+    }
+    return safe
+}
+
+// ===== BibTeX Parser =====
+
+fn ct_bib_skip_ws_comments(src str, pos_in int, line_in int) List<int> {
+    var n int = blen(src)
+    var i int = pos_in
+    var ln int = line_in
+    while i < n {
+        var ch str = src.sub(i, i + 1)
+        if ch == " " || ch == "\t" || ch == "\r" {
+            i = i + 1
+        } else if ch == "\n" {
+            ln = ln + 1
+            i = i + 1
+        } else if ch == "%" {
+            while i < n && src.sub(i, i + 1) != "\n" {
+                i = i + 1
+            }
+        } else {
+            break
+        }
+    }
+    var out List<int> = []
+    out.push(i)
+    out.push(ln)
+    return out
+}
+
+fn ct_find_entry_idx_ci(entries List<CtEntry>, citekey str) int {
+    var want str = ct_ascii_lower(citekey)
+    var i int = 0
+    while i < entries.len() {
+        if ct_ascii_lower(entries[i].citekey) == want {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn ct_empty_entry() CtEntry {
+    var ea List<str> = []
+    var ec List<CtCiteHit> = []
+    return CtEntry {
+        citekey: "",
+        entry_type: "misc",
+        title: "",
+        author: "",
+        authors: ea,
+        year: "",
+        venue: "",
+        doi: "",
+        url: "",
+        volume: "",
+        number: "",
+        pages: "",
+        publisher: "",
+        abstract_text: "",
+        source_kind: "bib",
+        source_file: "",
+        line: 1,
+        note_path: "",
+        cited_by: ec
+    }
+}
+
+/// Parses a single `.bib` file, returning parsed entries and any syntax warnings.
+/// Never crashes or drops already-parsed entries on malformed/truncated syntax.
+fn ct_parse_bib_file(rel str, raw_in str) CtParseOut {
+    var entries List<CtEntry> = []
+    var warnings List<CtParseWarn> = []
+    var src str = raw_in
+    if src.starts_with("\uFEFF") {
+        var bp = util.split_once(src, "\uFEFF")
+        if bp.len() == 2 { src = bp[1] }
+    }
+    var n int = blen(src)
+    var i int = 0
+    var ln int = 1
+    var saw_non_comment bool = false
+    var parsed_any bool = false
+
+    while i < n {
+        var sc List<int> = ct_bib_skip_ws_comments(src, i, ln)
+        i = sc[0]
+        ln = sc[1]
+        if i >= n { break }
+
+        var ch str = src.sub(i, i + 1)
+        if ch != "@" {
+            saw_non_comment = true
+            // Skip stray text up to next '@' or newline
+            while i < n && src.sub(i, i + 1) != "@" && src.sub(i, i + 1) != "\n" {
+                var w int = cw(src, i)
+                if w <= 0 { w = 1 }
+                i = i + w
+            }
+            continue
+        }
+
+        saw_non_comment = true
+        var entry_line int = ln
+        i = i + 1 // skip '@'
+
+        // Read entry type identifier
+        var tstart int = i
+        while i < n {
+            var tch str = src.sub(i, i + 1)
+            if ct_is_ascii_alnum_byte(tch) || tch == "_" || tch == "-" {
+                i = i + 1
+            } else {
+                break
+            }
+        }
+        var etype_raw str = src.sub(tstart, i)
+        var etype str = ct_ascii_lower(etype_raw)
+        if etype == "" {
+            warnings.push(CtParseWarn { file: rel, line: entry_line, message: "BibTeX 条目缺少类型名（@后为空）" })
+            continue
+        }
+
+        var sc2 List<int> = ct_bib_skip_ws_comments(src, i, ln)
+        i = sc2[0]
+        ln = sc2[1]
+        if i >= n {
+            warnings.push(CtParseWarn { file: rel, line: entry_line, message: "BibTeX 条目 @" + etype + " 意外截断（缺少起始定界符）" })
+            break
+        }
+
+        var open_d str = src.sub(i, i + 1)
+        var close_d str = "}"
+        if open_d == "{" {
+            close_d = "}"
+        } else if open_d == "(" {
+            close_d = ")"
+        } else {
+            warnings.push(CtParseWarn { file: rel, line: entry_line, message: "BibTeX 条目 @" + etype + " 缺少 '{' 或 '('" })
+            continue
+        }
+        i = i + 1
+
+        // Skip @comment, @preamble, @string cleanly by balancing delimiters
+        if etype == "comment" || etype == "preamble" || etype == "string" {
+            var depth_sk int = 1
+            var in_q_sk bool = false
+            var esc_sk bool = false
+            while i < n && depth_sk > 0 {
+                var wk int = cw(src, i)
+                if wk <= 0 { wk = 1 }
+                var ck str = src.sub(i, i + wk)
+                if ck == "\n" { ln = ln + 1 }
+                if in_q_sk {
+                    if esc_sk { esc_sk = false }
+                    else if ck == "\\" { esc_sk = true }
+                    else if ck == "\"" { in_q_sk = false }
+                } else {
+                    if ck == "\"" { in_q_sk = true }
+                    else if ck == open_d { depth_sk = depth_sk + 1 }
+                    else if ck == close_d { depth_sk = depth_sk - 1 }
+                }
+                i = i + wk
+            }
+            if depth_sk != 0 {
+                warnings.push(CtParseWarn { file: rel, line: entry_line, message: "BibTeX @" + etype + " 块未闭合" })
+            }
+            parsed_any = true
+            continue
+        }
+
+        // Read citekey
+        var sc3 List<int> = ct_bib_skip_ws_comments(src, i, ln)
+        i = sc3[0]
+        ln = sc3[1]
+        var kstart int = i
+        while i < n {
+            var kch str = src.sub(i, i + 1)
+            if kch == "," || kch == close_d || ct_is_ws_byte(kch) || kch == "%" {
+                break
+            }
+            var kw int = cw(src, i)
+            if kw <= 0 { kw = 1 }
+            i = i + kw
+        }
+        var ckey str = src.sub(kstart, i).trim()
+        var sc4 List<int> = ct_bib_skip_ws_comments(src, i, ln)
+        i = sc4[0]
+        ln = sc4[1]
+
+        if ckey == "" || !ct_is_valid_citekey(ckey) {
+            warnings.push(CtParseWarn { file: rel, line: entry_line, message: "BibTeX 条目 @" + etype + " 缺少合法 citekey" })
+            // Recover by skipping to next top-level '@' or matching close_d
+            while i < n && src.sub(i, i + 1) != "\n" && src.sub(i, i + 1) != close_d {
+                var wr int = cw(src, i)
+                if wr <= 0 { wr = 1 }
+                i = i + wr
+            }
+            if i < n && src.sub(i, i + 1) == close_d { i = i + 1 }
+            continue
+        }
+
+        if i < n && src.sub(i, i + 1) == "," {
+            i = i + 1
+        } else if i >= n || src.sub(i, i + 1) != close_d {
+            warnings.push(CtParseWarn { file: rel, line: entry_line, message: "BibTeX 条目 @" + etype + "{" + ckey + "} citekey 后缺少逗号" })
+            while i < n && src.sub(i, i + 1) != "@" {
+                if src.sub(i, i + 1) == "\n" { ln = ln + 1 }
+                var wr2 int = cw(src, i)
+                if wr2 <= 0 { wr2 = 1 }
+                i = i + wr2
+            }
+            continue
+        }
+
+        // Parse fields until matching close_d
+        var f_title str = ""
+        var f_author str = ""
+        var f_editor str = ""
+        var f_year str = ""
+        var f_date str = ""
+        var f_journal str = ""
+        var f_booktitle str = ""
+        var f_publisher str = ""
+        var f_institution str = ""
+        var f_school str = ""
+        var f_howpub str = ""
+        var f_org str = ""
+        var f_doi str = ""
+        var f_url str = ""
+        var f_vol str = ""
+        var f_num str = ""
+        var f_pages str = ""
+        var f_abs str = ""
+
+        var entry_ok bool = true
+        var entry_closed bool = false
+        while i < n {
+            var scf List<int> = ct_bib_skip_ws_comments(src, i, ln)
+            i = scf[0]
+            ln = scf[1]
+            if i >= n {
+                warnings.push(CtParseWarn { file: rel, line: entry_line, message: "BibTeX 条目 @" + etype + "{" + ckey + "} 未闭合（文件意外结束）" })
+                entry_ok = false
+                break
+            }
+            if src.sub(i, i + 1) == close_d {
+                i = i + 1
+                entry_closed = true
+                break
+            }
+            if src.sub(i, i + 1) == "," {
+                i = i + 1
+                continue
+            }
+            // Read field name
+            var fn_start int = i
+            while i < n {
+                var fch str = src.sub(i, i + 1)
+                if ct_is_ascii_alnum_byte(fch) || fch == "_" || fch == "-" {
+                    i = i + 1
+                } else {
+                    break
+                }
+            }
+            var fname str = ct_ascii_lower(src.sub(fn_start, i))
+            if fname == "" {
+                warnings.push(CtParseWarn { file: rel, line: ln, message: "BibTeX 条目 @" + etype + "{" + ckey + "} 字段语法异常" })
+                entry_ok = false
+                break
+            }
+            var sce List<int> = ct_bib_skip_ws_comments(src, i, ln)
+            i = sce[0]
+            ln = sce[1]
+            if i >= n || src.sub(i, i + 1) != "=" {
+                warnings.push(CtParseWarn { file: rel, line: ln, message: "BibTeX 条目 @" + etype + "{" + ckey + "} 字段 " + fname + " 缺少 '='" })
+                entry_ok = false
+                break
+            }
+            i = i + 1 // skip '='
+
+            // Read value (supporting '#' concatenation)
+            var val_acc str = ""
+            var val_ok bool = true
+            var more_parts bool = true
+            while more_parts {
+                var scv List<int> = ct_bib_skip_ws_comments(src, i, ln)
+                i = scv[0]
+                ln = scv[1]
+                if i >= n {
+                    warnings.push(CtParseWarn { file: rel, line: ln, message: "BibTeX 条目 @" + etype + "{" + ckey + "} 字段 " + fname + " 值截断" })
+                    val_ok = false
+                    break
+                }
+                var v0 str = src.sub(i, i + 1)
+                var part_val str = ""
+                if v0 == "{" {
+                    i = i + 1
+                    var vstart int = i
+                    var depth int = 1
+                    var esc_b bool = false
+                    while i < n && depth > 0 {
+                        var vw int = cw(src, i)
+                        if vw <= 0 { vw = 1 }
+                        var vc str = src.sub(i, i + vw)
+                        if vc == "\n" { ln = ln + 1 }
+                        if esc_b {
+                            esc_b = false
+                        } else if vc == "\\" {
+                            esc_b = true
+                        } else if vc == "{" {
+                            depth = depth + 1
+                        } else if vc == "}" {
+                            depth = depth - 1
+                            if depth == 0 {
+                                part_val = ct_clean_bib_value(src.sub(vstart, i))
+                                i = i + 1
+                                break
+                            }
+                        }
+                        i = i + vw
+                    }
+                    if depth != 0 {
+                        warnings.push(CtParseWarn { file: rel, line: ln, message: "BibTeX 条目 @" + etype + "{" + ckey + "} 字段 " + fname + " 花括号未闭合" })
+                        val_ok = false
+                        break
+                    }
+                } else if v0 == "\"" {
+                    i = i + 1
+                    var qstart int = i
+                    var qdepth int = 0
+                    var esc_q bool = false
+                    var qclosed bool = false
+                    while i < n {
+                        var qw int = cw(src, i)
+                        if qw <= 0 { qw = 1 }
+                        var qc str = src.sub(i, i + qw)
+                        if qc == "\n" { ln = ln + 1 }
+                        if esc_q {
+                            esc_q = false
+                        } else if qc == "\\" {
+                            esc_q = true
+                        } else if qc == "{" {
+                            qdepth = qdepth + 1
+                        } else if qc == "}" {
+                            if qdepth > 0 { qdepth = qdepth - 1 }
+                        } else if qc == "\"" && qdepth == 0 {
+                            part_val = ct_clean_bib_value(src.sub(qstart, i))
+                            i = i + 1
+                            qclosed = true
+                            break
+                        }
+                        i = i + qw
+                    }
+                    if !qclosed {
+                        warnings.push(CtParseWarn { file: rel, line: ln, message: "BibTeX 条目 @" + etype + "{" + ckey + "} 字段 " + fname + " 引号未闭合" })
+                        val_ok = false
+                        break
+                    }
+                } else {
+                    // Bare token (numeric year, month, etc.)
+                    var bstart int = i
+                    while i < n {
+                        var bc str = src.sub(i, i + 1)
+                        if bc == "," || bc == close_d || bc == "#" || bc == "%" || ct_is_ws_byte(bc) {
+                            break
+                        }
+                        var bw int = cw(src, i)
+                        if bw <= 0 { bw = 1 }
+                        i = i + bw
+                    }
+                    part_val = src.sub(bstart, i).trim()
+                    if part_val == "" {
+                        warnings.push(CtParseWarn { file: rel, line: ln, message: "BibTeX 条目 @" + etype + "{" + ckey + "} 字段 " + fname + " 值为空" })
+                        val_ok = false
+                        break
+                    }
+                }
+                if val_acc == "" {
+                    val_acc = part_val
+                } else {
+                    val_acc = val_acc + part_val
+                }
+                var scn List<int> = ct_bib_skip_ws_comments(src, i, ln)
+                i = scn[0]
+                ln = scn[1]
+                if i < n && src.sub(i, i + 1) == "#" {
+                    i = i + 1
+                } else {
+                    more_parts = false
+                }
+            }
+
+            if !val_ok {
+                entry_ok = false
+                break
+            }
+
+            // Assign recognized field
+            if fname == "title" { f_title = val_acc }
+            else if fname == "author" { f_author = val_acc }
+            else if fname == "editor" { f_editor = val_acc }
+            else if fname == "year" { f_year = ct_extract_4digit_year(val_acc) }
+            else if fname == "date" { f_date = ct_extract_4digit_year(val_acc) }
+            else if fname == "journal" || fname == "journaltitle" { f_journal = val_acc }
+            else if fname == "booktitle" { f_booktitle = val_acc }
+            else if fname == "publisher" { f_publisher = val_acc }
+            else if fname == "institution" { f_institution = val_acc }
+            else if fname == "school" { f_school = val_acc }
+            else if fname == "howpublished" { f_howpub = val_acc }
+            else if fname == "organization" { f_org = val_acc }
+            else if fname == "doi" { f_doi = val_acc }
+            else if fname == "url" { f_url = val_acc }
+            else if fname == "volume" { f_vol = val_acc }
+            else if fname == "number" || fname == "issue" { f_num = val_acc }
+            else if fname == "pages" { f_pages = val_acc }
+            else if fname == "abstract" { f_abs = val_acc }
+
+            // Expect comma or closing delimiter
+            var sca List<int> = ct_bib_skip_ws_comments(src, i, ln)
+            i = sca[0]
+            ln = sca[1]
+            if i < n && src.sub(i, i + 1) == "," {
+                i = i + 1
+            } else if i < n && src.sub(i, i + 1) == close_d {
+                i = i + 1
+                entry_closed = true
+                break
+            } else {
+                warnings.push(CtParseWarn { file: rel, line: ln, message: "BibTeX 条目 @" + etype + "{" + ckey + "} 字段间缺少逗号或闭合符" })
+                entry_ok = false
+                break
+            }
+        }
+
+        if !entry_ok || !entry_closed {
+            // Skip to next top-level '@' to recover for subsequent valid entries
+            while i < n && src.sub(i, i + 1) != "@" {
+                if src.sub(i, i + 1) == "\n" { ln = ln + 1 }
+                var wr3 int = cw(src, i)
+                if wr3 <= 0 { wr3 = 1 }
+                i = i + wr3
+            }
+            continue
+        }
+
+        if !ct_is_parsed_bib_type(etype) {
+            // Normalize unknown type to misc but keep entry
+            etype = "misc"
+        }
+
+        var raw_auth str = f_author
+        if raw_auth == "" { raw_auth = f_editor }
+        var authors List<str> = ct_normalize_authors_list(ct_split_authors(raw_auth))
+        var author_disp str = ct_join_authors(authors)
+        var yr str = f_year
+        if yr == "" { yr = f_date }
+        var venue str = f_journal
+        if venue == "" { venue = f_booktitle }
+        if venue == "" { venue = f_publisher }
+        if venue == "" { venue = f_institution }
+        if venue == "" { venue = f_school }
+        if venue == "" { venue = f_howpub }
+        if venue == "" { venue = f_org }
+        var title_clean str = f_title
+        if title_clean == "" { title_clean = ckey }
+
+        if ct_find_entry_idx_ci(entries, ckey) < 0 {
+            var ec List<CtCiteHit> = []
+            entries.push(CtEntry {
+                citekey: ckey,
+                entry_type: etype,
+                title: title_clean,
+                author: author_disp,
+                authors: authors,
+                year: yr,
+                venue: venue,
+                doi: f_doi,
+                url: f_url,
+                volume: f_vol,
+                number: f_num,
+                pages: f_pages,
+                publisher: f_publisher,
+                abstract_text: f_abs,
+                source_kind: "bib",
+                source_file: rel,
+                line: entry_line,
+                note_path: "",
+                cited_by: ec
+            })
+        } else {
+            warnings.push(CtParseWarn { file: rel, line: entry_line, message: "跳过重复 citekey: @" + ckey })
+        }
+        parsed_any = true
+    }
+
+    if saw_non_comment && !parsed_any && warnings.len() == 0 {
+        warnings.push(CtParseWarn { file: rel, line: 1, message: "未在 BibTeX 文件中识别到有效条目" })
+    }
+    return CtParseOut { entries: entries, warnings: warnings }
+}
+
+// ===== Strict JSON Container & CSL-JSON Parser =====
+
+fn ct_validate_json_container(src str, open_ch str, close_ch str) bool {
+    var t str = src.trim()
+    var slen int = blen(t)
+    if slen < 2 { return false }
+    if t.sub(0, 1) != open_ch || t.sub(slen - 1, slen) != close_ch {
+        return false
+    }
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var brace int = 0
+    var bracket int = 0
+    var closed_root bool = false
+    while i < slen {
+        var w int = cw(t, i)
+        if w <= 0 { w = 1 }
+        var ch str = t.sub(i, i + w)
+        if closed_root { return false }
+        if in_str {
+            if esc { esc = false }
+            else if ch == "\\" { esc = true }
+            else if ch == "\"" { in_str = false }
+        } else {
+            if ch == "\"" { in_str = true }
+            else if ch == "{" { brace = brace + 1 }
+            else if ch == "}" {
+                brace = brace - 1
+                if brace < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            } else if ch == "[" { bracket = bracket + 1 }
+            else if ch == "]" {
+                bracket = bracket - 1
+                if bracket < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            }
+        }
+        i = i + w
+    }
+    return !in_str && brace == 0 && bracket == 0 && closed_root
+}
+
+fn ct_extract_json_field(obj_str str, field str) str {
+    var s str = obj_str.trim()
+    var slen int = blen(s)
+    if slen < 2 || s.sub(0, 1) != "{" || s.sub(slen - 1, slen) != "}" {
+        return ""
+    }
+    var i int = 1
+    var limit int = slen - 1
+    while i < limit {
+        while i < limit && (ct_is_ws_byte(s.sub(i, i + 1)) || s.sub(i, i + 1) == ",") {
+            i = i + 1
+        }
+        if i >= limit { break }
+        if s.sub(i, i + 1) != "\"" { return "" }
+        var kstart int = i + 1
+        i = i + 1
+        var esc bool = false
+        while i < limit {
+            var w int = cw(s, i)
+            if w <= 0 { w = 1 }
+            var ch str = s.sub(i, i + w)
+            if esc { esc = false }
+            else if ch == "\\" { esc = true }
+            else if ch == "\"" { break }
+            i = i + w
+        }
+        if i >= limit { return "" }
+        var key str = s.sub(kstart, i)
+        i = i + 1
+        while i < limit && ct_is_ws_byte(s.sub(i, i + 1)) { i = i + 1 }
+        if i >= limit || s.sub(i, i + 1) != ":" { return "" }
+        i = i + 1
+        while i < limit && ct_is_ws_byte(s.sub(i, i + 1)) { i = i + 1 }
+        if i >= limit { return "" }
+        var vstart int = i
+        var fc str = s.sub(i, i + 1)
+        if fc == "\"" {
+            i = i + 1
+            var vesc bool = false
+            while i < limit {
+                var vw int = cw(s, i)
+                if vw <= 0 { vw = 1 }
+                var vch str = s.sub(i, i + vw)
+                if vesc { vesc = false }
+                else if vch == "\\" { vesc = true }
+                else if vch == "\"" {
+                    i = i + 1
+                    break
+                }
+                i = i + vw
+            }
+        } else if fc == "{" || fc == "[" {
+            var depth int = 0
+            var vin_str bool = false
+            var vesc2 bool = false
+            while i < limit {
+                var vw2 int = cw(s, i)
+                if vw2 <= 0 { vw2 = 1 }
+                var vch2 str = s.sub(i, i + vw2)
+                if vin_str {
+                    if vesc2 { vesc2 = false }
+                    else if vch2 == "\\" { vesc2 = true }
+                    else if vch2 == "\"" { vin_str = false }
+                } else {
+                    if vch2 == "\"" { vin_str = true }
+                    else if vch2 == "{" || vch2 == "[" { depth = depth + 1 }
+                    else if vch2 == "}" || vch2 == "]" {
+                        depth = depth - 1
+                        if depth == 0 {
+                            i = i + 1
+                            break
+                        }
+                    }
+                }
+                i = i + vw2
+            }
+        } else {
+            while i < limit && s.sub(i, i + 1) != "," && !ct_is_ws_byte(s.sub(i, i + 1)) {
+                i = i + 1
+            }
+        }
+        var raw_val str = s.sub(vstart, i).trim()
+        if key == field {
+            return raw_val
+        }
+    }
+    return ""
+}
+
+fn ct_unquote_json_str(raw str) str {
+    var t str = raw.trim()
+    if t == "" { return "" }
+    var out str = ""
+    try {
+        var p = json.parse(t)
+        out = json.as_string(p)
+        return out
+    } catch (e) {
+        out = ""
+    }
+    var n int = blen(t)
+    if n >= 2 && t.sub(0, 1) == "\"" && t.sub(n - 1, n) == "\"" {
+        var inner str = t.sub(1, n - 1)
+        inner = inner.replace("\\\"", "\"")
+        inner = inner.replace("\\\\", "\\")
+        return inner
+    }
+    return ""
+}
+
+fn ct_split_json_objects_with_lines(arr_src str) List<str> {
+    var out List<str> = []
+    if !ct_validate_json_container(arr_src, "[", "]") {
+        out.push("err")
+        return out
+    }
+    var t str = arr_src.trim()
+    var inner str = t.sub(1, blen(t) - 1)
+    out.push("ok")
+    var slen int = blen(inner)
+    var i int = 0
+    while i < slen {
+        while i < slen && (ct_is_ws_byte(inner.sub(i, i + 1)) || inner.sub(i, i + 1) == ",") {
+            i = i + 1
+        }
+        if i >= slen { break }
+        if inner.sub(i, i + 1) != "{" {
+            var bad List<str> = []
+            bad.push("err")
+            return bad
+        }
+        var start int = i
+        var in_str bool = false
+        var esc bool = false
+        var depth int = 0
+        while i < slen {
+            var w int = cw(inner, i)
+            if w <= 0 { w = 1 }
+            var ch str = inner.sub(i, i + w)
+            if in_str {
+                if esc { esc = false }
+                else if ch == "\\" { esc = true }
+                else if ch == "\"" { in_str = false }
+            } else {
+                if ch == "\"" { in_str = true }
+                else if ch == "{" { depth = depth + 1 }
+                else if ch == "}" {
+                    depth = depth - 1
+                    if depth == 0 {
+                        i = i + 1
+                        break
+                    }
+                }
+            }
+            i = i + w
+        }
+        if depth != 0 {
+            var bad2 List<str> = []
+            bad2.push("err")
+            return bad2
+        }
+        out.push(inner.sub(start, i))
+    }
+    return out
+}
+
+fn ct_parse_csl_authors(raw_arr str) List<str> {
+    var out List<str> = []
+    var objs = ct_split_json_objects_with_lines(raw_arr)
+    if objs.len() == 0 || objs[0] != "ok" {
+        return out
+    }
+    var i int = 1
+    while i < objs.len() {
+        var obj str = objs[i]
+        var lit str = ct_unquote_json_str(ct_extract_json_field(obj, "literal")).trim()
+        if lit != "" {
+            out.push(lit)
+        } else {
+            var giv str = ct_unquote_json_str(ct_extract_json_field(obj, "given")).trim()
+            var fam str = ct_unquote_json_str(ct_extract_json_field(obj, "family")).trim()
+            if giv != "" && fam != "" {
+                out.push(giv + " " + fam)
+            } else if fam != "" {
+                out.push(fam)
+            } else if giv != "" {
+                out.push(giv)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn ct_parse_csl_issued_year(raw_issued str) str {
+    if raw_issued == "" { return "" }
+    var dp str = ct_extract_json_field(raw_issued, "date-parts")
+    if dp != "" {
+        var yr str = ct_extract_4digit_year(dp)
+        if blen(yr) == 4 && ct_is_digit_byte(yr.sub(0, 1)) {
+            return yr
+        }
+    }
+    var rstr str = ct_unquote_json_str(ct_extract_json_field(raw_issued, "raw"))
+    if rstr != "" { return ct_extract_4digit_year(rstr) }
+    var lstr str = ct_unquote_json_str(ct_extract_json_field(raw_issued, "literal"))
+    if lstr != "" { return ct_extract_4digit_year(lstr) }
+    return ""
+}
+
+fn ct_parse_csl_file(rel str, raw_in str) CtParseOut {
+    var entries List<CtEntry> = []
+    var warnings List<CtParseWarn> = []
+    var src str = raw_in
+    if src.starts_with("\uFEFF") {
+        var bp = util.split_once(src, "\uFEFF")
+        if bp.len() == 2 { src = bp[1] }
+    }
+    var parsed_ok bool = true
+    try {
+        var _p = json.parse(src)
+        if !ct_validate_json_container(src, "[", "]") {
+            parsed_ok = false
+        }
+    } catch (e) {
+        parsed_ok = false
+    }
+    if !parsed_ok {
+        warnings.push(CtParseWarn { file: rel, line: 1, message: "CSL-JSON 文件格式损坏或根节点非数组，已安全跳过" })
+        return CtParseOut { entries: entries, warnings: warnings }
+    }
+    var objs = ct_split_json_objects_with_lines(src)
+    if objs.len() == 0 || objs[0] != "ok" {
+        warnings.push(CtParseWarn { file: rel, line: 1, message: "CSL-JSON 条目数组结构损坏，已安全跳过" })
+        return CtParseOut { entries: entries, warnings: warnings }
+    }
+    var i int = 1
+    while i < objs.len() {
+        var obj str = objs[i]
+        var ckey str = ct_unquote_json_str(ct_extract_json_field(obj, "id")).trim()
+        if !ct_is_valid_citekey(ckey) {
+            warnings.push(CtParseWarn { file: rel, line: i, message: "CSL-JSON 条目缺少合法 id 字段，已跳过" })
+            i = i + 1
+            continue
+        }
+        var etype str = ct_map_csl_type(ct_unquote_json_str(ct_extract_json_field(obj, "type")))
+        var title str = ct_collapse_ws(ct_unquote_json_str(ct_extract_json_field(obj, "title")))
+        if title == "" { title = ckey }
+        var authors List<str> = ct_parse_csl_authors(ct_extract_json_field(obj, "author"))
+        var author_disp str = ct_join_authors(authors)
+        var yr str = ct_parse_csl_issued_year(ct_extract_json_field(obj, "issued"))
+        var venue str = ct_collapse_ws(ct_unquote_json_str(ct_extract_json_field(obj, "container-title")))
+        var pub_name str = ct_collapse_ws(ct_unquote_json_str(ct_extract_json_field(obj, "publisher")))
+        if venue == "" { venue = pub_name }
+        var doi str = ct_unquote_json_str(ct_extract_json_field(obj, "DOI")).trim()
+        if doi == "" { doi = ct_unquote_json_str(ct_extract_json_field(obj, "doi")).trim() }
+        var url str = ct_unquote_json_str(ct_extract_json_field(obj, "URL")).trim()
+        if url == "" { url = ct_unquote_json_str(ct_extract_json_field(obj, "url")).trim() }
+        var vol str = ct_unquote_json_str(ct_extract_json_field(obj, "volume")).trim()
+        var num str = ct_unquote_json_str(ct_extract_json_field(obj, "issue")).trim()
+        var pgs str = ct_unquote_json_str(ct_extract_json_field(obj, "page")).trim()
+        var abst str = ct_collapse_ws(ct_unquote_json_str(ct_extract_json_field(obj, "abstract")))
+
+        if ct_find_entry_idx_ci(entries, ckey) < 0 {
+            var ec List<CtCiteHit> = []
+            entries.push(CtEntry {
+                citekey: ckey,
+                entry_type: etype,
+                title: title,
+                author: author_disp,
+                authors: authors,
+                year: yr,
+                venue: venue,
+                doi: doi,
+                url: url,
+                volume: vol,
+                number: num,
+                pages: pgs,
+                publisher: pub_name,
+                abstract_text: abst,
+                source_kind: "csl",
+                source_file: rel,
+                line: i,
+                note_path: "",
+                cited_by: ec
+            })
+        } else {
+            warnings.push(CtParseWarn { file: rel, line: i, message: "跳过重复 citekey: @" + ckey })
+        }
+        i = i + 1
+    }
+    return CtParseOut { entries: entries, warnings: warnings }
+}
+
+// ===== Lossless Frontmatter, Fence & Inline Backtick Scanner =====
+
+/// Splits raw document into [has_fm("0"|"1"), fm_body, fm_line_count_str, fm_byte_end_str, body].
+/// Handles UTF-8 BOM + CRLF/LF exact line & byte accounting.
+fn ct_split_doc(raw str) List<str> {
+    var out List<str> = []
+    var bom_bytes int = 0
+    var rest str = raw
+    if rest.starts_with("\uFEFF") {
+        bom_bytes = 3
+        rest = raw.sub(3, blen(raw))
+    }
+    var open_len int = 0
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        open_len = 5
+        after = rest.sub(5, blen(rest))
+    } else if rest.starts_with("---\n") {
+        open_len = 4
+        after = rest.sub(4, blen(rest))
+    } else {
+        out.push("0")
+        out.push("")
+        out.push("0")
+        out.push(bom_bytes.str())
+        out.push(rest)
+        return out
+    }
+    if after.starts_with("---\r\n") {
+        var b_end int = bom_bytes + open_len + 5
+        out.push("1")
+        out.push("")
+        out.push("2")
+        out.push(b_end.str())
+        out.push(after.sub(5, blen(after)))
+        return out
+    }
+    if after.starts_with("---\n") {
+        var b_end2 int = bom_bytes + open_len + 4
+        out.push("1")
+        out.push("")
+        out.push("2")
+        out.push(b_end2.str())
+        out.push(after.sub(4, blen(after)))
+        return out
+    }
+    if after == "---" || after == "---\r" {
+        var b_end3 int = blen(raw)
+        out.push("1")
+        out.push("")
+        out.push("2")
+        out.push(b_end3.str())
+        out.push("")
+        return out
+    }
+    var m1 = util.split_once(after, "\n---\n")
+    var m2 = util.split_once(after, "\n---\r\n")
+    var has1 bool = m1.len() == 2
+    var has2 bool = m2.len() == 2
+    if has1 && has2 {
+        var b1 str = m1[0]
+        var b2 str = m2[0]
+        if blen(b1) <= blen(b2) {
+            var fm1 str = b1 + "\n"
+            var lc1 int = 1 + ct_count_newlines(fm1) + 1
+            var be1 int = bom_bytes + open_len + blen(b1) + 5
+            out.push("1")
+            out.push(fm1)
+            out.push(lc1.str())
+            out.push(be1.str())
+            out.push(m1[1])
+            return out
+        } else {
+            var fm2 str = b2 + "\n"
+            var lc2 int = 1 + ct_count_newlines(fm2) + 1
+            var be2 int = bom_bytes + open_len + blen(b2) + 6
+            out.push("1")
+            out.push(fm2)
+            out.push(lc2.str())
+            out.push(be2.str())
+            out.push(m2[1])
+            return out
+        }
+    }
+    if has1 {
+        var fm3 str = m1[0] + "\n"
+        var lc3 int = 1 + ct_count_newlines(fm3) + 1
+        var be3 int = bom_bytes + open_len + blen(m1[0]) + 5
+        out.push("1")
+        out.push(fm3)
+        out.push(lc3.str())
+        out.push(be3.str())
+        out.push(m1[1])
+        return out
+    }
+    if has2 {
+        var fm4 str = m2[0] + "\n"
+        var lc4 int = 1 + ct_count_newlines(fm4) + 1
+        var be4 int = bom_bytes + open_len + blen(m2[0]) + 6
+        out.push("1")
+        out.push(fm4)
+        out.push(lc4.str())
+        out.push(be4.str())
+        out.push(m2[1])
+        return out
+    }
+    if after.ends_with("\n---") || after.ends_with("\n---\r") {
+        var lines = after.split("\n")
+        var fm_acc str = ""
+        var li int = 0
+        var last int = lines.len() - 1
+        while li < last {
+            fm_acc = fm_acc + lines[li] + "\n"
+            li = li + 1
+        }
+        var lc5 int = 1 + ct_count_newlines(fm_acc) + 1
+        out.push("1")
+        out.push(fm_acc)
+        out.push(lc5.str())
+        out.push(blen(raw).str())
+        out.push("")
+        return out
+    }
+    out.push("0")
+    out.push("")
+    out.push("0")
+    out.push(bom_bytes.str())
+    out.push(rest)
+    return out
+}
+
+fn ct_unquote_yaml(raw str) str {
+    var v str = raw.trim()
+    var n int = blen(v)
+    if n >= 2 {
+        if v.sub(0, 1) == "\"" && v.sub(n - 1, n) == "\"" {
+            var inner str = v.sub(1, n - 1)
+            inner = inner.replace("\\\"", "\"")
+            inner = inner.replace("\\\\", "\\")
+            return inner
+        }
+        if v.sub(0, 1) == "'" && v.sub(n - 1, n) == "'" {
+            var inner2 str = v.sub(1, n - 1)
+            inner2 = inner2.replace("''", "'")
+            return inner2
+        }
+    }
+    return v
+}
+
+fn ct_fm_scalar(fm str, key str) str {
+    if fm == "" { return "" }
+    var lines = fm.split("\n")
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if !nested && !line.starts_with("#") && line.starts_with(khead) {
+            var vp = util.split_once(line, ":")
+            if vp.len() == 2 {
+                return ct_unquote_yaml(vp[1])
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn ct_fm_list(fm str, key str) List<str> {
+    var out List<str> = []
+    if fm == "" { return out }
+    var lines = fm.split("\n")
+    var collecting bool = false
+    var done bool = false
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        if !done {
+            var raw str = lines[i]
+            var line str = raw.trim()
+            if collecting {
+                if line.starts_with("-") {
+                    var ip = util.split_once(line, "-")
+                    if ip.len() == 2 {
+                        var item str = ct_unquote_yaml(ip[1])
+                        if item != "" { out.push(item) }
+                    }
+                } else {
+                    collecting = false
+                    done = true
+                }
+            } else {
+                var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+                if !nested && !line.starts_with("#") && line.starts_with(khead) {
+                    var vp = util.split_once(line, khead)
+                    if vp.len() == 2 {
+                        var val str = vp[1].trim()
+                        if val == "" {
+                            collecting = true
+                        } else {
+                            if val.starts_with("[") && val.ends_with("]") {
+                                var inner str = val.sub(1, blen(val) - 1)
+                                var fparts = inner.split(",")
+                                var fi int = 0
+                                while fi < fparts.len() {
+                                    var fitem str = ct_unquote_yaml(fparts[fi])
+                                    if fitem != "" { out.push(fitem) }
+                                    fi = fi + 1
+                                }
+                            } else {
+                                var single str = ct_unquote_yaml(val)
+                                if single != "" { out.push(single) }
+                            }
+                            done = true
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn ct_fence_run(trimmed str, fch str) int {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < 3 { return 0 }
+    if fch == "`" {
+        var tail str = trimmed.sub(r, n)
+        if tail.contains("`") { return 0 }
+    }
+    return r
+}
+
+fn ct_is_fence_close(trimmed str, fch str, flen int) bool {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < flen { return false }
+    return trimmed.sub(r, n).trim() == ""
+}
+
+fn ct_skip_inline_backticks(line str, pos int) int {
+    var n int = blen(line)
+    var r int = 0
+    while pos + r < n && line.sub(pos + r, pos + r + 1) == "`" {
+        r = r + 1
+    }
+    if r <= 0 { return pos + 1 }
+    var j int = pos + r
+    while j < n {
+        if line.sub(j, j + 1) == "`" {
+            var cr int = 0
+            while j + cr < n && line.sub(j + cr, j + cr + 1) == "`" {
+                cr = cr + 1
+            }
+            if cr == r {
+                return j + cr
+            }
+            j = j + cr
+        } else {
+            var w int = cw(line, j)
+            if w <= 0 { w = 1 }
+            j = j + w
+        }
+    }
+    return pos + r
+}
+
+fn ct_first_h1(body str) str {
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+    var i int = 0
+    while i < lines.len() {
+        var ln str = lines[i].trim()
+        if !in_fence {
+            var fr1 int = ct_fence_run(ln, "`")
+            var fr2 int = ct_fence_run(ln, "~")
+            if fr1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = fr1
+            } else if fr2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = fr2
+            } else if ln.starts_with("# ") {
+                return ln.sub(2, blen(ln)).trim()
+            }
+        } else if ct_is_fence_close(ln, fence_ch, fence_len) {
+            in_fence = false
+            fence_ch = ""
+            fence_len = 0
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+/// Scans a single non-fenced document line for Pandoc/AutoDown citations `[@citekey]`
+/// and multi-citations `[@k1; @k2, p. 42]`, strictly outside single/multi-backtick inline code.
+/// Only matches `@key` immediately following `[` or `;` (+ optional whitespace), where `key`
+/// starts with ASCII alnum and contains `[A-Za-z0-9_.:-]+`. Never matches emails or `[a@b]`.
+fn ct_scan_line_citations(line str, doc_path str, doc_title str, line_no int, line_byte_off int) List<CtCiteHit> {
+    var hits List<CtCiteHit> = []
+    var n int = blen(line)
+    var i int = 0
+    var snip str = line.trim()
+    if snip.len() > 160 {
+        snip = snip.slice(0, 160) + "…"
+    }
+
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if ch == "`" {
+            i = ct_skip_inline_backticks(line, i)
+        } else if ch == "\\" && i + 1 < n {
+            var nw int = cw(line, i + 1)
+            if nw <= 0 { nw = 1 }
+            i = i + 1 + nw
+        } else if ch == "[" {
+            // Skip [[wikilinks]]
+            if i + 1 < n && line.sub(i + 1, i + 2) == "[" {
+                i = i + 2
+                continue
+            }
+            // Find matching ']' on this line (respecting inline backticks and nested '[' reset)
+            var j int = i + 1
+            var close_idx int = -1
+            var hit_nested_open bool = false
+            while j < n {
+                var jw int = cw(line, j)
+                if jw <= 0 { jw = 1 }
+                var jc str = line.sub(j, j + jw)
+                if jc == "`" {
+                    j = ct_skip_inline_backticks(line, j)
+                } else if jc == "\\" && j + 1 < n {
+                    var jnw int = cw(line, j + 1)
+                    if jnw <= 0 { jnw = 1 }
+                    j = j + 1 + jnw
+                } else if jc == "[" {
+                    hit_nested_open = true
+                    break
+                } else if jc == "]" {
+                    close_idx = j
+                    break
+                } else {
+                    j = j + jw
+                }
+            }
+            if hit_nested_open {
+                i = j
+                continue
+            }
+            if close_idx < 0 {
+                i = i + 1
+                continue
+            }
+            // Scan bracket interior [i+1 .. close_idx) segment-by-segment separated by ';'
+            var p int = i + 1
+            var at_seg_start bool = true
+            while p < close_idx {
+                if at_seg_start {
+                    while p < close_idx && ct_is_hspace_byte(line.sub(p, p + 1)) {
+                        p = p + 1
+                    }
+                    if p < close_idx && line.sub(p, p + 1) == "@" {
+                        var at_pos int = p
+                        var ks int = p + 1
+                        if ks < close_idx && ct_is_ascii_alnum_byte(line.sub(ks, ks + 1)) {
+                            var ke int = ks + 1
+                            while ke < close_idx && ct_is_citekey_char(line.sub(ke, ke + 1)) {
+                                ke = ke + 1
+                            }
+                            var ckey str = line.sub(ks, ke)
+                            // Strip trailing punctuation '.' or ':' if immediately before locator/sep
+                            while blen(ckey) > 1 && (ckey.ends_with(".") || ckey.ends_with(":")) {
+                                ckey = ckey.sub(0, blen(ckey) - 1)
+                            }
+                            if ct_is_valid_citekey(ckey) {
+                                hits.push(CtCiteHit {
+                                    citekey: ckey,
+                                    path: doc_path,
+                                    title: doc_title,
+                                    line: line_no,
+                                    byte_start: line_byte_off + at_pos,
+                                    snippet: snip
+                                })
+                            }
+                            p = ke
+                        } else {
+                            p = p + 1
+                        }
+                    }
+                    at_seg_start = false
+                }
+                // Advance to next ';' (skipping inline backticks)
+                while p < close_idx {
+                    var pw int = cw(line, p)
+                    if pw <= 0 { pw = 1 }
+                    var pc str = line.sub(p, p + pw)
+                    if pc == "`" {
+                        p = ct_skip_inline_backticks(line, p)
+                    } else if pc == ";" {
+                        p = p + 1
+                        at_seg_start = true
+                        break
+                    } else {
+                        p = p + pw
+                    }
+                }
+            }
+            i = close_idx + 1
+        } else {
+            i = i + w
+        }
+    }
+    return hits
+}
+
+// ===== Full Read-Only Workspace Citation Indexer =====
+
+fn ct_build_index() CtIndex {
+    var bib_paths List<str> = []
+    var csl_paths List<str> = []
+    var doc_paths List<str> = []
+
+    var ws str = wsys.root_dir()
+    var tj str = fs.tree(ws, 8)
+    var segs List<str> = tj.split("{\"id\":")
+    var si int = 1
+    while si < segs.len() {
+        var seg str = segs[si]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = ct_decode_tree_id(head[0])
+                var norm str = ct_validate_rel_segments(rel)
+                if norm != "" {
+                    var kind str = ct_file_kind_of(norm)
+                    if kind != "" && ct_verify_existing_file(norm) == "ok" {
+                        if kind == "bib" { bib_paths.push(norm) }
+                        else if kind == "csl" { csl_paths.push(norm) }
+                        else if kind == "doc" { doc_paths.push(norm) }
+                    }
+                }
+            }
+        }
+        si = si + 1
+    }
+
+    bib_paths = ct_sort_strings(bib_paths)
+    csl_paths = ct_sort_strings(csl_paths)
+    doc_paths = ct_sort_strings(doc_paths)
+
+    var entries List<CtEntry> = []
+    var bib_files List<CtBibFile> = []
+    var warnings List<CtParseWarn> = []
+    var all_hits List<CtCiteHit> = []
+
+    // 1. Parse all BibTeX files
+    var bi int = 0
+    while bi < bib_paths.len() {
+        var brel str = bib_paths[bi]
+        var bfull str = wsys.resolve_path(brel)
+        var bvr str = fs.versioned_read(bfull)
+        var benv List<str> = ct_split_env(bvr)
+        if benv[0] == "ok" {
+            bib_files.push(CtBibFile { path: brel, version: benv[1] })
+            var bp_out CtParseOut = ct_parse_bib_file(brel, benv[3])
+            var bpi int = 0
+            while bpi < bp_out.entries.len() {
+                var cand CtEntry = bp_out.entries[bpi]
+                if ct_find_entry_idx_ci(entries, cand.citekey) < 0 {
+                    entries.push(cand)
+                } else {
+                    warnings.push(CtParseWarn { file: brel, line: cand.line, message: "跳过重复 citekey: @" + cand.citekey })
+                }
+                bpi = bpi + 1
+            }
+            var bwi int = 0
+            while bwi < bp_out.warnings.len() {
+                warnings.push(bp_out.warnings[bwi])
+                bwi = bwi + 1
+            }
+        }
+        bi = bi + 1
+    }
+
+    // 2. Parse all CSL-JSON files
+    var ci int = 0
+    while ci < csl_paths.len() {
+        var crel str = csl_paths[ci]
+        var cfull str = wsys.resolve_path(crel)
+        var cvr str = fs.versioned_read(cfull)
+        var cenv List<str> = ct_split_env(cvr)
+        if cenv[0] == "ok" {
+            var cp_out CtParseOut = ct_parse_csl_file(crel, cenv[3])
+            var cpi int = 0
+            while cpi < cp_out.entries.len() {
+                var ccand CtEntry = cp_out.entries[cpi]
+                if ct_find_entry_idx_ci(entries, ccand.citekey) < 0 {
+                    entries.push(ccand)
+                } else {
+                    warnings.push(CtParseWarn { file: crel, line: ccand.line, message: "跳过重复 citekey: @" + ccand.citekey })
+                }
+                cpi = cpi + 1
+            }
+            var cwi int = 0
+            while cwi < cp_out.warnings.len() {
+                warnings.push(cp_out.warnings[cwi])
+                cwi = cwi + 1
+            }
+        }
+        ci = ci + 1
+    }
+
+    // 3. Scan all .md/.ad documents for literature note frontmatter AND body citations
+    var di int = 0
+    while di < doc_paths.len() {
+        var drel str = doc_paths[di]
+        var dfull str = wsys.resolve_path(drel)
+        var dvr str = fs.versioned_read(dfull)
+        var denv List<str> = ct_split_env(dvr)
+        if denv[0] == "ok" {
+            var raw str = denv[3]
+            var split List<str> = ct_split_doc(raw)
+            var has_fm bool = split[0] == "1"
+            var fm str = split[1]
+            var fm_lines int = util.parse_int(split[2])
+            var fm_byte_end int = util.parse_int(split[3])
+            var body str = split[4]
+
+            var doc_title str = ""
+            if has_fm {
+                doc_title = ct_fm_scalar(fm, "title").trim()
+            }
+            if doc_title == "" {
+                doc_title = ct_first_h1(body)
+            }
+            if doc_title == "" {
+                doc_title = ct_doc_stem(drel)
+            }
+
+            // 3a. Literature note metadata extraction (YAML Frontmatter `citekey:`)
+            if has_fm {
+                var fm_ck str = ct_fm_scalar(fm, "citekey").trim()
+                if fm_ck.starts_with("@") {
+                    fm_ck = fm_ck.sub(1, blen(fm_ck)).trim()
+                }
+                if ct_is_valid_citekey(fm_ck) {
+                    var fm_auth_list List<str> = ct_fm_list(fm, "authors")
+                    if fm_auth_list.len() == 0 {
+                        var fa_sc str = ct_fm_scalar(fm, "author")
+                        if fa_sc != "" {
+                            fm_auth_list = ct_split_authors(fa_sc)
+                        } else {
+                            fm_auth_list = ct_fm_list(fm, "author")
+                        }
+                    }
+                    fm_auth_list = ct_normalize_authors_list(fm_auth_list)
+                    var fm_auth_disp str = ct_join_authors(fm_auth_list)
+                    var fm_year str = ct_extract_4digit_year(ct_fm_scalar(fm, "year"))
+                    var fm_venue str = ct_fm_scalar(fm, "venue").trim()
+                    if fm_venue == "" { fm_venue = ct_fm_scalar(fm, "journal").trim() }
+                    if fm_venue == "" { fm_venue = ct_fm_scalar(fm, "booktitle").trim() }
+                    var fm_doi str = ct_fm_scalar(fm, "doi").trim()
+                    var fm_url str = ct_fm_scalar(fm, "url").trim()
+                    var fm_etype str = ct_ascii_lower(ct_fm_scalar(fm, "entry_type").trim())
+                    if fm_etype == "" { fm_etype = ct_ascii_lower(ct_fm_scalar(fm, "type").trim()) }
+                    if !ct_is_allowed_entry_type(fm_etype) { fm_etype = "misc" }
+
+                    var eidx int = ct_find_entry_idx_ci(entries, fm_ck)
+                    if eidx >= 0 {
+                        var existing CtEntry = entries[eidx]
+                        if existing.note_path == "" {
+                            existing.note_path = drel
+                        }
+                        if existing.title == "" || existing.title == existing.citekey {
+                            if doc_title != "" { existing.title = doc_title }
+                        }
+                        if existing.author == "" && fm_auth_disp != "" {
+                            existing.author = fm_auth_disp
+                            existing.authors = fm_auth_list
+                        }
+                        if existing.year == "" && fm_year != "" { existing.year = fm_year }
+                        if existing.venue == "" && fm_venue != "" { existing.venue = fm_venue }
+                        if existing.doi == "" && fm_doi != "" { existing.doi = fm_doi }
+                        if existing.url == "" && fm_url != "" { existing.url = fm_url }
+                        entries[eidx] = existing
+                    } else {
+                        var ec2 List<CtCiteHit> = []
+                        entries.push(CtEntry {
+                            citekey: fm_ck,
+                            entry_type: fm_etype,
+                            title: doc_title,
+                            author: fm_auth_disp,
+                            authors: fm_auth_list,
+                            year: fm_year,
+                            venue: fm_venue,
+                            doi: fm_doi,
+                            url: fm_url,
+                            volume: "",
+                            number: "",
+                            pages: "",
+                            publisher: "",
+                            abstract_text: "",
+                            source_kind: "note",
+                            source_file: drel,
+                            line: 1,
+                            note_path: drel,
+                            cited_by: ec2
+                        })
+                    }
+                }
+            }
+
+            // 3b. Scan body lines for [@citekey] and [@k1; @k2, p. 42]
+            var blines = body.split("\n")
+            var in_fence bool = false
+            var fence_ch str = ""
+            var fence_len int = 0
+            var cur_byte int = fm_byte_end
+            var li int = 0
+            while li < blines.len() {
+                var raw_line str = blines[li]
+                var raw_blen int = blen(raw_line)
+                var clean_len int = raw_blen
+                if clean_len > 0 && raw_line.sub(clean_len - 1, clean_len) == "\r" {
+                    clean_len = clean_len - 1
+                }
+                var line str = raw_line.sub(0, clean_len)
+                var trimmed str = line.trim()
+                var skip bool = false
+                if !in_fence {
+                    var fr1 int = ct_fence_run(trimmed, "`")
+                    var fr2 int = ct_fence_run(trimmed, "~")
+                    if fr1 >= 3 {
+                        in_fence = true
+                        fence_ch = "`"
+                        fence_len = fr1
+                        skip = true
+                    } else if fr2 >= 3 {
+                        in_fence = true
+                        fence_ch = "~"
+                        fence_len = fr2
+                        skip = true
+                    }
+                } else {
+                    skip = true
+                    if ct_is_fence_close(trimmed, fence_ch, fence_len) {
+                        in_fence = false
+                        fence_ch = ""
+                        fence_len = 0
+                    }
+                }
+                if !skip && line.contains("[") && line.contains("@") {
+                    var line_hits List<CtCiteHit> = ct_scan_line_citations(line, drel, doc_title, fm_lines + li + 1, cur_byte)
+                    var lhi int = 0
+                    while lhi < line_hits.len() {
+                        all_hits.push(line_hits[lhi])
+                        lhi = lhi + 1
+                    }
+                }
+                cur_byte = cur_byte + raw_blen + 1
+                li = li + 1
+            }
+        }
+        di = di + 1
+    }
+
+    // 4. Attach citation backlinks to entries and collect unresolved citations
+    var unresolved List<CtCiteHit> = []
+    var hi int = 0
+    while hi < all_hits.len() {
+        var hit CtCiteHit = all_hits[hi]
+        var idx int = ct_find_entry_idx_ci(entries, hit.citekey)
+        if idx >= 0 {
+            var ent CtEntry = entries[idx]
+            ent.cited_by.push(hit)
+            entries[idx] = ent
+        } else {
+            unresolved.push(hit)
+        }
+        hi = hi + 1
+    }
+
+    return CtIndex {
+        entries: entries,
+        unresolved: unresolved,
+        bib_files: bib_files,
+        parse_warnings: warnings
+    }
+}
+
+// ===== JSON Serialization for GET /api/citations_index =====
+
+fn ct_serialize_hit(h CtCiteHit) str {
+    var s str = "{"
+    s = s + "\"citekey\":" + ct_json_str(h.citekey)
+    s = s + ",\"path\":" + ct_json_str(h.path)
+    s = s + ",\"title\":" + ct_json_str(h.title)
+    s = s + ",\"line\":" + h.line.str()
+    s = s + ",\"byte_start\":" + h.byte_start.str()
+    s = s + ",\"snippet\":" + ct_json_str(h.snippet)
+    s = s + "}"
+    return s
+}
+
+fn ct_str_list_contains(items List<str>, val str) bool {
+    var i int = 0
+    while i < items.len() {
+        if items[i] == val { return true }
+        i = i + 1
+    }
+    return false
+}
+
+pub fn citations_index_impl() str {
+    var idx CtIndex = ct_build_index()
+
+    var cited_entries int = 0
+    var uncited_entries int = 0
+    var with_notes int = 0
+    var total_citations int = 0
+
+    var entries_json str = "["
+    var i int = 0
+    while i < idx.entries.len() {
+        var e CtEntry = idx.entries[i]
+        if i > 0 { entries_json = entries_json + "," }
+        var cc int = e.cited_by.len()
+        total_citations = total_citations + cc
+        if cc > 0 { cited_entries = cited_entries + 1 } else { uncited_entries = uncited_entries + 1 }
+        if e.note_path != "" { with_notes = with_notes + 1 }
+
+        var auth_json str = "["
+        var ai int = 0
+        while ai < e.authors.len() {
+            if ai > 0 { auth_json = auth_json + "," }
+            auth_json = auth_json + ct_json_str(e.authors[ai])
+            ai = ai + 1
+        }
+        auth_json = auth_json + "]"
+
+        var cb_json str = "["
+        var ci int = 0
+        while ci < e.cited_by.len() {
+            if ci > 0 { cb_json = cb_json + "," }
+            cb_json = cb_json + ct_serialize_hit(e.cited_by[ci])
+            ci = ci + 1
+        }
+        cb_json = cb_json + "]"
+
+        entries_json = entries_json + "{"
+        entries_json = entries_json + "\"citekey\":" + ct_json_str(e.citekey)
+        entries_json = entries_json + ",\"entry_type\":" + ct_json_str(e.entry_type)
+        entries_json = entries_json + ",\"title\":" + ct_json_str(e.title)
+        entries_json = entries_json + ",\"author\":" + ct_json_str(e.author)
+        entries_json = entries_json + ",\"authors\":" + auth_json
+        entries_json = entries_json + ",\"year\":" + ct_json_str(e.year)
+        entries_json = entries_json + ",\"venue\":" + ct_json_str(e.venue)
+        entries_json = entries_json + ",\"doi\":" + ct_json_str(e.doi)
+        entries_json = entries_json + ",\"url\":" + ct_json_str(e.url)
+        entries_json = entries_json + ",\"volume\":" + ct_json_str(e.volume)
+        entries_json = entries_json + ",\"number\":" + ct_json_str(e.number)
+        entries_json = entries_json + ",\"pages\":" + ct_json_str(e.pages)
+        entries_json = entries_json + ",\"publisher\":" + ct_json_str(e.publisher)
+        entries_json = entries_json + ",\"abstract\":" + ct_json_str(e.abstract_text)
+        entries_json = entries_json + ",\"source_kind\":" + ct_json_str(e.source_kind)
+        entries_json = entries_json + ",\"source_file\":" + ct_json_str(e.source_file)
+        entries_json = entries_json + ",\"line\":" + e.line.str()
+        entries_json = entries_json + ",\"note_path\":" + ct_json_str(e.note_path)
+        entries_json = entries_json + ",\"citation_count\":" + cc.str()
+        entries_json = entries_json + ",\"cited_by\":" + cb_json
+        entries_json = entries_json + "}"
+        i = i + 1
+    }
+    entries_json = entries_json + "]"
+
+    var unres_json str = "["
+    var unres_keys List<str> = []
+    var ui int = 0
+    while ui < idx.unresolved.len() {
+        var u CtCiteHit = idx.unresolved[ui]
+        if ui > 0 { unres_json = unres_json + "," }
+        unres_json = unres_json + ct_serialize_hit(u)
+        if !ct_str_list_contains(unres_keys, u.citekey) {
+            unres_keys.push(u.citekey)
+        }
+        ui = ui + 1
+    }
+    unres_json = unres_json + "]"
+
+    var uk_json str = "["
+    var uki int = 0
+    while uki < unres_keys.len() {
+        if uki > 0 { uk_json = uk_json + "," }
+        uk_json = uk_json + ct_json_str(unres_keys[uki])
+        uki = uki + 1
+    }
+    uk_json = uk_json + "]"
+
+    var bf_json str = "["
+    var bfi int = 0
+    while bfi < idx.bib_files.len() {
+        var bf CtBibFile = idx.bib_files[bfi]
+        if bfi > 0 { bf_json = bf_json + "," }
+        bf_json = bf_json + "{\"path\":" + ct_json_str(bf.path) + ",\"version\":" + ct_json_str(bf.version) + "}"
+        bfi = bfi + 1
+    }
+    bf_json = bf_json + "]"
+
+    var pw_json str = "["
+    var pwi int = 0
+    while pwi < idx.parse_warnings.len() {
+        var pw CtParseWarn = idx.parse_warnings[pwi]
+        if pwi > 0 { pw_json = pw_json + "," }
+        pw_json = pw_json + "{\"file\":" + ct_json_str(pw.file) + ",\"line\":" + pw.line.str() + ",\"message\":" + ct_json_str(pw.message) + "}"
+        pwi = pwi + 1
+    }
+    pw_json = pw_json + "]"
+
+    var out str = "{"
+    out = out + "\"ok\":true"
+    out = out + ",\"entries\":" + entries_json
+    out = out + ",\"unresolved\":" + unres_json
+    out = out + ",\"unresolved_keys\":" + uk_json
+    out = out + ",\"bib_files\":" + bf_json
+    out = out + ",\"parse_warnings\":" + pw_json
+    out = out + ",\"stats\":{"
+    out = out + "\"total_entries\":" + idx.entries.len().str()
+    out = out + ",\"cited_entries\":" + cited_entries.str()
+    out = out + ",\"uncited_entries\":" + uncited_entries.str()
+    out = out + ",\"with_notes\":" + with_notes.str()
+    out = out + ",\"total_citations\":" + total_citations.str()
+    out = out + ",\"unresolved_count\":" + idx.unresolved.len().str()
+    out = out + ",\"bib_file_count\":" + idx.bib_files.len().str()
+    out = out + ",\"warning_count\":" + idx.parse_warnings.len().str()
+    out = out + "}}"
+    return out
+}
+
+// ===== POST /api/citation_add_bib =====
+
+fn ct_venue_field_for_type(etype str) str {
+    if etype == "inproceedings" || etype == "incollection" { return "booktitle" }
+    if etype == "book" { return "publisher" }
+    if etype == "techreport" { return "institution" }
+    if etype == "phdthesis" || etype == "mastersthesis" { return "school" }
+    if etype == "article" { return "journal" }
+    return "howpublished"
+}
+
+fn ct_format_bib_block(ckey str, etype str, title str, author str, year str, venue str, doi str, url str, eol str) str {
+    var lines List<str> = []
+    lines.push("  title = {" + title + "}")
+    if author != "" { lines.push("  author = {" + author + "}") }
+    if year != "" { lines.push("  year = {" + year + "}") }
+    if venue != "" {
+        var vf str = ct_venue_field_for_type(etype)
+        lines.push("  " + vf + " = {" + venue + "}")
+    }
+    if doi != "" { lines.push("  doi = {" + doi + "}") }
+    if url != "" { lines.push("  url = {" + url + "}") }
+
+    var out str = "@" + etype + "{" + ckey + "," + eol
+    var i int = 0
+    while i < lines.len() {
+        out = out + lines[i]
+        if i + 1 < lines.len() {
+            out = out + ","
+        }
+        out = out + eol
+        i = i + 1
+    }
+    out = out + "}"
+    return out
+}
+
+pub fn citation_add_bib_impl(citekey_in str, entry_type_in str, title_in str, author_in str, year_in str, venue_in str, doi_in str, url_in str, bib_path_in str, expected_version_in str) str {
+    var ckey str = citekey_in.trim()
+    if ckey.starts_with("@") {
+        ckey = ckey.sub(1, blen(ckey)).trim()
+    }
+    if !ct_is_valid_citekey(ckey) {
+        return ct_err_json("invalid", "非法 citekey（须以字母或数字开头，仅允许 [A-Za-z0-9_.:-]，长度 1..96）")
+    }
+
+    var etype str = ct_ascii_lower(entry_type_in.trim())
+    if etype == "" { etype = "article" }
+    if !ct_is_allowed_entry_type(etype) {
+        return ct_err_json("invalid", "不支持的 BibTeX 条目类型：" + entry_type_in)
+    }
+
+    var title str = ct_sanitize_bib_field(title_in)
+    if title == "" {
+        return ct_err_json("invalid", "标题不能为空")
+    }
+    var author str = ct_sanitize_bib_field(author_in)
+    var year str = ct_sanitize_bib_field(year_in)
+    var venue str = ct_sanitize_bib_field(venue_in)
+    var doi str = ct_sanitize_bib_field(doi_in)
+    var url str = ct_sanitize_bib_field(url_in)
+
+    var raw_bp str = bib_path_in.trim()
+    if raw_bp == "" { raw_bp = "references.bib" }
+    var norm str = ct_validate_bib_path(raw_bp)
+    if norm == "" {
+        return ct_err_json("invalid", "非法目标 .bib 路径（须为工作区内相对非点目录 .bib 文件）")
+    }
+
+    var anc_state str = ct_verify_ancestors_for_write(norm)
+    if anc_state == "out-of-scope" || anc_state == "is-dir" {
+        return ct_err_json("out-of-scope", "目标 .bib 路径越界或包含符号链接，已安全拒绝")
+    }
+
+    // Reject workspace-wide duplicate citekey (zero writes)
+    var idx CtIndex = ct_build_index()
+    if ct_find_entry_idx_ci(idx.entries, ckey) >= 0 {
+        return ct_err_json("duplicate", "工作区已存在 citekey @" + ckey + "，已拒绝重复写入")
+    }
+
+    if anc_state == "missing" {
+        var ens str = ct_ensure_parent_dirs(norm)
+        if ens != "ok" {
+            return ct_err_json("out-of-scope", "无法安全校验目标目录")
+        }
+        var block str = ct_format_bib_block(ckey, etype, title, author, year, venue, doi, url, "\n")
+        var body str = block + "\n"
+        var wr str = write_source_versioned_impl(norm, "", body, "create")
+        var wenv List<str> = ct_split_env(wr)
+        if wenv[0] == "saved" {
+            return "{\"ok\":true,\"status\":\"created\",\"citekey\":" + ct_json_str(ckey) + ",\"bib_path\":" + ct_json_str(norm) + ",\"version\":" + ct_json_str(wenv[1]) + ",\"line\":1}"
+        }
+        if wenv[0] == "exists" {
+            return ct_err_json("conflict", "目标 .bib 文件已并发创建，请刷新后重试")
+        }
+        return ct_err_json("failed", "创建 BibTeX 文件失败：" + wenv[2])
+    }
+
+    // Target exists -> MUST have matching expected_version (PLAN-044 optimistic lock)
+    var exp_ver str = expected_version_in.trim()
+    if exp_ver == "" {
+        return ct_err_json("conflict", "已有 .bib 文件追加必须提供匹配的 expected_version")
+    }
+    var full str = wsys.resolve_path(norm)
+    var vr str = fs.versioned_read(full)
+    var env List<str> = ct_split_env(vr)
+    if env[0] != "ok" {
+        return ct_err_json("failed", "无法读取目标 .bib 文件或文件非 UTF-8")
+    }
+    var cur_ver str = env[1]
+    if cur_ver != exp_ver {
+        return "{\"ok\":false,\"status\":\"conflict\",\"current_version\":" + ct_json_str(cur_ver) + ",\"error\":" + ct_json_str("目标 .bib 文件版本已变化（expected_version 冲突），已安全中止写入") + "}"
+    }
+
+    var existing str = env[3]
+    var eol str = "\n"
+    if existing.contains("\r\n") {
+        eol = "\r\n"
+    }
+    var sep str = ""
+    if existing != "" {
+        if existing.ends_with("\n\n") || existing.ends_with("\r\n\r\n") {
+            sep = ""
+        } else if existing.ends_with("\n") {
+            sep = eol
+        } else {
+            sep = eol + eol
+        }
+    }
+    var prefix str = existing + sep
+    var new_line int = 1 + ct_count_newlines(prefix)
+    var block2 str = ct_format_bib_block(ckey, etype, title, author, year, venue, doi, url, eol)
+    var next_content str = prefix + block2 + eol
+
+    var wr2 str = write_source_versioned_impl(norm, exp_ver, next_content, "replace")
+    var wenv2 List<str> = ct_split_env(wr2)
+    if wenv2[0] == "saved" {
+        return "{\"ok\":true,\"status\":\"appended\",\"citekey\":" + ct_json_str(ckey) + ",\"bib_path\":" + ct_json_str(norm) + ",\"version\":" + ct_json_str(wenv2[1]) + ",\"line\":" + new_line.str() + "}"
+    }
+    if wenv2[0] == "conflict" {
+        return ct_err_json("conflict", "写入期间目标 .bib 文件版本冲突，已安全中止")
+    }
+    return ct_err_json("failed", "追加写入 BibTeX 文件失败：" + wenv2[2])
+}
+
+// ===== POST /api/citation_create_note =====
+
+fn ct_yaml_quote(s str) str {
+    var clean str = ""
+    var n int = s.len()
+    var i int = 0
+    while i < n {
+        var cp int = s.char_at(i).to_codepoint()
+        if cp == 9 || cp == 10 || cp == 13 {
+            clean = clean + " "
+        } else if cp >= 32 && cp != 127 {
+            clean = clean + s.slice(i, i + 1)
+        }
+        i = i + 1
+    }
+    var r str = clean.trim().replace("\\", "\\\\").replace("\"", "\\\"")
+    return "\"" + r + "\""
+}
+
+fn ct_safe_note_stem(ckey str) str {
+    var out str = ckey.replace(":", "-")
+    while out.starts_with(".") {
+        out = out.sub(1, blen(out))
+    }
+    if out == "" { out = "citation" }
+    return out
+}
+
+pub fn citation_create_note_impl(citekey_in str, folder_in str) str {
+    var ckey str = citekey_in.trim()
+    if ckey.starts_with("@") {
+        ckey = ckey.sub(1, blen(ckey)).trim()
+    }
+    if !ct_is_valid_citekey(ckey) {
+        return ct_err_json("invalid", "非法 citekey（须以字母或数字开头，仅允许 [A-Za-z0-9_.:-]）")
+    }
+
+    var folder str = ct_validate_folder_path(folder_in)
+    if folder == "" {
+        return ct_err_json("invalid", "非法文献笔记目录（禁止路径穿越、符号链接或隐藏点目录）")
+    }
+
+    var stem str = ct_safe_note_stem(ckey)
+    var norm str = folder + "/" + stem + ".ad"
+    if ct_validate_rel_segments(norm) == "" {
+        return ct_err_json("invalid", "非法文献笔记目标路径")
+    }
+
+    var anc_state str = ct_verify_ancestors_for_write(norm)
+    if anc_state == "out-of-scope" || anc_state == "is-dir" {
+        return ct_err_json("out-of-scope", "目标文献笔记路径越界或包含符号链接，已安全拒绝")
+    }
+    if anc_state == "exists" {
+        return "{\"ok\":false,\"status\":\"exists\",\"path\":" + ct_json_str(norm) + ",\"error\":" + ct_json_str("文献笔记已存在，已拒绝覆写") + "}"
+    }
+
+    // Look up metadata from workspace index (read-only)
+    var idx CtIndex = ct_build_index()
+    var want_ci str = ct_ascii_lower(ckey)
+    var title str = ckey
+    var author str = ""
+    var year str = ""
+    var venue str = ""
+    var doi str = ""
+    var url str = ""
+    var ei int = 0
+    while ei < idx.entries.len() {
+        var ent CtEntry = idx.entries[ei]
+        if ct_ascii_lower(ent.citekey) == want_ci {
+            if ent.title != "" { title = ent.title }
+            author = ent.author
+            year = ent.year
+            venue = ent.venue
+            doi = ent.doi
+            url = ent.url
+            ckey = ent.citekey
+            break
+        }
+        ei = ei + 1
+    }
+
+    var ens str = ct_ensure_parent_dirs(norm)
+    if ens != "ok" {
+        return ct_err_json("out-of-scope", "无法安全创建文献笔记目录")
+    }
+
+    var body str = "---\n"
+    body = body + "title: " + ct_yaml_quote(title) + "\n"
+    body = body + "citekey: " + ckey + "\n"
+    if author != "" { body = body + "author: " + ct_yaml_quote(author) + "\n" }
+    if year != "" { body = body + "year: " + ct_yaml_quote(year) + "\n" }
+    if venue != "" { body = body + "venue: " + ct_yaml_quote(venue) + "\n" }
+    if doi != "" { body = body + "doi: " + ct_yaml_quote(doi) + "\n" }
+    if url != "" { body = body + "url: " + ct_yaml_quote(url) + "\n" }
+    body = body + "tags:\n  - literature\n---\n\n"
+    body = body + "# " + title + "\n\n"
+    body = body + "> 引文键：`[@" + ckey + "]`\n\n"
+    body = body + "## 核心贡献\n\n- \n\n"
+    body = body + "## 方法与关键结论\n\n- \n\n"
+    body = body + "## 个人评注与关联笔记\n\n- \n"
+
+    var wr str = write_source_versioned_impl(norm, "", body, "create")
+    var wenv List<str> = ct_split_env(wr)
+    if wenv[0] == "saved" {
+        return "{\"ok\":true,\"status\":\"created\",\"citekey\":" + ct_json_str(ckey) + ",\"path\":" + ct_json_str(norm) + ",\"version\":" + ct_json_str(wenv[1]) + "}"
+    }
+    if wenv[0] == "exists" {
+        return "{\"ok\":false,\"status\":\"exists\",\"path\":" + ct_json_str(norm) + ",\"error\":" + ct_json_str("文献笔记已存在，已拒绝覆写") + "}"
+    }
+    return ct_err_json("failed", "创建文献笔记失败：" + wenv[2])
+}

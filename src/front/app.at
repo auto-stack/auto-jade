@@ -46,6 +46,7 @@ use pulse_panel: PulseOverlay
 use migrate_panel: MigrateOverlay
 use flashcards_panel: FlashcardsOverlay
 use snapshots_panel: SnapshotsOverlay
+use citations_panel: CitationsOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1062,6 +1063,8 @@ widget App {
         ActFlashcardsToggle, ActFlashcardsOpen, ActFlashcardsClose, ActFlashcardsOpenDoc(str),
         // PLAN-074：AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴。
         ActSnapshotsToggle, ActSnapshotsOpen, ActSnapshotsClose, ActSnapshotsRefreshWs, ActSnapshotsOpenDoc(str),
+        // PLAN-075：AutoCite 本地学术书目库与参考文献工作台。
+        ActCitationsToggle, ActCitationsOpen, ActCitationsClose, ActCitationsRefreshWs, ActCitationsOpenDoc(str),
     }
 
     model {
@@ -1441,6 +1444,7 @@ widget App {
         ribbon_migrate_cls => ribbon_btn_cls("jade-ribbon-migrate", .store.migrate_open)
         ribbon_flashcards_cls => ribbon_btn_cls("jade-ribbon-flashcards", .store.flashcards_open)
         ribbon_snapshots_cls => ribbon_btn_cls("jade-ribbon-snapshots", .store.snapshots_open)
+        ribbon_citations_cls => ribbon_btn_cls("jade-ribbon-citations", .store.citations_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -1562,6 +1566,8 @@ widget App {
                 checked_if: ".store.flashcards_open")
         action (id: "view.snapshots", handler: .ActSnapshotsToggle, title: "知识库安全快照 (AutoSnap)", icon: "camera", shortcut: "Ctrl+Shift+Y",
                 checked_if: ".store.snapshots_open")
+        action (id: "view.citations", handler: .ActCitationsToggle, title: "学术书目与引用 (AutoCite)", icon: "book-open", shortcut: "Ctrl+Shift+Q",
+                checked_if: ".store.citations_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -1706,6 +1712,7 @@ widget App {
                             menubar-checkbox-item (title: "写作热力图与知识仪表盘", icon: "flame", checked: .store.pulse_open, shortcut: "Ctrl+Shift+U") { onclick: .ActPulseToggle }
                             menubar-checkbox-item (title: "间隔重复闪卡复习", icon: "zap", checked: .store.flashcards_open, shortcut: "Ctrl+Shift+R") { onclick: .ActFlashcardsToggle }
                             menubar-checkbox-item (title: "知识库安全快照 (AutoSnap)", icon: "camera", checked: .store.snapshots_open, shortcut: "Ctrl+Shift+Y") { onclick: .ActSnapshotsToggle }
+                            menubar-checkbox-item (title: "学术书目与引用 (AutoCite)", icon: "book-open", checked: .store.citations_open, shortcut: "Ctrl+Shift+Q") { onclick: .ActCitationsToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -1873,6 +1880,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_snapshots_cls) {
                             icon (name: "camera", style: "h-4 w-4") {}
                             onclick: .ActSnapshotsToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_citations_cls) {
+                            icon (name: "book-open", style: "h-4 w-4") {}
+                            onclick: .ActCitationsToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -2921,6 +2932,8 @@ widget App {
                     FlashcardsOverlay {}
                     // —— PLAN-074 AutoSnap 知识库级内容寻址快照与可视化多文件 Diff 时间轴 ——
                     SnapshotsOverlay {}
+                    // —— PLAN-075 AutoCite 本地学术书目库与参考文献工作台 ——
+                    CitationsOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -8625,6 +8638,7 @@ widget App {
                 "file.migrate" -> { .ActMigrateOpen() }
                 "view.flashcards" -> { .ActFlashcardsOpen() }
                 "view.snapshots" -> { .ActSnapshotsOpen() }
+                "view.citations" -> { .ActCitationsOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9215,5 +9229,11 @@ widget App {
         .ActSnapshotsClose -> { store.SnapshotsClose() }
         .ActSnapshotsRefreshWs -> { .TreeRefresh(); .LinksRefreshOf(.store.active_path); .NamesRefresh() }
         .ActSnapshotsOpenDoc(path str) -> { if path != "" { store.SnapshotsClose(); .OpenLink(path) } }
+        // ---- PLAN-075: AutoCite 本地学术书目库与参考文献工作台 ----
+        .ActCitationsToggle -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.CitationsToggle() }
+        .ActCitationsOpen -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.CitationsOpen() }
+        .ActCitationsClose -> { store.CitationsClose() }
+        .ActCitationsRefreshWs -> { .TreeRefresh(); .LinksRefreshOf(.store.active_path); .NamesRefresh() }
+        .ActCitationsOpenDoc(path str) -> { if path != "" { store.CitationsClose(); .OpenLink(path) } }
     }
 }

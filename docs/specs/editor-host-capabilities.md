@@ -434,6 +434,19 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoSnap 时间轴工作台留待后续批次评估。
 
+### 1.30 AutoCite 本地学术书目库（BibTeX / CSL-JSON / 文献笔记）、`[@citekey]` 补全与参考文献引擎（PLAN-075 · SD-01）
+
+> 状态：**已实现（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{citations,api}.at`、`src/front/{citations_panel,editor_store,pkm_util,app}.at`、`scripts/{autocite-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/075/`（`075-v01-citations-backend`、`075-v02-autocite-workbench-vue`）。
+
+| 能力 | Vue 轨（`CitationsOverlay` / `autocite.ts`） | 后端契约（`src/back/citations.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| AutoCite 双模学术书目与引用工作台（`.jade-cite-overlay`） | 支持左侧 Ribbon 书目图标（`.jade-ribbon-citations`）、`Ctrl+Shift+Q`、视图菜单「学术书目与引用 (AutoCite)」与 `Ctrl+Shift+P`「打开学术书目与引用工作台 (AutoCite)」唤起；不卸载编辑器，顶栏提供模式切换（`全库书目 (N)` / `本文参考文献 (M)`）、三样式切换（`GB/T 7714` / `APA 7th` / `IEEE`）、`+ 新增 BibTeX` 抽屉与 `ESC` 关闭；开启即离焦 `.cm-content` 并聚焦 `.jade-cite-shell`，`Escape` 分层先收起新增抽屉再关闭面板并归还焦点 | `GET /api/citations_index` 纯只读联合扫描工作区规范非软链 UTF-8 `*.bib`、`*.csl.json`、`citekey:` YAML Frontmatter 文献笔记及全部 `.md`/`.ad` 正文引用，输出 `entries`（含 `cited_by` 路径/行号/字节偏移/摘要、`note_path`、`citation_count`）、`unresolved`、`bib_files`（含 PLAN-044 `version`）与 `parse_warnings` | 100% 零写盘；与全部浮层（含 `Snapshots`/`Flashcards`/`Migrate`/`Pulse`/`Slides`/`Mindmap`/`Tasks`/`HybridSearch`/`Health`/`Calendar`/`Canvas`/`Base`/`Graph`/`Publish`/`Templates`）双向互斥 |
+| 三大引文样式引擎、安全 BibTeX 追加与文献笔记排他创建 | 原生确定性格式化 **GB/T 7714-2015**、**APA 7th**、**IEEE** 三种标准引文，支持一键复制、`插入 [@citekey]` 单步 `Ctrl+Z` 撤销事务、点击反链直接跳至引用源行、内联 `+ 新增 BibTeX` 校验/查重/版本冲突反馈以及 `打开/创建文献笔记` | `POST /api/citation_add_bib` 校验 `citekey`/条目类型/非空标题/安全 `.bib` 路径，净化控制字符与未平衡花括号，全库查重，缺失走 PLAN-044 `create`（`O_EXCL`），已有强校验 `expected_version` 逐字节保真原子追加；`POST /api/citation_create_note` 排他新建 `<folder>/<safe_citekey>.ad`（默认 `literature/`）并预填 YAML Frontmatter 与阅读骨架 | 已有文献笔记零覆写（`status: "exists"`）；只读/预览模式下自动阻断编辑器插入并给出显式提示（零写盘） |
+| 本文参考文献实时内存引擎、源码 `[@` 补全与预览悬停书目卡片 | 「本文参考文献」模式直接解析活动编辑器内存缓冲 `active_body`（含未保存脏稿，零写盘），按首次出现序去重排版、琥珀色警示缺失引文、支持一键复制或单步 `Ctrl+Z` 插入 `## 参考文献` 至文末；源码模式输入 `[@` 复用 PLAN-060 补全桥（不干扰 `[[` 与 `#`），单步 `Ctrl+Z` 撤销；预览/阅读态悬停 `.jade-cite-token` 呈现只读书目浮卡（`#jade-autocite-hover-card`） | 与前端内存解析器保持同构语法边界：跳过 BOM+CRLF YAML Frontmatter、多长度围栏代码块（```` ``` ```` / `~~~`）与单/多反引号行内代码，仅匹配紧随 `[` 或 `;` 后可选空白的 `@key`（首字符 ASCII 字母或数字，字符集 `[A-Za-z0-9_.:-]+`） | 绝不误报邮箱 `user@host.com`、`[a@b]` 或 `[[@wikilink]]`；全量 `escapeHtml` 与 `http(s)://` 链接白名单杜绝 XSS |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoCite 工作台与自定义 CSL 样式表导入留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

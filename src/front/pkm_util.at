@@ -103,6 +103,7 @@ pub fn cmd_catalog() List {
         { id: "file.migrate", title: "知识资产迁移、静态站导出与孤儿附件清理 (AutoMigrate)", shortcut: "", keywords: "migrate automigrate notion obsidian import export static site html orphan assets trash 迁移 导入 导出 静态站 孤儿 附件 清理 回收站" },
         { id: "view.flashcards", title: "打开间隔重复闪卡复习 (AutoFlash)", shortcut: "Ctrl+Shift+R", keywords: "flashcards autoflash sm2 spaced repetition anki cloze deck review 闪卡 间隔重复 复习 挖空 记忆 卡组" },
         { id: "view.snapshots", title: "打开知识库安全快照与多文件 Diff 时间轴 (AutoSnap)", shortcut: "Ctrl+Shift+Y", keywords: "snapshots autosnap backup diff timeline restore sha256 快照 时光机 差异 对比 恢复 备份 历史" },
+        { id: "view.citations", title: "打开学术书目与引用工作台 (AutoCite)", shortcut: "Ctrl+Shift+Q", keywords: "cite citations autocite bibtex csl references bibliography 学术 书目 引用 参考文献 文献 论文" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
         { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },

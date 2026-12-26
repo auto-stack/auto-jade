@@ -6,7 +6,7 @@ author: [codex]
 created_at: 2026-12-26T14:48:00Z
 updated_at: 2026-12-26T14:48:00Z
 plan_revision: 1
-current_step: 1
+current_step: 4
 total_steps: 5
 depends_on: [PLAN-074]
 affects: [auto-jade]
@@ -63,11 +63,12 @@ touched_goals:
 - `075-v02-autocite-workbench-vue`：无头 Chromium 验证 `Ctrl+Shift+Q` / Ribbon / 命令面板打开与互斥、开启即离焦 `.cm-content`、全库书目搜索与 `已引用/未引用` 筛选、GB/T 7714 / APA / IEEE 实时切换渲染、点击 `插入 [@citekey]` 后单步 `Ctrl+Z` 完整撤销、新增 BibTeX 条目并即时刷新、创建文献笔记、切换「本文参考文献」模式实时读取未保存内存脏稿（零写盘）并检测缺失引用、反链精确跳行、XSS 恶意标题/作者严格转义、`Escape` 归还焦点及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/citations.at` + `src/back/api.at`（BibTeX/CSL-JSON/文献笔记联合解析、正文引文反链扫描、`.bib` 版本化无损追加与文献笔记排他新建）。
-- [ ] T-02（work · V-02/AC-02）实现 `src/front/citations_panel.at` + `scripts/autocite-client.ts`（双模学术工作台、GB/T 7714 / APA / IEEE 引擎、`[@` 补全与预览悬停卡、焦点隔离与互斥）。
-- [ ] T-03（work）补齐 `tests/default-editor/075/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 075` 连续 2 轮全绿及 `--plan 073`/`074` 零回归。
+- [x] T-01（work · V-01/AC-01）实现 `src/back/citations.at` + `src/back/api.at`（BibTeX/CSL-JSON/文献笔记联合解析、正文引文反链扫描、`.bib` 版本化无损追加与文献笔记排他新建）。
+- [x] T-02（work · V-02/AC-02）实现 `src/front/citations_panel.at` + `scripts/autocite-client.ts`（双模学术工作台、GB/T 7714 / APA / IEEE 引擎、`[@` 补全与预览悬停卡、焦点隔离与互斥）。
+- [x] T-03（work）补齐 `tests/default-editor/075/`、明暗双主题截图与 SD-01/SD-02，确认 `--plan 075` 连续 2 轮全绿及 `--plan 073`/`074` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-075-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-075`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-075 r1 · `outcome: pass` · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-075 r1 · T-01..T-03 全部交付：`src/back/citations.at` + `src/back/api.at`、`src/front/citations_panel.at` + `scripts/autocite-client.ts` + `src/front/{editor_store,pkm_util,app}.at` + `scripts/regen-vue.mjs`、`tests/default-editor/075/`、`docs/specs/editor-host-capabilities.md` §1.30、`docs/specs/editor-safety.md` §21 及明暗双主题视觉截图验收（`plan-artifacts/plan-075/v01-autocite-{dark,light}.png`）；`--plan 075` 连续 2 轮全绿（`075-v01` 69/69、`075-v02` 35/35，均 `wallMs <= 10000 ms`），`--plan 074` 与 `--plan 073` 零回归 · `next: review`。

@@ -1,0 +1,25 @@
+// citations_panel.at — PLAN-075 AutoCite Local Academic Bibliography & References Workbench
+// (.jade-cite-overlay -> .jade-cite-host).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape closes cleanly
+// and returns focus to .cm-content. Driven by scripts/autocite-client.ts.
+
+use editor_store: EditorStore
+
+widget CitationsOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.citations_open {
+            div (style: "jade-cite-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-cite-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.CitationsClose() }
+    }
+}

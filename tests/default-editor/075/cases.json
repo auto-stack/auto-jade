@@ -1,0 +1,31 @@
+{
+  "plan": "075",
+  "cases": [
+    {
+      "id": "075-v01-citations-backend",
+      "plan": "075",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: AutoCite backend (GET /api/citations_index pure read-only zero-write BibTeX/CSL-JSON/Frontmatter note parsing with nested braces, multi-line fields, unquoted years, comments, malformed file warning isolation, BOM+CRLF/fence/backtick/email-immune [@citekey] & multi-citation backlink scanning skipping dotdirs/symlinks/non-UTF-8; POST /api/citation_add_bib validation, brace sanitization, duplicate/traversal/symlink/stale-version rejection, O_EXCL create & verbatim-preserving expected_version append; POST /api/citation_create_note exclusive O_EXCL creation with zero overwrite)",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/075/v01-citations-backend.test.mjs"],
+      "expected_assertions": 69,
+      "result_file": "tests/default-editor/075/.results/075-v01-citations-backend.json"
+    },
+    {
+      "id": "075-v02-autocite-workbench-vue",
+      "plan": "075",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium E2E test for AutoCite academic bibliography & references workbench: Ctrl+Shift+Q / Ribbon (.jade-ribbon-citations) / Command Palette opening, focus & keystroke isolation, Library search & filter pills, GB/T 7714 / APA 7th / IEEE live formatting & copy, XSS & URL sanitization, inline + 新增 BibTeX with layered Escape, exclusive literature note creation, single-step Ctrl+Z insert [@citekey] & read-only guard, Source [@ autocomplete, Preview [@citekey] hover card, Active Doc in-memory dirty bibliography (zero writes) + unresolved warning pills + single-step Ctrl+Z bibliography section insert, backlink line jump, overlay mutual exclusion, Escape focus return to .cm-content, and genuine Dark + Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/075/v02-autocite-workbench-vue.test.mjs"],
+      "expected_assertions": 35,
+      "result_file": "tests/default-editor/075/.results/075-v02-autocite-workbench-vue.json"
+    }
+  ]
+}

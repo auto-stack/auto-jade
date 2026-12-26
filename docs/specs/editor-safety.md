@@ -497,6 +497,23 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - `mode: "overwrite"` 恢复磁盘既有文件时强制要求非空且匹配磁盘现值的 `expected_version`（缺失或过时返回 `{ ok: false, status: "conflict" }` 且零写盘），通过 `write_source_versioned_impl(..., "replace")` 先将覆写前版本两阶段暂存提交至 PLAN-055 本地版本历史后再原子替换，逐字节保真还原 UTF-8 BOM 与 CRLF；对已从工作区删除的文件则核验祖先目录非符号链接后排他新建。
    - 前端在检测到所选文件处于打开且未保存脏标签状态时强制禁用「安全恢复到当前文件」并展示显式告警，绝不静默覆盖内存未保存修改；对干净打开标签通过 `BaseSyncCleanTab` 无脏实时同步；焦点隔离、外部输入/模态守卫与全量 `escapeHtml` 杜绝按键泄漏与 XSS。
 
+## 21. AutoCite 书目解析隔离、`.bib` 无损版本追加、文献笔记排他创建与防 XSS 契约（PLAN-075 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/citations.at`、`scripts/autocite-client.ts`。验证：`tests/default-editor/075/`（`075-v01` 与 `075-v02`）。
+
+1. **纯只读联合索引与损坏隔离不变式**：
+   - `GET /api/citations_index` 严格只读（100% 零写盘）；工作区扫描仅纳入经 `fs.canonical` 核验的非符号链接常规 UTF-8 `*.bib`、`*.csl.json` 及 `.md`/`.ad` 文件，跳过隐藏点目录/点文件（`.hidden/`、`.git/`、`.auto-jade/`）、越界符号链接与非 UTF-8 字节流。
+   - 损坏或截断的 `.bib` / `.csl.json` 条目由解析器安全隔离并记录至 `parse_warnings[]`（含文件名、行号与诊断），绝不导致服务崩溃或丢弃同文件/其余文件中的合法书目条目。
+   - 正文引文扫描严格跳过 BOM+CRLF YAML Frontmatter、多长度围栏代码块（```` ``` ```` / `~~~`）与单/多反引号行内代码，且仅匹配紧随 `[` 或 `;` 后可选空白的 `@key`（`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$`），彻底杜绝邮箱 `user@host.com`、`[a@b]` 及 `[[@wikilink]]` 误判。
+2. **`.bib` 无损版本化追加与文献笔记排他创建**：
+   - `POST /api/citation_add_bib` 强校验 `citekey` 格式、`entry_type` 白名单、非空 `title` 与规范非软链工作区内 `.bib` 路径（拒绝 `..`、绝对路径、反斜杠、控制字符、点目录与符号链接）；自动净化字段值中的控制字符并平衡/转义未闭合花括号，防止破坏 `.bib` 语法结构；拒绝工作区全范围（含 `.bib`/`.csl.json`/文献笔记）重复 `citekey`（返回 `status: "duplicate"` 且零写盘）。
+   - 目标 `.bib` 不存在时通过 PLAN-044 `write_source_versioned_impl(..., "create")`（`O_EXCL`）排他新建；已存在时强制要求非空且匹配磁盘现值的 `expected_version`（缺失或过时返回 `status: "conflict"` 且零写盘），追加时 100% 逐字节保真保留既有文件全部字节（含 UTF-8 BOM、CRLF 与注释）。
+   - `POST /api/citation_create_note` 强校验 `citekey` 与规范非软链目录（默认 `literature`），严格走 PLAN-044 `create`（`O_EXCL`）排他创建 `<folder>/<safe_citekey>.ad`，目标已存在时返回 `status: "exists"` 且零覆写。
+3. **前端编辑安全、焦点隔离与防 XSS 契约**：
+   - 前端「本文参考文献」实时解析直接读取活动编辑器内存缓冲 `active_body`，零写盘；向源码编辑器插入 `[@citekey]` 与 `## 参考文献` 节统一走 CM6 单步隔离事务（`bridge.completeRange(..., true)`，一次 `Ctrl+Z` 完整撤销），在只读/预览态或无活动文档时自动拦截并提示（零写入）。
+   - 全部书目卡片、详情检查器、引文预览、反链摘要、解析告警与阅读态悬停浮卡严格经 `escapeHtml` 转义；外链 `url` / `doi` 仅允许安全 `http://` / `https://` 协议，彻底拦截 `javascript:` / `data:` / `vbscript:` 载荷；焦点隔离（开启即离焦 `.cm-editor` 并聚焦 `.jade-cite-shell`）与分层 `Escape` 守卫杜绝按键劫持。
+
+
 
 
 

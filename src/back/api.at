@@ -42,6 +42,7 @@ use pulse: vault_pulse_impl
 use migrate: migrate_preview_impl, migrate_import_impl, export_static_site_impl, orphan_assets_impl, orphan_assets_trash_impl
 use flashcards: flashcards_query_impl, flashcard_review_impl, flashcard_reset_impl
 use snapshots: snapshots_list_impl, snapshot_create_impl, snapshot_diff_impl, snapshot_restore_file_impl, snapshot_delete_impl
+use citations: citations_index_impl, citation_add_bib_impl, citation_create_note_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
@@ -1140,6 +1141,29 @@ pub fn snapshot_restore_file(snap_id str, path str, mode str, target_path str, e
 #[api(method = "POST", path = "/api/snapshot_delete")]
 pub fn snapshot_delete(snap_id str) str {
     return snapshot_delete_impl(snap_id)
+}
+
+// ---- AutoCite 本地学术书目库（BibTeX / CSL-JSON / 文献笔记）与参考文献引擎契约（PLAN-075；实现 src/back/citations.at） ----
+
+/// 纯只读联合索引工作区规范非软链 UTF-8 `*.bib`、`*.csl.json`、`citekey:` 文献笔记及全库 `.md`/`.ad` 正文 `[@citekey]` 反向引用，损坏书目隔离记 `parse_warnings`，100% 零写盘。
+/// GET /api/citations_index
+#[api(method = "GET", path = "/api/citations_index")]
+pub fn citations_index() str {
+    return citations_index_impl()
+}
+
+/// 安全追加 BibTeX 条目（校验 `citekey` 与类型白名单、净化控制字符与未平衡花括号、全库查重、缺失走 PLAN-044 `create` 排他新建、已有强校验 `expected_version` 逐字节保真原子追加）。
+/// POST /api/citation_add_bib
+#[api(method = "POST", path = "/api/citation_add_bib")]
+pub fn citation_add_bib(citekey str, entry_type str, title str, author str, year str, venue str, doi str, url str, bib_path str, expected_version str) str {
+    return citation_add_bib_impl(citekey, entry_type, title, author, year, venue, doi, url, bib_path, expected_version)
+}
+
+/// 排他新建 `<folder>/<safe_citekey>.ad` 文献笔记（校验 `citekey` 与规范非软链目录，走 PLAN-044 `create` 绝不覆写既有笔记，自动预填 YAML Frontmatter 与阅读骨架）。
+/// POST /api/citation_create_note
+#[api(method = "POST", path = "/api/citation_create_note")]
+pub fn citation_create_note(citekey str, folder str) str {
+    return citation_create_note_impl(citekey, folder)
 }
 
 // ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────
