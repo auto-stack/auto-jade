@@ -1,0 +1,44 @@
+// slides_mindmap_panel.at — PLAN-070 AutoSlides Immersive Presentation Mode (.jade-slides-overlay)
+// and Interactive Document Mindmap View (.jade-mindmap-overlay).
+//
+// Both mount as pure read-only overlays without unmounting the active editor so Escape closes
+// cleanly and returns focus to .cm-content with ZERO disk writes and ZERO document mutation.
+// Driven by scripts/slides-mindmap-client.ts + scripts/slides-mindmap-core.ts.
+
+use editor_store: EditorStore
+
+widget SlidesOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.slides_open {
+            div (style: "jade-slides-overlay fixed inset-0 z-50 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-slides-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.SlidesClose() }
+    }
+}
+
+widget MindmapOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.mindmap_open {
+            div (style: "jade-mindmap-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-mindmap-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.MindmapClose() }
+    }
+}

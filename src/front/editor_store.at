@@ -966,6 +966,11 @@ store EditorStore {
         // —— PLAN-069: AutoTasks 全局待办任务中心（1 字节无损原地勾选与今日快速收集） ——
         var tasks_open bool = false
         var tasks_refresh_seq int = 0
+        // —— PLAN-070: AutoSlides 沉浸式幻灯片演示与交互式文档思维导图 ——
+        var slides_open bool = false
+        var slides_refresh_seq int = 0
+        var mindmap_open bool = false
+        var mindmap_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1051,6 +1056,9 @@ store EditorStore {
         HybridSearchOpen, HybridSearchClose, HybridSearchToggle, HybridSearchBumpRefresh,
         // PLAN-069: AutoTasks Global Checklist Hub
         TasksOpen, TasksClose, TasksToggle, TasksBumpRefresh,
+        // PLAN-070: AutoSlides Immersive Presentation Mode & Interactive Mindmap View
+        SlidesOpen, SlidesClose, SlidesToggle, SlidesBumpRefresh,
+        MindmapOpen, MindmapClose, MindmapToggle, MindmapBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6539,6 +6547,8 @@ store EditorStore {
             .canvas_open = false
             .health_open = false
             .tasks_open = false
+            .slides_open = false
+            .mindmap_open = false
             .graph_open = true
             .graph_refresh_seq = .graph_refresh_seq + 1
         }
@@ -6621,6 +6631,8 @@ store EditorStore {
             .health_open = false
             .calendar_open = false
             .tasks_open = false
+            .slides_open = false
+            .mindmap_open = false
             .base_open = true
             .base_refresh_seq = .base_refresh_seq + 1
         }
@@ -6717,6 +6729,8 @@ store EditorStore {
             .health_open = false
             .calendar_open = false
             .tasks_open = false
+            .slides_open = false
+            .mindmap_open = false
             .canvas_open = true
             .canvas_refresh_seq = .canvas_refresh_seq + 1
         }
@@ -6749,6 +6763,8 @@ store EditorStore {
             .canvas_open = false
             .calendar_open = false
             .tasks_open = false
+            .slides_open = false
+            .mindmap_open = false
             .health_open = true
             .health_refresh_seq = .health_refresh_seq + 1
         }
@@ -6831,6 +6847,8 @@ store EditorStore {
             .canvas_open = false
             .health_open = false
             .calendar_open = false
+            .slides_open = false
+            .mindmap_open = false
             .tasks_open = true
             .tasks_refresh_seq = .tasks_refresh_seq + 1
         }
@@ -6852,6 +6870,71 @@ store EditorStore {
 
         .TasksBumpRefresh -> {
             .tasks_refresh_seq = .tasks_refresh_seq + 1
+        }
+
+        // ---- PLAN-070: AutoSlides Immersive Presentation Mode & Interactive Mindmap View ----
+
+        .SlidesOpen -> {
+            .graph_open = false
+            .base_open = false
+            .canvas_open = false
+            .health_open = false
+            .calendar_open = false
+            .tasks_open = false
+            .mindmap_open = false
+            .slides_open = true
+            .slides_refresh_seq = .slides_refresh_seq + 1
+        }
+
+        .SlidesClose -> {
+            if .slides_open {
+                .slides_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .SlidesToggle -> {
+            if .slides_open {
+                store.SlidesClose()
+            } else {
+                store.SlidesOpen()
+            }
+        }
+
+        .SlidesBumpRefresh -> {
+            .slides_refresh_seq = .slides_refresh_seq + 1
+        }
+
+        .MindmapOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = false
+            .canvas_open = false
+            .health_open = false
+            .calendar_open = false
+            .tasks_open = false
+            .slides_open = false
+            .mindmap_open = true
+            .mindmap_refresh_seq = .mindmap_refresh_seq + 1
+        }
+
+        .MindmapClose -> {
+            if .mindmap_open {
+                .mindmap_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .MindmapToggle -> {
+            if .mindmap_open {
+                store.MindmapClose()
+            } else {
+                store.MindmapOpen()
+            }
+        }
+
+        .MindmapBumpRefresh -> {
+            .mindmap_refresh_seq = .mindmap_refresh_seq + 1
         }
     }
 }

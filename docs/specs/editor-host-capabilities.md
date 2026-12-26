@@ -369,6 +369,18 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoTasks 全局待办工作台留待后续批次评估；重复周期任务（recurrence）与子任务折叠留待后续扩展。
 
+### 1.25 AutoSlides 沉浸式幻灯片演示模式与交互式文档思维导图视图（PLAN-070 · SD-01）
+
+> 状态：**已交付（Vue 轨纯客户端只读内存投影，T-01..T-03 完成）**。权威实现：`auto-jade` `scripts/{slides-mindmap-core.ts,slides-mindmap-client.ts,regen-vue.mjs}`、`src/front/{slides_mindmap_panel,outline_panel,editor_store,pkm_util,app}.at`。验证：`tests/default-editor/070/`（`070-v01-slides-mindmap-parser-unit`、`070-v02-slides-and-mindmap-vue`）。
+
+| 能力 | Vue 轨（`SlidesOverlay` / `MindmapOverlay` / `slides-mindmap.ts`） | 纯解析与布局引擎（`scripts/slides-mindmap-core.ts`） | 约束 |
+| --- | --- | --- | --- |
+| AutoSlides 全屏沉浸式演示（`.jade-slides-overlay`） | 支持 `Ctrl+Shift+M`、左侧 Ribbon 播放图标（`.jade-ribbon-slides`）、视图菜单「沉浸式幻灯片演示」与 `Ctrl+Shift+P`「开始幻灯片演示 (AutoSlides)」唤起；不卸载编辑器，直接读取 `EditorStore` 内存缓冲（含未保存脏改动，脏态显示翠绿 `● 实时同步未保存草稿` 徽章）；支持 `←`/`→`/`Space`/`PageUp`/`PageDown`/`Home`/`End` 翻页、`O` 缩略图网格总览（`.jade-slides-overview`）点击跳页、`N` 演讲备注抽屉（`.jade-slides-notes-drawer`）、`T` 独立切换演示明暗主题、实时计时器（`MM:SS`）与底边进度条；`Escape` 逐层关闭（先关总览，再关演示并归还焦点至 `.cm-content`） | `parseSlidesDocument` 严格剥离 BOM 与 YAML Frontmatter 并保留精确 1-based 行号；围栏感知追踪 ```` ``` ```` 与 `~~~~` 代码块（块内 `---`、`## `、`<!-- note: -->` 绝不误切）；存在独立 `---` 时按 `---` 分页，否则按 `## ` 二级标题自动分片（保留首节导语为第 1 页），空白文档生成洁净空态页；提取单行/多行 `<!-- note: ... -->` 为演讲备注；`renderSlideHtml` 先做严格 HTML 转义再渲染标题/列表/任务/引用/表格/代码块/双链胶囊 | 严格纯只读零写盘；绝不递增 `active_rev` 或改变 `active_dirty`；严格防 XSS（`<script>`/`<img onerror>`/`javascript:` 零执行） |
+| 交互式文档思维导图视图（`.jade-mindmap-overlay`） | 支持左侧 Ribbon 分支图标（`.jade-ribbon-mindmap`）、视图菜单「文档思维导图」、右栏大纲标题栏「思维导图」快捷钮（`.jade-outline-mindmap-btn`）与 `Ctrl+Shift+P`「打开文档思维导图 (Mindmap)」唤起；点阵网格画布上呈现平滑三次贝塞尔连线与按一级分支着色的节点胶囊，支持滚轮缩放（`0.3x..2.2x`）、拖拽平移、右下角缩放复位条（`- 100% + 适应居中`）、节点折叠/展开按钮（`.jade-mm-collapse-btn`，折叠后显示 `+K` 计数徽章）与悬停提示（`点击跳转第 L 行 ↗`）；点击任意节点关闭导图并精准定位脉冲至源码精确第 L 行；`Escape` 关闭并归还焦点至 `.cm-content` | `parseMindmapTree` 围栏感知解析 H1–H6 标题树（兼容跳级标题）并将一级列表项（`-`/`*`/`+`/`1.`）挂接为所属标题的叶子节点，每节点携带精确 1-based 源码行号；`layoutMindmapTree` 执行确定性横向层次树布局，支持 `collapsedIds` 子树折叠与隐藏节点计数，保证所有坐标与边界严格有限（零 `NaN`） | 严格纯只读零写盘；点击跳源零改写文档内容与 `dirty` 状态；所有节点文本经 HTML 转义杜绝 XSS |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在纯客户端零写盘架构与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的幻灯片演示与思维导图浮层、以及导图节点反向重排 Markdown 源码留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

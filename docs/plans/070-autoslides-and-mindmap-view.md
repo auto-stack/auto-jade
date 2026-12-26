@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-070
-status: drafting
+status: execution_done
 feature_name: AutoSlides 沉浸式演示模式与交互式文档思维导图视图（Mindmap View）
 author: [codex]
 created_at: 2026-12-26T10:45:00Z
-updated_at: 2026-12-26T10:45:00Z
+updated_at: 2026-12-26T12:05:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-069]
 affects: [auto-jade]
@@ -54,11 +54,12 @@ touched_goals:
 - `070-v02-slides-and-mindmap-vue`：无头 Chromium 验证 `Ctrl+Shift+M` / 命令面板打开 AutoSlides 演示（实时反映未保存脏改动）、键盘翻页/`O` 缩略图跳页/`N` 演讲备注显示/暗亮切换；验证打开 Mindmap 思维导图、折叠/展开分支、缩放复位、点击节点关闭导图并精准定位到源码目标行（零写盘零改修订）、`Escape` 归还焦点及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现纯客户端 AutoSlides 分页/演讲备注引擎与全屏演示 UI（含缩略图总览、计时器、键盘导航与暗亮切换）。
-- [ ] T-02（work · V-02/AC-02）实现 Mindmap 树状布局引擎与交互式思维导图视图（缩放平移、折叠展开与点击跳源精确行定位）。
-- [ ] T-03（work）补齐 `tests/default-editor/070/`、明暗截图与 SD-01，确认 `--plan 070` 与 `--plan 068`/`069` 零回归。
+- [x] T-01（work · V-01/AC-01）实现纯客户端 AutoSlides 分页/演讲备注引擎与全屏演示 UI（含缩略图总览、计时器、键盘导航与暗亮切换）。
+- [x] T-02（work · V-02/AC-02）实现 Mindmap 树状布局引擎与交互式思维导图视图（缩放平移、折叠展开与点击跳源精确行定位）。
+- [x] T-03（work）补齐 `tests/default-editor/070/`、明暗截图与 SD-01，确认 `--plan 070` 与 `--plan 068`/`069` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-070-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-070`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-070 r1 · `outcome: pass` · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-070 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-070/auto-jade` (`plan-070-dev`, base `2f80e8d`) · 完成 T-01..T-03：`scripts/slides-mindmap-core.ts`、`scripts/slides-mindmap-client.ts`、`src/front/slides_mindmap_panel.at`、`src/front/{outline_panel,editor_store,pkm_util,app}.at`（`app.at` 9526 行 < 9700）、`scripts/regen-vue.mjs`、SD-01（`docs/specs/editor-host-capabilities.md` §1.25）及 `tests/default-editor/070/`。验证：`AUTO_JADE_070_PORT=9707 AUTO_JADE_070_FRONT_PORT=7081 node scripts/editor-check.mjs --plan 070` 2/2 PASS（`070-v01-slides-mindmap-parser-unit` 48/48 in 4 ms、`070-v02-slides-and-mindmap-vue` 41/41 in 4145 ms）；`--plan 069` 2/2 PASS（64/64 in 360 ms、32/32 in 3904 ms）；`--plan 068` 2/2 PASS（50/50 in 196 ms、27/27 in 4174 ms）；明暗双主题 4 张截图已于 `/home/zpm/autostack/plan-artifacts/plan-070/` 逐张目视核验（修复 Mindmap 顶栏脏标翠绿圆点配色后复验通过）· `next: review`（T-04/T-05 待执行）。

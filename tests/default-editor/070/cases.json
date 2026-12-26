@@ -1,0 +1,31 @@
+{
+  "plan": "070",
+  "cases": [
+    {
+      "id": "070-v01-slides-mindmap-parser-unit",
+      "plan": "070",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: Pure Node unit test for parseSlidesDocument (--- splitting, ## auto-splitting, BOM+CRLF frontmatter stripping, ``` and ~~~ fence protection of ---/##/notes, single & multi-line speaker notes, empty doc fallback, XSS-safe renderSlideHtml) and parseMindmapTree + layoutMindmapTree (exact 1-based line numbers after BOM+FM, skipped heading levels, list leaf items, collapse/expand hidden counts, finite layout coordinates)",
+      "track": "unit (pure Node.js)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/070/v01-slides-mindmap-parser-unit.test.mjs"],
+      "expected_assertions": 40,
+      "result_file": "tests/default-editor/070/.results/070-v01-slides-mindmap-parser-unit.json"
+    },
+    {
+      "id": "070-v02-slides-and-mindmap-vue",
+      "plan": "070",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium E2E test for AutoSlides (Ctrl+Shift+M, live unsaved dirty buffer + emerald pill, keyboard nav, O overview jump, N speaker notes, T independent theme toggle, layered Escape -> .cm-content focus) and Mindmap (Ctrl+Shift+P & Ribbon opening, SVG Bezier edges & branch colors, collapse +K badge, zoom/fit, click node at exact line 28 jump with Ln 28, ZERO disk writes & ZERO dirty/content mutation, XSS escaping, Dark/Light screenshots)",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/070/v02-slides-and-mindmap-vue.test.mjs"],
+      "expected_assertions": 36,
+      "result_file": "tests/default-editor/070/.results/070-v02-slides-and-mindmap-vue.json"
+    }
+  ]
+}

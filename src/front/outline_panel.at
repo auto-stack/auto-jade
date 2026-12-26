@@ -9,21 +9,28 @@ use editor_store: EditorStore
 style outline_title = "text-[11px] font-bold tracking-wider text-muted-foreground"
 
 widget OutlinePanel {
-    msg { Toggle }
+    msg { Toggle, OpenMindmap }
 
     view {
-        row (style: "h-8 items-center justify-between bg-muted/30 shrink-0 gap-2 px-3 border-b border-border w-full") {
+        row (style: "h-8 items-center justify-between bg-muted/30 shrink-0 gap-1.5 px-3 border-b border-border w-full") {
             text "OUTLINE" {
                 style: outline_title
             }
-            button (text: "← 收起", variant: "text") {
-                onclick: .Toggle
-                style: "text-[11px] h-6 px-2 text-muted-foreground rounded border border-border/60"
+            row (style: "items-center gap-1 shrink-0") {
+                button (text: "思维导图", variant: "text") {
+                    onclick: .OpenMindmap
+                    style: "jade-outline-mindmap-btn text-[11px] h-6 px-2 text-primary rounded border border-primary/40 hover:bg-primary/10"
+                }
+                button (text: "← 收起", variant: "text") {
+                    onclick: .Toggle
+                    style: "text-[11px] h-6 px-2 text-muted-foreground rounded border border-border/60"
+                }
             }
         }
     }
 
     on {
         .Toggle -> { store.OutlineToggle() }
+        .OpenMindmap -> { store.MindmapOpen() }
     }
 }

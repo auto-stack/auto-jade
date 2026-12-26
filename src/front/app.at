@@ -41,6 +41,7 @@ use canvas_panel: CanvasOverlay
 use health_calendar_panel: HealthOverlay, CalendarPopover, UnlinkedMentionsHost
 use hybrid_search_panel: HybridSearchModal
 use tasks_panel: TasksOverlay
+use slides_mindmap_panel: SlidesOverlay, MindmapOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1443,6 +1444,9 @@ widget App {
         ActHybridSearchToggle, ActHybridSearchOpen, ActHybridSearchClose, ActHybridSearchOpenDoc(str),
         // PLAN-069：AutoTasks 全局待办任务中心（1 字节无损原地勾选与今日快速收集）。
         ActTasksToggle, ActTasksOpen, ActTasksClose, ActTasksOpenDoc(str),
+        // PLAN-070：AutoSlides 沉浸式幻灯片演示与交互式文档思维导图。
+        ActSlidesToggle, ActSlidesOpen, ActSlidesClose,
+        ActMindmapToggle, ActMindmapOpen, ActMindmapClose,
     }
 
     model {
@@ -1816,6 +1820,8 @@ widget App {
         ribbon_health_cls => ribbon_btn_cls("jade-ribbon-health", .store.health_open)
         ribbon_hybrid_cls => ribbon_btn_cls("jade-ribbon-hybrid-search", .store.hybrid_open)
         ribbon_tasks_cls => ribbon_btn_cls("jade-ribbon-tasks", .store.tasks_open)
+        ribbon_slides_cls => ribbon_btn_cls("jade-ribbon-slides", .store.slides_open)
+        ribbon_mindmap_cls => ribbon_btn_cls("jade-ribbon-mindmap", .store.mindmap_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -1868,7 +1874,7 @@ widget App {
         action (id: "file.meta", handler: .ActMeta, title: "页面属性…", icon: "sliders-horizontal", shortcut: "Ctrl+I")
         // 移动到目录（PLAN-012；不挂 enabled——D-24③ vm 轨 menubar
         // enabled 冻结缺口，handler 守卫 ft_sel 兜底语义权威）。
-        action (id: "file.move", handler: .ActMove, title: "移动到目录…", shortcut: "Ctrl+Shift+M")
+        action (id: "file.move", handler: .ActMove, title: "移动到目录…")
         action (id: "file.delete", handler: .ActDelete, title: "删除…", shortcut: "Delete",
                 enabled_if: ".ft_sel != \"\"")
         // 回收站（PLAN-016 T-02；G2 入口——Ctrl+Shift+T 新键位唯一增量
@@ -1926,6 +1932,10 @@ widget App {
                 checked_if: ".store.hybrid_open")
         action (id: "view.tasks", handler: .ActTasksToggle, title: "AutoTasks 全局待办", icon: "check-square", shortcut: "Ctrl+Shift+L",
                 checked_if: ".store.tasks_open")
+        action (id: "view.slides", handler: .ActSlidesToggle, title: "沉浸式幻灯片演示", icon: "play", shortcut: "Ctrl+Shift+M",
+                checked_if: ".store.slides_open")
+        action (id: "view.mindmap", handler: .ActMindmapToggle, title: "文档思维导图", icon: "git-branch",
+                checked_if: ".store.mindmap_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -2023,7 +2033,7 @@ widget App {
                             menubar-item (title: "导出副本", icon: "download", enabled: .store.tab_count > 0) { onclick: .ActExportCopy }
                             menubar-item (title: "出版级导出…", icon: "book-open", enabled: .store.tab_count > 0) { onclick: .ActPublishExport }
                             menubar-item (title: "重命名…", shortcut: "F2") { onclick: .RenameOpen }
-                            menubar-item (title: "移动到目录…", shortcut: "Ctrl+Shift+M") { onclick: .ActMove }
+                            menubar-item (title: "移动到目录…") { onclick: .ActMove }
                             menubar-item (title: "页面属性…", icon: "sliders-horizontal", shortcut: "Ctrl+I") { onclick: .ActMeta }
                             menubar-item (title: "删除…", shortcut: "Delete") { onclick: .ActDelete }
                             menubar-item (title: "回收站", icon: "trash-2", shortcut: "Ctrl+Shift+T") { onclick: .ActTrash }
@@ -2064,6 +2074,8 @@ widget App {
                             menubar-checkbox-item (title: "知识库健康巡检", icon: "shield-check", checked: .store.health_open) { onclick: .ActHealthToggle }
                             menubar-checkbox-item (title: "高级检索与批量替换", icon: "replace", checked: .store.hybrid_open, shortcut: "Ctrl+Shift+H") { onclick: .ActHybridSearchToggle }
                             menubar-checkbox-item (title: "AutoTasks 全局待办", icon: "check-square", checked: .store.tasks_open, shortcut: "Ctrl+Shift+L") { onclick: .ActTasksToggle }
+                            menubar-checkbox-item (title: "沉浸式幻灯片演示", icon: "play", checked: .store.slides_open, shortcut: "Ctrl+Shift+M") { onclick: .ActSlidesToggle }
+                            menubar-checkbox-item (title: "文档思维导图", icon: "git-branch", checked: .store.mindmap_open) { onclick: .ActMindmapToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2207,6 +2219,14 @@ widget App {
                         button (variant: "ghost", class: .ribbon_tasks_cls) {
                             icon (name: "check-square", style: "h-4 w-4") {}
                             onclick: .ActTasksToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_slides_cls) {
+                            icon (name: "play", style: "h-4 w-4") {}
+                            onclick: .ActSlidesToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_mindmap_cls) {
+                            icon (name: "git-branch", style: "h-4 w-4") {}
+                            onclick: .ActMindmapToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -3244,6 +3264,9 @@ widget App {
                     HybridSearchModal {}
                     // —— PLAN-069 AutoTasks 全局待办任务中心（Ctrl+Shift+L / Ribbon / 命令面板；不卸载编辑器，Escape 归还焦点）——
                     TasksOverlay {}
+                    // —— PLAN-070 AutoSlides 沉浸式演示与交互式文档思维导图（零写盘实时内存投影）——
+                    SlidesOverlay {}
+                    MindmapOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -8942,6 +8965,8 @@ widget App {
                 "view.health" -> { .ActHealthOpen() }
                 "view.hybrid-search" -> { .ActHybridSearchOpen() }
                 "view.tasks" -> { .ActTasksOpen() }
+                "view.slides" -> { .ActSlidesOpen() }
+                "view.mindmap" -> { .ActMindmapOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9477,5 +9502,25 @@ widget App {
                 .OpenLink(path)
             }
         }
+
+        // ---- PLAN-070: AutoSlides 沉浸式幻灯片演示与交互式文档思维导图 ----
+        .ActSlidesToggle -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.SlidesToggle()
+        }
+        .ActSlidesOpen -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.SlidesOpen()
+        }
+        .ActSlidesClose -> { store.SlidesClose() }
+        .ActMindmapToggle -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.MindmapToggle()
+        }
+        .ActMindmapOpen -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.MindmapOpen()
+        }
+        .ActMindmapClose -> { store.MindmapClose() }
     }
 }
