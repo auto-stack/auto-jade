@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-068
-status: reviewed
+status: done
 feature_name: 混合相关性检索引擎（BM25 + 结构化算子）与跨文件预览式安全批量替换
 author: [codex]
 created_at: 2026-12-26T10:45:00Z
 updated_at: 2026-12-26T11:25:00Z
 plan_revision: 1
-current_step: 4
+current_step: 5
 total_steps: 5
 depends_on: [PLAN-067]
 affects: [auto-jade]
@@ -43,7 +43,7 @@ touched_goals:
 
 ### 界面设计图
 
-![PLAN-068 混合相关性检索引擎与跨文件安全批量替换设计图](attachments/designs/068-hybrid-search-and-safe-replace.jpg)
+![PLAN-068 混合相关性检索引擎与跨文件安全批量替换设计图](../attachments/designs/068-hybrid-search-and-safe-replace.jpg)
 
 ### 核心规格
 - **查询语法与 BM25 排序**：支持自由词、`"精确短语"`、`-排除词`、`path:<prefix>`、`tag:<name>`、`status:<val>`、`priority:<val>`、`ext:ad|md`、`has:tasks`、`has:links`；CJK 按单字+双字 bigram、ASCII 按小写词元切分，BM25（`k1=1.2, b=0.75`）融合标题/H1/标签加权；全过程纯只读零写盘。
@@ -67,7 +67,7 @@ touched_goals:
 - [x] T-02（work · V-02/AC-02）实现 `src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts`（混合检索 + 跨文件预览式安全批量替换工作台）。
 - [x] T-03（work）补齐 `tests/default-editor/068/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 068`、`--plan 067` 及 `058` 知识提供方后端零回归。
 - [x] T-04（review）独立终审并出具 `docs/reviews/PLAN-068-review.md`。
-- [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-068`。
+- [x] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-068`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-068 r1 · `outcome: pass` · `next: work`。
@@ -75,7 +75,7 @@ touched_goals:
   - 验证证据：`AUTO_JADE_068_PORT=9687 AUTO_JADE_068_FRONT_PORT=6881 node scripts/editor-check.mjs --plan 068` **2/2 PASS**（`068-v01-hybrid-search-and-replace-backend`: 50/50 assertions, 215 ms；`068-v02-hybrid-search-replace-vue`: 27/27 assertions, 4029 ms）；`node scripts/editor-check.mjs --plan 067` **2/2 PASS**（`067-v01`: 68/68, 205 ms；`067-v02`: 28/28, 4602 ms）；AutoLookup 知识提供方后端 `058` 验证：`v01-auth` 66/66 (577 ms)、`v02-content` 61/61 (862 ms)、`v04-invalidation` 51/51 (606 ms) 及 `v01/v02/v03` Vue 3 案与 `v04-native-unit` 全部通过（`v03-limits-compat` 31/33，其余 2 项系基线 `258dd5c` 中旧 `wsys.at` `/api/search_wiki` 写 PLAN-051 `.auto-jade/index-cache/v1/walk_count.txt` 引起，与 PLAN-068 无关）。
   - 视觉截图验收：已逐张目视检查 `/home/zpm/autostack/plan-artifacts/plan-068/v01-hybrid-replace-dark.png` 与 `/home/zpm/autostack/plan-artifacts/plan-068/v01-hybrid-replace-light.png`，明暗双主题对比度、脏标签琥珀守卫、红删绿增 Diff 与 XSS 转义均清晰无瑕疵。
   - 待办门禁：T-04 独立终审、T-05 合入归档。`next: review`。
-- 2026-12-26 · `stage: review` · PLAN-068 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: a37a7d7` · 正式评审报告见 [PLAN-068-review.md](../reviews/PLAN-068-review.md)。
+- 2026-12-26 · `stage: review` · PLAN-068 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: a37a7d7` · 正式评审报告见 [PLAN-068-review.md](../../reviews/PLAN-068-review.md)。
   - 阻断发现 `F-01`（影响 T-02 / T-03 / AC-02）：`scripts/hybrid-search-client.ts` 在 `searchLoading` / `planLoading` 期间仍渲染上一轮过期结果 DOM（且 `planLoading` 期间未禁用 `.jade-hs-commit-btn`），叠加 `068-v02` 等待选择器未绑定当前查询，导致连续 4 次实测 `--plan 068` 中 `068-v02` 有 2/4 次失败（`Smart Search hit reports exact 1-based line 14: actual=2`）。其余后端（`068-v01` 50/50 4/4 PASS、32/32 对抗探针）、前端 9/9 对抗探针、`--plan 067`（2/2 PASS）、视觉双主题截图与 SD-01/SD-02/SD-03 均通过。
   - `next: work`（定向修复 `F-01`、重生成 Vue、连续 3 轮复跑 `--plan 068` 全绿后交回独立复审）。
 - 2026-12-26 · `stage: work`（Round 2 · `F-01` 定向修复）· PLAN-068 r1 · `outcome: execution_done` · 修复 `scripts/hybrid-search-client.ts`（`searchLoading`/`planLoading` 期间屏蔽过期卡片并渲染加载占位、为 `.jade-hs-results` 与 `.jade-hs-plan-files` 绑定 `data-query`/`data-find`、在 `planLoading` 期间禁用 `.jade-hs-commit-btn` 并增设单调 `planSeq` 守卫与 `commitReplace()` 护栏）及 `tests/default-editor/068/v02-hybrid-search-replace-vue.test.mjs`（等待选择器绑定当前查询/查找串）；重跑 `node scripts/regen-vue.mjs` 后连续 3 轮执行 `AUTO_JADE_068_PORT=9687 AUTO_JADE_068_FRONT_PORT=6881 node scripts/editor-check.mjs --plan 068` 均 **2/2 PASS**：
@@ -83,6 +83,7 @@ touched_goals:
   - Run 2/3：`068-v01` 50/50 (`278 ms`)、`068-v02` 27/27 (`5392 ms`)
   - Run 3/3：`068-v01` 50/50 (`218 ms`)、`068-v02` 27/27 (`4046 ms`)
   - `next: review`（交回 T-04 独立复审）。
-- 2026-12-26 · `stage: review`（Round 2 独立复审）· PLAN-068 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: f452653` · 正式评审报告见 [PLAN-068-review.md](../reviews/PLAN-068-review.md)。
+- 2026-12-26 · `stage: review`（Round 2 独立复审）· PLAN-068 r1 · `review_scope: final` · `outcome: pass` · `reviewed_commit: f452653` · 正式评审报告见 [PLAN-068-review.md](../../reviews/PLAN-068-review.md)。
   - `F-01` 已验证关闭（`searchLoading`/`planLoading` 加载占位与 `data-query`/`data-find` 绑定、`planSeq` 乱序守卫、`.jade-hs-commit-btn` 与 `commitReplace()` 护栏、`gen/front/vue/src/hybrid-search.ts` 完全同步）；独立连续 3 轮执行 `--plan 068` **3/3 PASS**（Run 1: `211 ms` / `4080 ms`；Run 2: `222 ms` / `3974 ms`；Run 3: `199 ms` / `3993 ms`，全案 `wallMs <= 10000 ms`）且 9/9 前端对抗探针复验通过，上游 5 仓、`vendor/themes`、`specs.json` 零改动，0 条遗留阻断发现。
   - `next: merge`（移交 T-05 归档合入并清理 `.wt/jade-068`）。
+- 2026-12-26 · `stage: merge` · PLAN-068 r1 · `outcome: done` · fast-forward 合入 `auto-jade@main`（`9acc54d` / `974900f` / `0fcbe4c`），归档至 `docs/plans/archived/068-hybrid-search-and-safe-replace.md`，已清理 `.wt/jade-068` 与 `plan-068-dev`。
