@@ -57,3 +57,7 @@ tests/default-editor/053/.runtime/
 # PLAN-057：定向用例的结果与隔离运行态（可再生）
 tests/default-editor/057/.results/
 tests/default-editor/057/.runtime/
+
+# PLAN-058：定向用例的隔离 A/B 工作区、策略与结果（可再生）
+tests/default-editor/058/.results/
+tests/default-editor/058/.runtime/

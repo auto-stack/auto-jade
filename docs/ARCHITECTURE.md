@@ -7,6 +7,16 @@
 
 ## 1. 定位
 
+<a id="knowledge-lookup-provider"></a>
+
+### 向 AutoLookup 提供知识库查询（2026-12-25 提案）
+
+用户在快查里选择知识库后，AutoJade 只检索该用户允许原调用应用访问的已保存文档。授权必须先于正文读取、匹配、排序和截断。应用内的全库检索、文件读写和环境查询接口继续供编辑器自用。跨应用只提供能力探测、限域查询和原文回访。
+
+每条引用由 AutoJade 绑定库、文档实例、已保存版本与原文件中的 UTF-8 字节范围。回访仍需当前权限。只有正确修订的目标文字已在源码视口中可见，才报告定位成功。撤权、资料变动或编辑缓冲不一致时停止回访，保留用户的编辑现场。
+
+[PLAN-058](plans/058-authorized-knowledge-query-and-reveal.md) 负责来源端，[AutoLookup PLAN-002](../../auto-lookup/docs/plans/002-autojade-knowledge-lookup.md) 负责查询服务和快查面板。首轮使用随仓 14 页示例库副本。该工作独立于下方默认编辑器系列，复用其原文坐标和控件能力。
+
 <a id="default-editor-design"></a>
 
 ### 默认编辑器方向（2026-12-22 提案）

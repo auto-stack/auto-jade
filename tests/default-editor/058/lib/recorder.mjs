@@ -1,4 +1,5 @@
-// tests/default-editor/058/lib/recorder.mjs — assertion recorder for PLAN-058 cases.
+// tests/default-editor/058/lib/recorder.mjs — unified assertion recorder for
+// both PLAN-058 suites (AutoLookup knowledge-provider backend + writing-shell UI).
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,13 +37,13 @@ export function recorder(caseId) {
   let assertions = 0
   const check = (cond, label, detail = '') => {
     assertions += 1
-    if (!cond) failures.push(detail ? `${label}: ${String(detail).slice(0, 400)}` : label)
+    if (!cond) failures.push(detail ? `${label}: ${String(detail).slice(0, 500)}` : label)
     return cond
   }
   const eq = (got, want, label) => {
     const same = Buffer.isBuffer(got) || Buffer.isBuffer(want)
       ? eqBuf(got, want)
-      : got === want
+      : Object.is(got, want)
     check(same, label, same ? '' : `got ${String(typeof got === 'string' || Buffer.isBuffer(got) ? got : JSON.stringify(got)).slice(0, 300)} want ${String(want).slice(0, 300)}`)
     return same
   }
@@ -56,8 +57,8 @@ export function recorder(caseId) {
       fs.mkdirSync(ARTIFACTS_DIR, { recursive: true })
       fs.writeFileSync(path.join(ARTIFACTS_DIR, `${caseId}.json`), JSON.stringify(payload, null, 2) + '\n')
     } catch {}
-    console.log(`[058] ${caseId}: ${passed}/${assertions} assertions${extra.wallMs !== undefined ? ` (${extra.wallMs} ms)` : ''}`)
-    for (const f of failures.slice(0, 30)) console.error(`  FAIL ${f}`)
+    console.log(`[058] ${caseId}: ${passed}/${assertions} assertions${extra.wallMs != null ? ` (${extra.wallMs} ms)` : ''}`)
+    for (const f of failures.slice(0, 40)) console.error(`  FAIL ${f}`)
     if (failures.length > 0 || assertions === 0) process.exitCode = 1
   }
   return { check, eq, finish }
