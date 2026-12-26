@@ -1,4 +1,15 @@
-# auto-jade v0.1.0 Release 文档（发布收口批——PLAN-039）
+# auto-jade 发布文档
+
+## 0. 现行版本：`v0.6.0`（2026-12-27）
+
+- **发行标签**：`v0.6.0`（承接既有远端基线 `v0.5.0` @ `5fb1e9e`，对齐 `autostack` `v0.6` 里程碑周期；`pac.at` 与 `package.json` 同步升级至 `0.6.0`）。
+- **完整发行说明**：[docs/releases/v0.6.0/RELEASE-NOTES.md](releases/v0.6.0/RELEASE-NOTES.md) · **变更日志**：[CHANGELOG.md](../CHANGELOG.md) · **架构锚**：[ARCHITECTURE.md](ARCHITECTURE.md)。
+- **增量规模**：自 `v0.5.0` 起累计 240+ 提交、37 项独立终审归档计划（`PLAN-040` – `PLAN-076` 含 `jade.ref-intake/1`），交付 Rust `a2r` 后端、UTF-8 逐字节无损源码/块级富文本双引擎、原子版本保存、可操作知识图谱、AutoBase、转嵌/模板/书签、本地 AI 副驾驶、AutoCanvas、知识网络自愈、BM25 混合检索与批量替换、AutoTasks、AutoSlides/思维导图、AutoPulse、AutoMigrate 离线静态站、AutoFlash SM-2、AutoSnap 整库快照、AutoCite 学术书目与 AutoQuery 文档内嵌活查询块。
+- **状态口径**：无头全量测试与各案独立 T-04 终审全绿；本版为源码里程碑发布，独立二进制安装包及物理桌面真机试用签署（`T-03`）归属后续 `v1.0.0` GA 门禁。
+
+---
+
+## 历史记录：auto-jade v0.1.0 Release 文档（发布收口批——PLAN-039）
 
 > v0.1.0 = **Windows 源码试用里程碑**（配合母工程 auto-lang v0.5）：
 > 面向中文个人 wiki 目标用户的 `.ad`（AutoDown/markdown-wiki）桌面

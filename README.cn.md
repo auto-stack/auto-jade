@@ -2,7 +2,7 @@
 
 **写好文档，连接页面，整理自己的本地知识库。**
 
-[English](README.md) · [示例知识库](docs/releases/v0.1.0-rc/sample-workspace/wiki/欢迎.ad) · [开发文档](docs/README.md) · [发布状态](docs/RELEASE.md)
+[English](README.md) · [示例知识库](docs/releases/v0.1.0-rc/sample-workspace/wiki/欢迎.ad) · [开发文档](docs/README.md) · [发布说明 v0.6.0](docs/releases/v0.6.0/RELEASE-NOTES.md) · [变更日志](CHANGELOG.md)
 
 AutoJade 是面向 AutoDown（`.ad`）文档和本地知识库的编辑器，将文档写作、页面链接、反链、检索、标签和文件整理放进同一个工作区。页面保存在本地文件中，目录用于分组，元数据用于设置标题、别名和标签。
 
@@ -90,7 +90,7 @@ AutoJade 是面向 AutoDown（`.ad`）文档和本地知识库的编辑器，将
 
 ## 从源码运行
 
-当前 **v0.1.0 是处于发布准备阶段的源码试用里程碑**，需要匹配的 Auto 工具链和兄弟仓依赖，暂不提供独立安装包。最终候选与验证状态见[发布文档](docs/RELEASE.md)和[试用指南](docs/releases/v0.1.0-rc/trial-guide.md)。
+当前现行发行版本为 **`v0.6.0`**（源码里程碑，详见 [v0.6.0 发行说明](docs/releases/v0.6.0/RELEASE-NOTES.md) 与 [CHANGELOG.md](CHANGELOG.md)），需要匹配的 Auto 工具链和兄弟仓依赖，暂不提供独立二进制安装包。历史发布准备与试用指南见[发布文档](docs/RELEASE.md)和[试用指南](docs/releases/v0.1.0-rc/trial-guide.md)。
 
 将仓库放在如下相邻目录中：
 

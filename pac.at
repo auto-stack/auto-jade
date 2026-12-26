@@ -6,7 +6,7 @@
 // 两条轨道共用 pac.at 的 api: "rust"（见文件末尾）。
 //   ⚠ 禁止裸 `auto build`：Multi 声明下选 vm 项走 C/ninja 转译路径。
 name: "auto-jade"
-version: "0.1.0"
+version: "0.6.0"
 description: "auto-jade — AutoDown 编辑器（单工程双轨：AV 原生窗 + vue 生成）"
 scene: "ui"
 render: ["vm","vue"]

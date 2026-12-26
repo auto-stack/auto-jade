@@ -2,7 +2,7 @@
 
 **Write documents, connect pages, and build a local knowledge base.**
 
-[中文](README.cn.md) · [Sample knowledge base](docs/releases/v0.1.0-rc/sample-workspace/wiki/欢迎.ad) · [Developer documentation](docs/README.md) · [Release status](docs/RELEASE.md)
+[中文](README.cn.md) · [Sample knowledge base](docs/releases/v0.1.0-rc/sample-workspace/wiki/欢迎.ad) · [Developer documentation](docs/README.md) · [Release v0.6.0](docs/releases/v0.6.0/RELEASE-NOTES.md) · [Changelog](CHANGELOG.md)
 
 AutoJade is an editor for AutoDown (`.ad`) documents and local knowledge bases. It brings document writing, page links, backlinks, search, tags, and file organization into one workspace. Your pages are local files, with directories for grouping and metadata for titles, aliases, and tags.
 
@@ -90,7 +90,7 @@ Application file operations check the affected open documents and block when tho
 
 ## Run from source
 
-The current **v0.1.0 milestone is a source trial in release preparation**. It needs a matching Auto toolchain and sibling repositories; there is no standalone installer yet. Final candidate details and verification remain in the [release documentation](docs/RELEASE.md) and [trial guide](docs/releases/v0.1.0-rc/trial-guide.md).
+The current release is **`v0.6.0`** (source milestone; see the [v0.6.0 release notes](docs/releases/v0.6.0/RELEASE-NOTES.md) and [CHANGELOG.md](CHANGELOG.md)). It requires a matching Auto toolchain and sibling repositories; standalone binary installers are planned for `v1.0.0`. Historical release details and the trial guide remain in the [release documentation](docs/RELEASE.md) and [trial guide](docs/releases/v0.1.0-rc/trial-guide.md).
 
 Keep the repositories in this layout:
 
