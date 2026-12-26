@@ -1149,19 +1149,37 @@ fn aq_count_line_words(line str) int {
     return total
 }
 
-/// Extracts inline `#tags` from a body line (skipping inline backtick code spans and heading hashes).
+/// Extracts inline `#tags` from a body line (skipping inline backtick code spans and CommonMark ATX heading hashes).
 fn aq_extract_line_tags(line str, existing List<str>) List<str> {
     var out List<str> = existing
     var trimmed str = line.trim()
-    // Skip ATX heading prefix like `## Heading`
+    // Skip CommonMark ATX heading prefix ONLY (`1..=6` `#` followed by space/tab/EOL).
+    // Line-start inline tags like `#starttag #secondtag` MUST be preserved.
     var start int = 0
     var n int = blen(line)
     if trimmed.starts_with("#") {
-        while start < n && (line.sub(start, start + 1) == " " || line.sub(start, start + 1) == "\t") {
-            start = start + 1
+        var p int = 0
+        while p < n && (line.sub(p, p + 1) == " " || line.sub(p, p + 1) == "\t") {
+            p = p + 1
         }
-        while start < n && line.sub(start, start + 1) == "#" {
-            start = start + 1
+        var q int = p
+        while q < n && line.sub(q, q + 1) == "#" {
+            q = q + 1
+        }
+        var hashes int = q - p
+        var is_atx bool = false
+        if hashes >= 1 && hashes <= 6 {
+            if q == n {
+                is_atx = true
+            } else {
+                var after_h str = line.sub(q, q + 1)
+                if after_h == " " || after_h == "\t" {
+                    is_atx = true
+                }
+            }
+        }
+        if is_atx {
+            start = q
         }
     }
     var i int = start

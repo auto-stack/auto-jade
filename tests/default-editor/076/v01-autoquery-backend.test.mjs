@@ -133,6 +133,8 @@ fs.writeFileSync(
     '---',
     '# AutoQuery DSL 语法规范',
     '',
+    '## HeadingWithoutTag #inheadingtag',
+    '#starttag #secondtag',
     '定义纯文本声明式查询契约，严格零写盘。',
     '- [ ] 评审自定义属性过滤语法',
   ].join('\n') + '\n',
@@ -250,6 +252,20 @@ try {
   r.eq(resMd.ok, true, 'ext=md + score<=80 returns ok=true')
   r.eq(resMd.rows.length, 1, 'Matches 1 .md doc in projects/ with score<=80')
   r.eq(resMd.rows[0].path, 'projects/gamma.md', 'Matched .md doc is projects/gamma.md')
+
+  // F-04 Regression: line-start inline tags (#starttag #secondtag) extracted vs ATX heading hashes skipped
+  const resStartTag = await postJson(base, '/api/autoquery_eval', { query_text: 'view: list\nwhere: tag=#starttag' })
+  r.eq(resStartTag.ok, true, 'F-04: line-start tag=#starttag query returns ok=true')
+  r.eq(resStartTag.rows.length, 1, 'F-04: line-start #starttag matches projects/gamma.md')
+  r.check(
+    resStartTag.rows[0]?.tags?.includes('starttag') && resStartTag.rows[0]?.tags?.includes('secondtag'),
+    'F-04: extracts both #starttag and #secondtag from line start',
+    { tags: resStartTag.rows[0]?.tags },
+  )
+  const resHeadingTag = await postJson(base, '/api/autoquery_eval', { query_text: 'view: list\nwhere: tag=#HeadingWithoutTag' })
+  r.eq(resHeadingTag.rows.length, 0, 'F-04: ATX heading prefix (## HeadingWithoutTag) is NOT extracted as a tag')
+  const resInHeadingTag = await postJson(base, '/api/autoquery_eval', { query_text: 'view: list\nwhere: tag=#inheadingtag' })
+  r.eq(resInHeadingTag.rows.length, 1, 'F-04: inline #inheadingtag inside ATX heading IS extracted')
 
   // === 3. Tasks view: exact 1-based line numbers after BOM+CRLF frontmatter ===
   const resTasks = await postJson(base, '/api/autoquery_eval', {

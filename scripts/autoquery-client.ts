@@ -1642,14 +1642,43 @@ class AutoQueryEngine {
     return Boolean(unrefVal(st?.autoquery_open))
   }
 
-  private isExternalModalFocused(): boolean {
-    const ae = document.activeElement as HTMLElement | null
-    if (!ae) return false
-    return Boolean(
-      ae.closest(
-        '.jade-cmd-palette, .jade-tpl-modal, .jade-hybrid-shell, .jade-snap-shell, .jade-cite-shell, [role="dialog"]',
-      ),
-    )
+  private isExternalModalFocused(e?: KeyboardEvent): boolean {
+    const app = this.getApp()
+    const st = this.getStore()
+    if (app && Boolean(unrefVal(app.cmd_open))) return true
+    if (st && Boolean(unrefVal(st.doc_find_open))) return true
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')) as HTMLElement[]
+    if (
+      dialogs.some((el) => {
+        if (el.closest('.jade-query-overlay')) return false
+        if (el.getAttribute('data-state') === 'closed') return false
+        const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0
+      })
+    ) {
+      return true
+    }
+    const target = (e?.target as HTMLElement | null) || (document.activeElement as HTMLElement | null)
+    if (target) {
+      if (
+        target.closest(
+          '.jade-cmd-palette, .jade-tpl-modal, .jade-hybrid-shell, .jade-snap-shell, .jade-cite-shell',
+        )
+      ) {
+        return true
+      }
+      if (
+        !target.closest('.jade-query-overlay') &&
+        !target.closest('.cm-editor') &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return true
+      }
+    }
+    return false
   }
 
   private focusShell(): void {
@@ -1738,8 +1767,9 @@ class AutoQueryEngine {
       'keydown',
       (e: KeyboardEvent) => {
         if (e.isComposing || e.keyCode === 229) return
+        if (e.ctrlKey || e.metaKey || e.altKey) return
         if (!this.isOpen()) return
-        if (this.isExternalModalFocused()) return
+        if (this.isExternalModalFocused(e)) return
         if (e.key === 'Escape') {
           e.preventDefault()
           e.stopPropagation()
@@ -1782,15 +1812,29 @@ class AutoQueryEngine {
           await new Promise((r) => setTimeout(r, 40))
         }
         const key = String(unrefVal(st.active_key) ?? '')
-        const body = String(unrefVal(st.active_body) ?? '')
         const bridge = (globalThis as any).__autoEditorBridge
         if (key && bridge) {
+          // Wait briefly for CM6 editor view to mount after mode/tab switch
+          for (let j = 0; j < 20; j++) {
+            const rawSel = typeof bridge.getSelection === 'function' ? bridge.getSelection(key) : null
+            let mounted = true
+            try {
+              const parsed = typeof rawSel === 'string' ? JSON.parse(rawSel) : rawSel
+              if (parsed && parsed.status === 'unmounted') mounted = false
+            } catch {}
+            if (mounted && String(unrefVal(st.active_body) ?? '').length > 0) break
+            await new Promise((r) => setTimeout(r, 25))
+          }
+          const body = String(unrefVal(st.active_body) ?? '')
           const rng = computeLineUtf16Range(body, line1)
           if (typeof bridge.setSelection === 'function') {
-            bridge.setSelection(key, rng.from, rng.from)
+            bridge.setSelection(key, rng.from, rng.from, true)
           }
-          if (typeof bridge.revealOffset === 'function') {
-            bridge.revealOffset(key, rng.from)
+          if (typeof bridge.revealRange === 'function') {
+            bridge.revealRange(key, rng.from, rng.to)
+          }
+          if (typeof bridge.focus === 'function') {
+            bridge.focus(key)
           }
         }
       }
@@ -1866,15 +1910,28 @@ class AutoQueryEngine {
     let from = body.length
     let to = body.length
     try {
-      const sel = typeof bridge.getSelection === 'function' ? bridge.getSelection(key) : null
-      if (sel && typeof sel.from === 'number' && typeof sel.to === 'number') {
-        from = sel.from
-        to = sel.to
+      const rawSel = typeof bridge.getSelection === 'function' ? bridge.getSelection(key) : null
+      const parsed = typeof rawSel === 'string' ? JSON.parse(rawSel) : rawSel
+      if (
+        parsed &&
+        parsed.status !== 'unmounted' &&
+        typeof parsed.from === 'number' &&
+        typeof parsed.to === 'number'
+      ) {
+        from = Math.max(0, Math.min(body.length, parsed.from))
+        to = Math.max(from, Math.min(body.length, parsed.to))
       }
     } catch {}
 
     const dsl = buildDslFromState(this.builderState)
-    const prefix = from > 0 && body[from - 1] !== '\n' ? '\n\n' : from > 0 && body[from - 2] !== '\n' ? '\n' : ''
+    const prefix =
+      from === 0
+        ? ''
+        : body[from - 1] !== '\n'
+          ? '\n\n'
+          : from > 1 && body[from - 2] !== '\n'
+            ? '\n'
+            : ''
     const suffix = to < body.length && body[to] !== '\n' ? '\n\n' : '\n'
     const snippet = prefix + '```autoquery\n' + dsl + '\n```' + suffix
 
@@ -2019,6 +2076,11 @@ class AutoQueryEngine {
   private async hydrateContainer(container: HTMLElement, mode: 'read' | 'rich', seq: number, force: boolean): Promise<void> {
     const blocks = this.findAutoQueryBlocks(container, mode)
     const activeHosts = new Set<HTMLElement>()
+    const pending: Array<{
+      blk: { anchorEl: HTMLElement; hideEl: HTMLElement | null; dsl: string }
+      host: HTMLElement
+      prev: HydratedBlockState | undefined
+    }> = []
 
     for (const blk of blocks) {
       if (seq !== this.hydrateSeq) return
@@ -2046,25 +2108,7 @@ class AutoQueryEngine {
       if (!force && prev && prev.dsl === blk.dsl && prev.resp) {
         continue
       }
-
-      try {
-        const resp = await apiEvalAutoQuery({ query_text: blk.dsl })
-        if (seq !== this.hydrateSeq) return
-        const nextState: HydratedBlockState = {
-          dsl: blk.dsl,
-          resp,
-          clientSort: prev?.dsl === blk.dsl ? prev.clientSort : undefined,
-        }
-        this.blockStateMap.set(host, nextState)
-        this.renderEmbeddedHost(host)
-      } catch {
-        if (seq !== this.hydrateSeq) return
-        host.innerHTML = `
-          <div class="jade-aq-diag-card" role="alert">
-            <div class="jade-aq-diag-title">⚠ AutoQuery 求值服务暂时不可用</div>
-          </div>
-        `
-      }
+      pending.push({ blk, host, prev })
     }
 
     // Remove orphaned hosts inside this container
@@ -2075,6 +2119,32 @@ class AutoQueryEngine {
         el.remove()
       }
     })
+    this.observer?.takeRecords()
+
+    if (pending.length === 0) return
+
+    await Promise.all(
+      pending.map(async ({ blk, host, prev }) => {
+        try {
+          const resp = await apiEvalAutoQuery({ query_text: blk.dsl })
+          if (seq !== this.hydrateSeq) return
+          const nextState: HydratedBlockState = {
+            dsl: blk.dsl,
+            resp,
+            clientSort: prev?.dsl === blk.dsl ? prev.clientSort : undefined,
+          }
+          this.blockStateMap.set(host, nextState)
+          this.renderEmbeddedHost(host)
+        } catch {
+          if (seq !== this.hydrateSeq) return
+          host.innerHTML = `
+            <div class="jade-aq-diag-card" role="alert">
+              <div class="jade-aq-diag-title">⚠ AutoQuery 求值服务暂时不可用</div>
+            </div>
+          `
+        }
+      }),
+    )
     this.observer?.takeRecords()
   }
 

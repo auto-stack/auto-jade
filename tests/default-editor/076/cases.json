@@ -11,7 +11,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/076/v01-autoquery-backend.test.mjs"],
-      "expected_assertions": 72,
+      "expected_assertions": 77,
       "result_file": "tests/default-editor/076/.results/076-v01-autoquery-backend.json"
     },
     {
@@ -24,7 +24,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/076/v02-autoquery-live-vue.test.mjs"],
-      "expected_assertions": 29,
+      "expected_assertions": 31,
       "result_file": "tests/default-editor/076/.results/076-v02-autoquery-live-vue.json"
     }
   ]

@@ -48,6 +48,8 @@ fs.writeFileSync(
     '- [x] 完成查询语法解析器 #pkm',
     '- [x] 实现只读索引扫描',
     '- [ ] 完成大仓库压测 P0 📅 2026-12-30',
+    ...Array.from({ length: 60 }, (_, idx) => `第 ${idx + 1} 段长文档滚动定位验证正文，用于确保任务行号跳转真实滚动编辑器视口。`),
+    '- [ ] 第 75 行深层性能回归检查 P1 #pkm',
   ].join('\n') + '\n',
   'utf8',
 )
@@ -218,10 +220,21 @@ try {
   const sortedFirst = (await page.locator('.jade-aq-embed-host .jade-aq-card[data-aq-view="table"] tbody tr .jade-aq-doc-link').first().textContent())?.trim() || ''
   r.eq(sortedFirst, 'AutoQuery DSL 语法规范', 'Clicking column header sorts embedded table client-side')
 
-  // Test clickable task-line jump button in embedded tasks view -> jumps straight to source line!
-  await page.locator('.jade-aq-embed-host .jade-aq-card[data-aq-view="tasks"] .jade-aq-task-jump').first().click()
-  await page.waitForFunction(() => (window.__autoJadeStore?.active_path?.value ?? '').startsWith('projects/'), undefined, { timeout: 5000 })
-  r.check(true, 'Clicking task line jump button in embedded tasks view opens source document')
+  // F-02 Regression: clickable task-line jump button to line 65+ opens source doc AND scrolls .cm-scroller.scrollTop > 0!
+  const deepJumpBtn = page
+    .locator('.jade-aq-embed-host .jade-aq-card[data-aq-view="tasks"] .jade-aq-task-jump[data-aq-jump-path="projects/q4-engine.ad"]')
+    .last()
+  const deepLine = Number((await deepJumpBtn.getAttribute('data-aq-jump-line')) || '0')
+  r.check(deepLine >= 65, 'F-02: deep task jump target is on line 65+ of long document', { deepLine })
+  await deepJumpBtn.click()
+  await page.waitForFunction(() => (window.__autoJadeStore?.active_path?.value ?? '') === 'projects/q4-engine.ad', undefined, { timeout: 5000 })
+  await page.waitForFunction(
+    () => (document.querySelector('.cm-scroller')?.scrollTop ?? 0) > 0,
+    undefined,
+    { timeout: 5000 },
+  )
+  const jumpedScrollTop = await page.evaluate(() => document.querySelector('.cm-scroller')?.scrollTop ?? 0)
+  r.check(jumpedScrollTop > 0, 'F-02: clicking task line jump button scrolls .cm-scroller to reveal line 65+', { jumpedScrollTop, deepLine })
 
   // Return to dashboard.ad in Read mode and test clickable document link inside embedded table -> opens projects/q4-engine.ad
   await page.evaluate(async () => {
@@ -268,6 +281,17 @@ try {
   )
   r.check(true, 'Ctrl+Shift+X opens AutoQuery Builder, blurs .cm-content and focuses .jade-query-shell')
 
+  // F-01 Regression: Escape inside external sidebar search <input> MUST NOT close AutoQuery Builder!
+  await page.locator('.jade-left-tabs button', { hasText: '搜索' }).click()
+  await page.waitForSelector('.jade-search-input', { timeout: 4000 })
+  await page.locator('.jade-search-input').focus()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+  const stillOpenAfterExtEsc = await page.evaluate(() => Boolean(window.__autoJadeStore?.autoquery_open?.value))
+  r.eq(stillOpenAfterExtEsc, true, 'F-01: Escape inside external sidebar .jade-search-input does NOT close AutoQuery Builder')
+  await page.locator('.jade-left-tabs button', { hasText: '文件树' }).click()
+  await page.locator('.jade-query-shell').focus()
+
   // 3. Configure Builder visual controls (from: projects/, filters: status=in-progress & tag=#pkm) & verify real-time DSL + Preview
   await page.locator('[data-aq-input="from-text"]').fill('projects/')
   await page.locator('[data-aq-input="flt-field"]').selectOption('status')
@@ -312,12 +336,21 @@ try {
   const copiedDsl = await page.evaluate(() => String(window.__autoJadeLastCopied || ''))
   r.check(copiedDsl.startsWith('```autoquery\n') && copiedDsl.includes('status=in-progress'), 'Copy DSL button copies complete fenced ```autoquery block', { copiedDsl })
 
-  // 5. Insert ```autoquery block into Source editor + single-step Ctrl+Z undo
-  const bodyBeforeIns = await page.evaluate(() => String(window.__autoJadeStore?.active_body?.value ?? ''))
+  // 5. F-03 Regression: Insert ```autoquery block at caret offset 0 (NOT EOF!) + single-step Ctrl+Z undo
+  const bodyBeforeIns = await page.evaluate(() => {
+    const st = window.__autoJadeStore
+    const key = String(st?.active_key?.value ?? '')
+    window.__autoEditorBridge?.setSelection?.(key, 0, 0, true)
+    return String(st?.active_body?.value ?? '')
+  })
   await page.locator('.jade-query-insert-btn').click()
   await page.waitForFunction(() => !document.querySelector('.jade-query-overlay'), undefined, { timeout: 4000 })
   const bodyAfterIns = await page.evaluate(() => String(window.__autoJadeStore?.active_body?.value ?? ''))
-  r.check(bodyAfterIns.includes('```autoquery') && bodyAfterIns.includes('status=in-progress, tag=#pkm'), 'Insert button inserts complete ```autoquery block into Source editor')
+  r.check(
+    bodyAfterIns.startsWith('```autoquery\n') && bodyAfterIns.includes('status=in-progress, tag=#pkm'),
+    'F-03: Insert button inserts complete ```autoquery block at caret offset 0 (not EOF)',
+    { prefix: bodyAfterIns.slice(0, 60) },
+  )
 
   await page.locator('.cm-content').click()
   await page.keyboard.press('Control+KeyZ')
