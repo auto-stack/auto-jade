@@ -24,7 +24,7 @@
       "cwd": ".",
       "command": "node",
       "args": ["tests/default-editor/073/v02-autoflash-review-vue.test.mjs"],
-      "expected_assertions": 29,
+      "expected_assertions": 36,
       "result_file": "tests/default-editor/073/.results/073-v02-autoflash-review-vue.json"
     }
   ]

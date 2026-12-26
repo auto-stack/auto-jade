@@ -93,8 +93,9 @@ try {
   await page.waitForSelector('.cm-content', { timeout: 6000 })
   await page.waitForTimeout(80)
 
-  // Snapshot workspace AFTER initial doc load and BEFORE any AutoFlash review operations
+  // Snapshot workspace & active doc body AFTER initial doc load and BEFORE any AutoFlash review operations
   const wsSnapBeforeFlash = snapshotDir(ws)
+  const docBodyBeforeFlash = await page.evaluate(() => String(window.__autoJadeStore?.active_body?.value ?? window.__autoJadeStore?.active_body ?? ''))
 
   // Ensure initial Dark theme for first screenshot
   const isDarkInit = await page.evaluate(() => document.documentElement.classList.contains('dark'))
@@ -103,11 +104,38 @@ try {
     await page.waitForFunction(() => document.documentElement.classList.contains('dark'), undefined, { timeout: 4000 })
   }
 
-  // 1. Open AutoFlash via Ctrl+Shift+R
+  // 1. Open AutoFlash via Ctrl+Shift+R from focused .cm-content
   await page.locator('.cm-content').click()
   await page.keyboard.press('Control+Shift+KeyR')
   await page.waitForSelector('.jade-flash-card', { timeout: 5000 })
   r.check(await page.locator('.jade-flash-overlay').isVisible(), 'Ctrl+Shift+R opens AutoFlash overlay')
+
+  // F-01 Regression: Opening AutoFlash must blur background .cm-content and focus .jade-flash-shell
+  await page.waitForFunction(
+    () => Boolean(document.activeElement?.closest('.jade-flash-shell')) && !document.activeElement?.closest('.cm-editor'),
+    undefined,
+    { timeout: 3000 },
+  )
+  r.check(true, 'F-01: Opening AutoFlash blurs hidden .cm-content and moves focus to .jade-flash-shell')
+
+  // F-01 Regression: Pressing 1..4 BEFORE flipping must NOT reveal/rate card and must NOT leak into .cm-content or create drafts
+  await page.keyboard.press('1')
+  await page.keyboard.press('2')
+  await page.keyboard.press('3')
+  await page.keyboard.press('4')
+  await page.waitForTimeout(80)
+  const f01State = await page.evaluate(() => {
+    const st = window.__autoJadeStore
+    return {
+      revealed: document.querySelector('.jade-flash-card')?.getAttribute('data-revealed'),
+      dirty: Boolean(st?.active_dirty?.value ?? st?.active_dirty),
+      body: String(st?.active_body?.value ?? st?.active_body ?? ''),
+    }
+  })
+  r.eq(f01State.revealed, 'false', 'F-01: Pressing 1..4 before flip keeps card unrevealed')
+  r.eq(f01State.dirty, false, 'F-01: Pressing 1..4 before flip leaves hidden editor active_dirty === false')
+  r.eq(f01State.body, docBodyBeforeFlash, 'F-01: Pressing 1..4 before flip leaves hidden document body 100% unchanged')
+  r.eq(snapshotDir(ws), wsSnapBeforeFlash, 'F-01: Pressing 1..4 before flip causes ZERO draft/workspace writes')
 
   // Verify initial KPI pills & deck dropdown
   const newKpi0 = await page.locator('.jade-flash-kpi-new strong').textContent()
@@ -135,6 +163,43 @@ try {
   const backTxt0 = await page.locator('.jade-flash-back').textContent()
   r.check(Boolean(backTxt0?.includes('expected_version')), 'Space flips card and reveals expected_version answer')
   r.eq(await page.locator('.jade-flash-rate-btn').count(), 4, '4 color-coded SM-2 rating buttons visible after flip')
+
+  // F-01 Regression: Second Space after flip must be swallowed cleanly (ZERO leak into .cm-content)
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(50)
+  const afterSecondSpace = await page.evaluate(() => {
+    const st = window.__autoJadeStore
+    return {
+      dirty: Boolean(st?.active_dirty?.value ?? st?.active_dirty),
+      body: String(st?.active_body?.value ?? st?.active_body ?? ''),
+    }
+  })
+  r.check(afterSecondSpace.dirty === false && afterSecondSpace.body === docBodyBeforeFlash, 'F-01: Second Space after flip causes ZERO leak into hidden editor')
+
+  // Guard check: External <input> focus must NOT be hijacked by AutoFlash Space / 1 keys
+  const extInputVal = await page.evaluate(() => {
+    const inp = document.createElement('input')
+    inp.id = 'jade-073-ext-input'
+    inp.style.position = 'fixed'
+    inp.style.top = '4px'
+    inp.style.left = '4px'
+    inp.style.zIndex = '9999'
+    document.body.appendChild(inp)
+    inp.focus()
+    return true
+  })
+  if (extInputVal) {
+    await page.keyboard.type(' 1')
+  }
+  const extTyped = await page.evaluate(() => {
+    const inp = document.getElementById('jade-073-ext-input')
+    const val = inp ? inp.value : ''
+    inp?.remove()
+    const shell = document.querySelector('.jade-flash-overlay .jade-flash-shell')
+    shell?.focus({ preventScroll: true })
+    return val
+  })
+  r.eq(extTyped, ' 1', 'Keyboard guard: External <input> receives Space and 1 unhijacked')
 
   // Capture genuine DARK screenshot (with revealed card & 4 rating buttons matching design mockup)
   const isDarkForShot = await page.evaluate(() => document.documentElement.classList.contains('dark'))

@@ -301,6 +301,9 @@ function ensureStyles(): void {
   color: var(--fc-text);
   overflow: hidden;
 }
+.jade-flash-shell:focus {
+  outline: none;
+}
 
 /* Top Header */
 .jade-flash-header {
@@ -899,14 +902,44 @@ class AutoFlashEngine {
     return false
   }
 
+  private blurBackgroundEditor(): void {
+    try {
+      const ae = document.activeElement as HTMLElement | null
+      if (ae && ae.closest('.cm-editor')) {
+        ae.blur()
+      }
+    } catch {}
+  }
+
+  private focusShell(): void {
+    this.blurBackgroundEditor()
+    try {
+      const shell = document.querySelector('.jade-flash-overlay .jade-flash-shell') as HTMLElement | null
+      if (shell) {
+        shell.focus({ preventScroll: true })
+      }
+    } catch {}
+  }
+
   public onOpenOrRefresh(isOpening: boolean): void {
     ensureStyles()
     if (isOpening) {
       this.revealed = false
       this.errorMsg = ''
       this.sessionDone = 0
+      this.blurBackgroundEditor()
     }
     this.rerenderIfMounted()
+    if (isOpening) {
+      this.focusShell()
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          if (this.isOpen() && !this.isExternalModalOrEditableFocused()) {
+            this.focusShell()
+          }
+        })
+      }
+    }
     void this.refresh(isOpening)
   }
 
@@ -1066,6 +1099,9 @@ class AutoFlashEngine {
     if (this.isExternalModalOrEditableFocused(e)) return false
     if (e.ctrlKey || e.metaKey || e.altKey) return false
 
+    // Defense-in-depth: never let hidden background CodeMirror retain focus while AutoFlash is open.
+    this.blurBackgroundEditor()
+
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -1073,24 +1109,28 @@ class AutoFlashEngine {
       return true
     }
 
-    if ((e.code === 'Space' || e.key === ' ') && !this.revealed) {
-      const queue = this.getReviewQueue()
-      if (queue.length > 0) {
-        e.preventDefault()
-        e.stopPropagation()
-        this.reveal()
-        return true
+    if (e.code === 'Space' || e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!this.revealed) {
+        const queue = this.getReviewQueue()
+        if (queue.length > 0) {
+          this.reveal()
+        }
       }
+      return true
     }
 
-    if (this.revealed && !this.reviewing && (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')) {
-      const queue = this.getReviewQueue()
-      if (queue.length > 0) {
-        e.preventDefault()
-        e.stopPropagation()
-        void this.rateCurrent(Number(e.key))
-        return true
+    if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (this.revealed && !this.reviewing) {
+        const queue = this.getReviewQueue()
+        if (queue.length > 0) {
+          void this.rateCurrent(Number(e.key))
+        }
       }
+      return true
     }
 
     return false
@@ -1275,7 +1315,7 @@ class AutoFlashEngine {
     }
 
     host.innerHTML = `
-      <div class="jade-flash-shell">
+      <div class="jade-flash-shell" tabindex="-1">
         <div class="jade-flash-header">
           <div class="jade-flash-header-left">
             <span class="jade-flash-title">AutoFlash 间隔重复闪卡复习</span>
@@ -1313,6 +1353,7 @@ class AutoFlashEngine {
       this.sessionDone = 0
       deckSel.blur()
       this.rerenderIfMounted()
+      this.focusShell()
     })
 
     const closeBtn = host.querySelector('.jade-flash-close-btn') as HTMLButtonElement | null
@@ -1350,6 +1391,14 @@ class AutoFlashEngine {
         void this.resetAll()
       })
     })
+
+    // Ensure focus never leaks back to hidden background .cm-editor after re-render
+    if (this.isOpen() && !this.isExternalModalOrEditableFocused()) {
+      const ae = document.activeElement as HTMLElement | null
+      if (!ae || ae === document.body || Boolean(ae.closest('.cm-editor'))) {
+        this.focusShell()
+      }
+    }
   }
 }
 

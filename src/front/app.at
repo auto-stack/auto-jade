@@ -1951,7 +1951,7 @@ widget App {
                 checked_if: ".store.mindmap_open")
         action (id: "view.pulse", handler: .ActPulseToggle, title: "写作热力图与知识仪表盘", icon: "flame", shortcut: "Ctrl+Shift+U",
                 checked_if: ".store.pulse_open")
-        action (id: "view.flashcards", handler: .ActFlashcardsToggle, title: "间隔重复闪卡复习", icon: "zap",
+        action (id: "view.flashcards", handler: .ActFlashcardsToggle, title: "间隔重复闪卡复习", icon: "zap", shortcut: "Ctrl+Shift+R",
                 checked_if: ".store.flashcards_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
