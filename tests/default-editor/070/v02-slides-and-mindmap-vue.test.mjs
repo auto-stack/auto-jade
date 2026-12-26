@@ -239,8 +239,12 @@ try {
   })
   r.eq(f01OpenState.slidesOpen, false, 'F-01: Ctrl+Shift+H while AutoSlides open closes slides_open')
   r.eq(f01OpenState.hybridOpen, true, 'F-01: Ctrl+Shift+H opens hybrid_open cleanly')
-  const hsInput = page.locator('.jade-hybrid-modal input').first()
-  await hsInput.focus()
+  // Wait for HybridSearchModal initial async search render to settle before focusing & typing (zero DOM-replace focus race)
+  await page.waitForSelector('.jade-hybrid-modal .jade-hs-results, .jade-hybrid-modal .jade-hs-empty:not(.jade-hs-loading)', {
+    timeout: 5000,
+  })
+  const hsInput = page.locator('.jade-hybrid-modal .jade-hs-query-input')
+  await hsInput.click()
   await page.keyboard.type('not ')
   r.eq(await hsInput.inputValue(), 'not ', 'F-01: typing "not " into HybridSearch input has zero swallowed keystrokes')
   await page.keyboard.press('Escape')
