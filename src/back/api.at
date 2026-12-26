@@ -40,6 +40,7 @@ use hybrid_search: hybrid_search_impl, workspace_replace_plan_impl, workspace_re
 use tasks: tasks_query_impl, task_toggle_impl, task_quick_add_impl
 use pulse: vault_pulse_impl
 use migrate: migrate_preview_impl, migrate_import_impl, export_static_site_impl, orphan_assets_impl, orphan_assets_trash_impl
+use flashcards: flashcards_query_impl, flashcard_review_impl, flashcard_reset_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
@@ -1078,6 +1079,29 @@ pub fn orphan_assets() str {
 #[api(method = "POST", path = "/api/orphan_assets_trash")]
 pub fn orphan_assets_trash(paths_json str) str {
     return orphan_assets_trash_impl(paths_json)
+}
+
+// ---- AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎契约（PLAN-073；实现 src/back/flashcards.at） ----
+
+/// 纯只读全库闪卡抽取（` :: ` 问答卡与 `#flashcard`/`#复习` 文档 `==挖空==` 卡，合并 `<user_data_dir>/flashcards-sm2.json` 进度，零写盘）。
+/// GET /api/flashcards_query
+#[api(method = "GET", path = "/api/flashcards_query")]
+pub fn flashcards_query() str {
+    return flashcards_query_impl()
+}
+
+/// 确定性定点 SM-2 间隔重复评分（rating 1..4），仅写入 `<user_data_dir>/flashcards-sm2.json`，工作区与原文档 100% 零写盘。
+/// POST /api/flashcard_review
+#[api(method = "POST", path = "/api/flashcard_review")]
+pub fn flashcard_review(card_id str, rating int, date_override str) str {
+    return flashcard_review_impl(card_id, rating, date_override)
+}
+
+/// 重置单张或全部卡片 SM-2 复习进度（仅改 `<user_data_dir>/flashcards-sm2.json`，工作区与原文档 100% 零写盘）。
+/// POST /api/flashcard_reset
+#[api(method = "POST", path = "/api/flashcard_reset")]
+pub fn flashcard_reset(card_id str) str {
+    return flashcard_reset_impl(card_id)
 }
 
 // ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────

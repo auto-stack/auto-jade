@@ -44,6 +44,7 @@ use tasks_panel: TasksOverlay
 use slides_mindmap_panel: SlidesOverlay, MindmapOverlay
 use pulse_panel: PulseOverlay
 use migrate_panel: MigrateOverlay
+use flashcards_panel: FlashcardsOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1453,6 +1454,8 @@ widget App {
         ActPulseToggle, ActPulseOpen, ActPulseClose, ActPulseOpenDoc(str),
         // PLAN-072：AutoMigrate 知识资产迁移、离线静态站导出与孤儿附件清理。
         ActMigrateToggle, ActMigrateOpen, ActMigrateClose, ActMigrateRefreshWs, ActMigrateOpenDoc(str),
+        // PLAN-073：AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎。
+        ActFlashcardsToggle, ActFlashcardsOpen, ActFlashcardsClose, ActFlashcardsOpenDoc(str),
     }
 
     model {
@@ -1830,6 +1833,7 @@ widget App {
         ribbon_mindmap_cls => ribbon_btn_cls("jade-ribbon-mindmap", .store.mindmap_open)
         ribbon_pulse_cls => ribbon_btn_cls("jade-ribbon-pulse", .store.pulse_open)
         ribbon_migrate_cls => ribbon_btn_cls("jade-ribbon-migrate", .store.migrate_open)
+        ribbon_flashcards_cls => ribbon_btn_cls("jade-ribbon-flashcards", .store.flashcards_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -1947,6 +1951,8 @@ widget App {
                 checked_if: ".store.mindmap_open")
         action (id: "view.pulse", handler: .ActPulseToggle, title: "写作热力图与知识仪表盘", icon: "flame", shortcut: "Ctrl+Shift+U",
                 checked_if: ".store.pulse_open")
+        action (id: "view.flashcards", handler: .ActFlashcardsToggle, title: "间隔重复闪卡复习", icon: "zap",
+                checked_if: ".store.flashcards_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -2089,6 +2095,7 @@ widget App {
                             menubar-checkbox-item (title: "沉浸式幻灯片演示", icon: "play", checked: .store.slides_open, shortcut: "Ctrl+Shift+M") { onclick: .ActSlidesToggle }
                             menubar-checkbox-item (title: "文档思维导图", icon: "git-branch", checked: .store.mindmap_open) { onclick: .ActMindmapToggle }
                             menubar-checkbox-item (title: "写作热力图与知识仪表盘", icon: "flame", checked: .store.pulse_open, shortcut: "Ctrl+Shift+U") { onclick: .ActPulseToggle }
+                            menubar-checkbox-item (title: "间隔重复闪卡复习", icon: "zap", checked: .store.flashcards_open, shortcut: "Ctrl+Shift+R") { onclick: .ActFlashcardsToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2248,6 +2255,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_migrate_cls) {
                             icon (name: "arrow-left-right", style: "h-4 w-4") {}
                             onclick: .ActMigrateToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_flashcards_cls) {
+                            icon (name: "zap", style: "h-4 w-4") {}
+                            onclick: .ActFlashcardsToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -3292,6 +3303,8 @@ widget App {
                     PulseOverlay {}
                     // —— PLAN-072 AutoMigrate 知识资产迁移、离线静态 HTML 站导出与孤儿附件安全清理 ——
                     MigrateOverlay {}
+                    // —— PLAN-073 AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习工作台（零原文污染）——
+                    FlashcardsOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -8994,6 +9007,7 @@ widget App {
                 "view.mindmap" -> { .ActMindmapOpen() }
                 "view.pulse" -> { .ActPulseOpen() }
                 "file.migrate" -> { .ActMigrateOpen() }
+                "view.flashcards" -> { .ActFlashcardsOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9573,5 +9587,10 @@ widget App {
         .ActMigrateClose -> { store.MigrateClose() }
         .ActMigrateRefreshWs -> { .TreeRefresh(); .LinksRefreshOf(.store.active_path); .NamesRefresh() }
         .ActMigrateOpenDoc(path str) -> { if path != "" { store.MigrateClose(); .OpenLink(path) } }
+        // ---- PLAN-073: AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎 ----
+        .ActFlashcardsToggle -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.FlashcardsToggle() }
+        .ActFlashcardsOpen -> { .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false; store.FlashcardsOpen() }
+        .ActFlashcardsClose -> { store.FlashcardsClose() }
+        .ActFlashcardsOpenDoc(path str) -> { if path != "" { store.FlashcardsClose(); .OpenLink(path) } }
     }
 }

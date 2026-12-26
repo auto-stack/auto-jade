@@ -101,6 +101,7 @@ pub fn cmd_catalog() List {
         { id: "view.mindmap", title: "打开文档思维导图 (Mindmap)", shortcut: "", keywords: "mindmap tree outline graph map 思维导图 导图 脑图 大纲 树状" },
         { id: "view.pulse", title: "打开写作热力图与知识仪表盘 (AutoPulse)", shortcut: "Ctrl+Shift+U", keywords: "pulse autopulse heatmap analytics stats streak hubs tags 热力图 统计 仪表盘 打卡 连续写作 枢纽 复盘" },
         { id: "file.migrate", title: "知识资产迁移、静态站导出与孤儿附件清理 (AutoMigrate)", shortcut: "", keywords: "migrate automigrate notion obsidian import export static site html orphan assets trash 迁移 导入 导出 静态站 孤儿 附件 清理 回收站" },
+        { id: "view.flashcards", title: "打开间隔重复闪卡复习 (AutoFlash)", shortcut: "Ctrl+Shift+R", keywords: "flashcards autoflash sm2 spaced repetition anki cloze deck review 闪卡 间隔重复 复习 挖空 记忆 卡组" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
         { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },

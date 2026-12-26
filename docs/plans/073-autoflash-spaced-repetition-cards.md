@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-073
-status: drafting
+status: execution_done
 feature_name: AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎（零污染原文）
 author: [codex]
 created_at: 2026-12-26T12:35:00Z
-updated_at: 2026-12-26T12:35:00Z
+updated_at: 2026-12-26T14:00:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-072]
 affects: [auto-jade]
@@ -60,11 +60,17 @@ touched_goals:
 - `073-v02-autoflash-review-vue`：无头 Chromium 验证 `Ctrl+Shift+R` / Ribbon / 命令面板打开、队列统计与卡组筛选、`Space` 翻面、`1/2/3/4` 评分推进队列并持久化至重启后、点击 `第 L 行 ↗` 跳源精准定位、XSS 卡片内容安全转义、键盘监听不劫持外部弹窗/输入框、`Escape` 归还焦点及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/flashcards.at` + `src/back/api.at`（闪卡抽取、隔离 SM-2 调度与损坏回退）。
-- [ ] T-02（work · V-02/AC-02）实现 `src/front/flashcards_panel.at` + `scripts/autoflash-client.ts`（沉浸式复习舞台、键盘翻卡评分与跳源定位）。
-- [ ] T-03（work）补齐 `tests/default-editor/073/`、明暗截图与 SD-01/SD-02，确认 `--plan 073` 与 `--plan 071`/`072` 零回归。
+- [x] T-01（work · V-01/AC-01）实现 `src/back/flashcards.at` + `src/back/api.at`（闪卡抽取、隔离 SM-2 调度与损坏回退）。
+- [x] T-02（work · V-02/AC-02）实现 `src/front/flashcards_panel.at` + `scripts/autoflash-client.ts`（沉浸式复习舞台、键盘翻卡评分与跳源定位）。
+- [x] T-03（work）补齐 `tests/default-editor/073/`、明暗截图与 SD-01/SD-02，确认 `--plan 073` 与 `--plan 071`/`072` 零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-073-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-073`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-073 r1 · `outcome: pass` · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-073 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-073/auto-jade` (`plan-073-dev`, base `c85d4d6`) · tasks `T-01, T-02, T-03` 完成 · `src/front/app.at` = 9596 行（< 9700，增量 +19 行）· 验证：
+  - `AUTO_JADE_073_PORT=9737 AUTO_JADE_073_FRONT_PORT=7381 node scripts/editor-check.mjs --plan 073` 连续 2 轮全绿：Run 1 (`073-v01` 47/47 in 209 ms, `073-v02` 29/29 in 3853 ms), Run 2 (`073-v01` 47/47 in 198 ms, `073-v02` 29/29 in 3727 ms)，全部 `wallMs <= 10000 ms`；
+  - 回归：`--plan 072` 2/2 PASS (`072-v01` 57/57 in 209 ms, `072-v02` 31/31 in 4241 ms)；`--plan 071` 2/2 PASS (`071-v01` 56/56 in 502 ms, `071-v02` 30/30 in 3977 ms)；
+  - 明暗截图目视核验通过：`/home/zpm/autostack/plan-artifacts/plan-073/v01-autoflash-dark.png` 与 `v01-autoflash-light.png`；
+  - 规范增量落盘：SD-01 (`docs/specs/editor-host-capabilities.md` §1.28)、SD-02 (`docs/specs/editor-safety.md` §19)；
+  - 待办门禁：T-04 独立复审、T-05 合入归档。`next: review`。

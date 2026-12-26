@@ -467,5 +467,20 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
    - **范围与软链守卫**：仅扫描并操作严格位于 `<ws_root>/assets/` 内的规范非符号链接常规文件（`fs.canonical(full) == <ws_canon>/assets/<rel>`）；`orphan_assets` 全程零写盘，引用比对同时覆盖原始路径与 URL 百分号解码路径（含 Markdown 图片/链接、HTML `src`/`href` 与 `![[...]]` 嵌入）。
    - **先验后删可逆归档**：`orphan_assets_trash` 拒绝任意非 `assets/` 路径、路径穿越、点路径或符号链接；先核验 `.auto-jade/trash/assets/` 非符号链接，再以 `O_EXCL` 排他方式将原始字节写入 `.auto-jade/trash/assets/<ts>-<idx>-<safe_name>`，完成磁盘存在性、字节大小与 SHA-256 完整性读回校验后才移除 `assets/` 源文件，严禁不可逆硬删或覆写既有归档。
 
+## 19. AutoFlash 零文档污染隔离状态存储、损坏回退与 SM-2 校验契约（PLAN-073 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/flashcards.at`、`scripts/autoflash-client.ts`。验证：`tests/default-editor/073/`（`073-v01` 与 `073-v02`）。
+
+1. **工作区与原文档 100% 零写盘红线**：
+   - `GET /api/flashcards_query`、`POST /api/flashcard_review` 与 `POST /api/flashcard_reset` 全程对用户工作区目录及任意 `.md`/`.ad` 原文档执行**严格零磁盘写入**，绝不向笔记正文写入 `<!--SR:...-->` 注释或修改 Frontmatter。
+   - 全部 SM-2 间隔重复状态唯一落盘于隔离路径 `<user_data_dir>/flashcards-sm2.json`（与 `bookmarks.json`、`base-views.json` 同级隔离）；查询接口在状态文件缺失时返回空默认状态（`corrupt: false`）且对 `<user_data_dir>` 同样零写盘。
+2. **解析语法保护与输入强校验**：
+   - 工作区扫描仅纳入经 `fs.canonical` 核验的非符号链接常规 UTF-8 `.md`/`.ad` 文件，跳过隐藏点目录/点文件、符号链接与非法 UTF-8 字节流；抽取过程严格跳过 YAML Frontmatter（含 BOM + CRLF/LF）、多长度围栏代码块（```` ``` ```` / `~~~`）与单/多反引号行内代码；问答分隔符强制要求两侧空白（` :: `），杜绝 Rust/C++ `std::fs::read` 命名空间误报；挖空语法 `==...==` 仅在显式标注 `#flashcard` 或 `#复习` 的文档中启用并忽略 `====`/`===`。
+   - `POST /api/flashcard_review` 强制校验 `card_id`（1..128 位安全字符 `[A-Za-z0-9_-]`）、`rating ∈ {1, 2, 3, 4}` 及可选 `date_override`（合法格里高利历 `YYYY-MM-DD`），非法输入立即返回 `{ ok: false, error }` 且零写盘。
+3. **确定性定点 SM-2 不变式与损坏安全回退**：
+   - SM-2 易度因子以整数定点 `ease_x100` 存储并强制钳位于 `[130, 350]`（默认 `250`），四档评分（重来重置 `reps=0, iv=1`、困难温和增长、良好 `1 → 6 → round(iv * EF)`、简单奖励增长）全程采用无浮点误差整数算术与 Howard Hinnant 纯整数日历日期加减。
+   - 若 `<user_data_dir>/flashcards-sm2.json` 发生截断、语法损坏、非对象根或版本不匹配，`flashcards_query` 绝不崩溃、绝不覆盖工作区，立即安全回退为空进度并返回 `corrupt: true` 与可读中文诊断；前端通过全量 `escapeHtml`、单调 `loadSeq`、在途 `reviewing` 锁与外部输入框/模态守卫确保零 XSS 与零按键劫持。
+
+
 
 

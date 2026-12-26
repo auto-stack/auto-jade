@@ -1,0 +1,31 @@
+{
+  "plan": "073",
+  "cases": [
+    {
+      "id": "073-v01-flashcards-sm2-backend",
+      "plan": "073",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: GET /api/flashcards_query zero-pollution extraction (Q :: A & #flashcard/#复习 ==cloze== skipping FM/fences/inline backticks/Rust std::fs::read/non-tagged ==/dotdirs/symlinks/non-UTF-8; missing SM-2 file ZERO disk writes; corrupt JSON safe fallback with corrupt:true); POST /api/flashcard_review deterministic fixed-point 4-tier SM-2 math (rating 1 reset, 2 hard, 3 1->6->15, 4 easy, EF floor >=130, invalid input rejection) persisted strictly in <user_data_dir>/flashcards-sm2.json; POST /api/flashcard_reset; 100% ZERO workspace disk writes",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/073/v01-flashcards-sm2-backend.test.mjs"],
+      "expected_assertions": 47,
+      "result_file": "tests/default-editor/073/.results/073-v01-flashcards-sm2-backend.json"
+    },
+    {
+      "id": "073-v02-autoflash-review-vue",
+      "plan": "073",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium E2E test for AutoFlash immersive review stage: Ctrl+Shift+R / Left Ribbon (.jade-ribbon-flashcards) / Ctrl+Shift+P opening, KPI pills & deck filter, Space flipping card to reveal answer & 4 color-coded SM-2 rating buttons, pressing 3 rating & advancing queue, persistence across page reload, clickable 第 L 行 ↗ jumping to exact source line, XSS escaping, overlay mutual exclusion (Ctrl+Shift+H), Escape returning focus to .cm-content, ZERO workspace disk writes, and genuine Dark + Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/073/v02-autoflash-review-vue.test.mjs"],
+      "expected_assertions": 29,
+      "result_file": "tests/default-editor/073/.results/073-v02-autoflash-review-vue.json"
+    }
+  ]
+}

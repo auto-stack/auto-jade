@@ -977,6 +977,9 @@ store EditorStore {
         // —— PLAN-072: AutoMigrate 本地知识资产迁移、离线静态 HTML 知识站导出与孤儿附件安全清理 ——
         var migrate_open bool = false
         var migrate_refresh_seq int = 0
+        // —— PLAN-073: AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习引擎（零污染原文） ——
+        var flashcards_open bool = false
+        var flashcards_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1069,6 +1072,8 @@ store EditorStore {
         PulseOpen, PulseClose, PulseToggle, PulseBumpRefresh,
         // PLAN-072: AutoMigrate Asset Importer, Static HTML Site Exporter & Orphan Assets
         MigrateOpen, MigrateClose, MigrateToggle, MigrateBumpRefresh,
+        // PLAN-073: AutoFlash Spaced Repetition Deck & Isolated SM-2 Engine
+        FlashcardsOpen, FlashcardsClose, FlashcardsToggle, FlashcardsBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6430,6 +6435,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .pub_open = true
             .pub_result_ok = false
             .pub_result_path = ""
@@ -6565,6 +6571,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .graph_open = true
             .graph_refresh_seq = .graph_refresh_seq + 1
         }
@@ -6651,6 +6658,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .base_open = true
             .base_refresh_seq = .base_refresh_seq + 1
         }
@@ -6707,6 +6715,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .tpl_mode = if mode == "new" { "new" } else { "insert" }
             .tpl_open = true
             .tpl_refresh_seq = .tpl_refresh_seq + 1
@@ -6755,6 +6764,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .canvas_open = true
             .canvas_refresh_seq = .canvas_refresh_seq + 1
         }
@@ -6791,6 +6801,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .health_open = true
             .health_refresh_seq = .health_refresh_seq + 1
         }
@@ -6817,6 +6828,7 @@ store EditorStore {
         .CalendarOpen -> {
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .calendar_open = true
             .calendar_refresh_seq = .calendar_refresh_seq + 1
         }
@@ -6847,6 +6859,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .hybrid_open = true
             .hybrid_refresh_seq = .hybrid_refresh_seq + 1
         }
@@ -6883,6 +6896,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .tasks_open = true
             .tasks_refresh_seq = .tasks_refresh_seq + 1
         }
@@ -6921,6 +6935,7 @@ store EditorStore {
             .mindmap_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .slides_open = true
             .slides_refresh_seq = .slides_refresh_seq + 1
         }
@@ -6958,6 +6973,7 @@ store EditorStore {
             .slides_open = false
             .pulse_open = false
             .migrate_open = false
+            .flashcards_open = false
             .mindmap_open = true
             .mindmap_refresh_seq = .mindmap_refresh_seq + 1
         }
@@ -6997,6 +7013,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .migrate_open = false
+            .flashcards_open = false
             .pulse_open = true
             .pulse_refresh_seq = .pulse_refresh_seq + 1
         }
@@ -7036,6 +7053,7 @@ store EditorStore {
             .slides_open = false
             .mindmap_open = false
             .pulse_open = false
+            .flashcards_open = false
             .migrate_open = true
             .migrate_refresh_seq = .migrate_refresh_seq + 1
         }
@@ -7057,6 +7075,46 @@ store EditorStore {
 
         .MigrateBumpRefresh -> {
             .migrate_refresh_seq = .migrate_refresh_seq + 1
+        }
+
+        // ---- PLAN-073: AutoFlash Spaced Repetition Deck & Isolated SM-2 Engine ----
+
+        .FlashcardsOpen -> {
+            .focus_mode = false
+            .graph_open = false
+            .base_open = false
+            .canvas_open = false
+            .health_open = false
+            .calendar_open = false
+            .hybrid_open = false
+            .pub_open = false
+            .tpl_open = false
+            .tasks_open = false
+            .slides_open = false
+            .mindmap_open = false
+            .pulse_open = false
+            .migrate_open = false
+            .flashcards_open = true
+            .flashcards_refresh_seq = .flashcards_refresh_seq + 1
+        }
+
+        .FlashcardsClose -> {
+            if .flashcards_open {
+                .flashcards_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .FlashcardsToggle -> {
+            if .flashcards_open {
+                store.FlashcardsClose()
+            } else {
+                store.FlashcardsOpen()
+            }
+        }
+
+        .FlashcardsBumpRefresh -> {
+            .flashcards_refresh_seq = .flashcards_refresh_seq + 1
         }
     }
 }

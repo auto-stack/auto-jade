@@ -408,6 +408,19 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoMigrate 弹层以及离线静态站的嵌套图片附件自动拷贝留待后续批次评估。
 
+### 1.28 AutoFlash 卡片盒与本地隔离 SM-2 间隔重复复习工作台（PLAN-073 · SD-01）
+
+> 状态：**已交付（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成）**。权威实现：`auto-jade` `src/back/{flashcards,api}.at`、`src/front/{flashcards_panel,editor_store,pkm_util,app}.at`、`scripts/{autoflash-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/073/`（`073-v01-flashcards-sm2-backend`、`073-v02-autoflash-review-vue`）。
+
+| 能力 | Vue 轨（`FlashcardsOverlay` / `autoflash.ts`） | 后端契约（`src/back/flashcards.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| AutoFlash 沉浸式复习工作台（`.jade-flash-overlay`） | 支持左侧 Ribbon 闪电图标（`.jade-ribbon-flashcards`）、`Ctrl+Shift+R`、视图菜单「间隔重复闪卡复习」与 `Ctrl+Shift+P`「打开间隔重复闪卡复习 (AutoFlash)」唤起；顶栏展示 `零原文污染 · SM-2 独立存储` 翠绿徽章、卡组筛选下拉、`待复习`/`新卡`/`已掌握` 统计胶囊与关闭钮；与其他主区浮层完全互斥，`Escape` 关闭并归还焦点至 `.cm-content` | `GET /api/flashcards_query` 纯只读扫描工作区合法非软链 UTF-8 `.md`/`.ad`（跳过点目录、符号链接、非 UTF-8、YAML Frontmatter、多长度围栏代码块与单/多反引号行内代码），合并 `<user_data_dir>/flashcards-sm2.json` 进度并返回卡组统计、卡片队列与 4 档预测间隔；全部 JSON 字符串经 `json.encode(s)` 转义 | 缺失状态文件零写盘；损坏 JSON 回退空进度并带 `corrupt: true` 与诊断提示；全链路 `escapeHtml` 杜绝 XSS |
+| 双语法零侵入纯文本闪卡抽取 | 问答卡展示「问答卡」徽章与正面/背面答案；挖空卡自动将 `[...]` 遮罩高亮渲染并于翻面后突出显示挖空答案与原句语境；卡片右上角提供 `文件名 : 第 L 行 ↗` 溯源跳源按钮，点击关闭浮层并精准定位源码第 `L` 行（零修改） | 规则 A（单行问答 `qa`）：仅当 `::` 两侧均有空白（` :: `）且位于行内反引号外、去列表前缀后正反面均非空时抽取（彻底杜绝 Rust `std::fs::read`/C++ `a::b` 误报）；规则 B（高亮挖空 `cloze`）：仅在含 `#flashcard`/`#复习`（YAML `tags` 或正文行内标签）的文档中抽取非空 `==关键词==`（忽略 `====`/`===` 与反引号内高亮） | 以 `path\|kind\|front\|back` 计算确定性 124 位十六进制 `card_id`，无需向原文写入任何 `<!--SR:...-->` 注释 |
+| 确定性定点 SM-2 键盘快评与进度持久化 | `Space` 翻面显示背面答案、SM-2 元信息（`EF 2.50 · 重复 N 次`）与 4 档色阶评分按钮（`[1] 重来` / `[2] 困难` / `[3] 良好` / `[4] 简单` 及实时预测天数）；支持键盘 `1`–`4` 快评推进队列并更新底部进度条；队列完成后展示庆祝空态与 `重置复习进度`/`刷新队列` 入口 | `POST /api/flashcard_review(card_id, rating, date_override)` 执行确定性整数定点 SM-2 迭代（`ease_x100 ∈ [130, 350]`，默认 `250`）并仅落盘至 `<user_data_dir>/flashcards-sm2.json`；`POST /api/flashcard_reset(card_id)` 支持单卡或全量清空独立状态文件 | 严格单调 `loadSeq` + 在途 `reviewing` 锁防连击竞态；键盘监听严格避让 `<input>`/`<textarea>`/`<select>` 与外部模态弹窗；工作区与原文档 100% 零写盘 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoFlash 复习舞台与多行块级问答语法留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

@@ -1,0 +1,2025 @@
+// back/flashcards.at — PLAN-073 AutoFlash Spaced Repetition Deck & Isolated SM-2 Engine.
+//
+// Zero-Pollution Invariants:
+//   - GET /api/flashcards_query is 100% read-only on BOTH the workspace AND <user_data_dir>:
+//       * Scans all verified canonical non-symlink UTF-8 .md/.ad files in the workspace
+//         (skipping hidden dotdirs/dotfiles, symlinks, and non-UTF-8 files).
+//       * Strictly skips YAML Frontmatter [0, fmEnd) (BOM + CRLF/LF), multi-length fenced
+//         code blocks (``` / ~~~), and single/multi-backtick inline code spans.
+//       * Rule A (QA): line containing ` :: ` (whitespace on BOTH sides, outside inline
+//         backticks) with non-empty trimmed front (optional leading list marker stripped)
+//         and non-empty trimmed back -> kind = "qa". Rust `std::fs::read` / C++ `a::b`
+//         without surrounding spaces is NEVER extracted.
+//       * Rule B (Cloze): ONLY in documents carrying `#flashcard` or `#复习` (YAML frontmatter
+//         tags OR inline tag outside fences/inline backticks), extracts each non-empty
+//         `==target==` (outside inline backticks; ignores empty `====` and `===`), yielding
+//         `front` with `[...]`, `cloze_answer`, `full_text`, and `back`, kind = "cloze".
+//       * Reads SM-2 progress strictly from <user_data_dir>/flashcards-sm2.json:
+//           - Missing file -> default empty state (`corrupt: false`) with ZERO disk writes.
+//           - Corrupt/truncated/non-object JSON -> safe empty fallback (`corrupt: true`)
+//             with diagnostic message and ZERO disk writes.
+//   - POST /api/flashcard_review(card_id, rating, date_override):
+//       * Validates card_id, rating in 1..4, and optional calendar-valid date_override.
+//       * Executes deterministic fixed-point SuperMemo-2 (ease_x100 in [130, 350]).
+//       * Persists strictly to <user_data_dir>/flashcards-sm2.json — ZERO workspace/doc writes!
+//   - POST /api/flashcard_reset(card_id):
+//       * Clears one card_id or all records strictly inside <user_data_dir>/flashcards-sm2.json
+//         with ZERO workspace/doc writes!
+//   - All JSON string serialization uses `json.encode(s)` (RFC 8259).
+
+use wsys
+use util
+use ranges: blen, cw
+use document_catalog: DocPage, doc_ext_of, doc_stem_of
+
+// ===== JSON & String Helpers =====
+
+fn fc_bool_str(b bool) str {
+    if b { return "true" }
+    return "false"
+}
+
+fn fc_json_str(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc
+    }
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return "\"" + r + "\""
+}
+
+fn fc_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn fc_parent_dir(p str) str {
+    var norm str = p.replace("\\", "/")
+    var segs = norm.split("/")
+    if segs.len() < 2 {
+        return ""
+    }
+    var out str = ""
+    var i int = 0
+    var n int = segs.len() - 1
+    while i < n {
+        if i > 0 {
+            out = out + "/"
+        }
+        var seg str = segs[i]
+        out = out + seg
+        i = i + 1
+    }
+    return out
+}
+
+fn fc_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn fc_is_digit_byte(ch str) bool {
+    return blen(ch) == 1 && ch >= "0" && ch <= "9"
+}
+
+fn fc_all_digits(s str) bool {
+    if s == "" { return false }
+    var n int = blen(s)
+    var i int = 0
+    while i < n {
+        if !fc_is_digit_byte(s.sub(i, i + 1)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn fc_is_safe_card_id(s str) bool {
+    var n int = blen(s)
+    if n < 1 || n > 128 {
+        return false
+    }
+    var i int = 0
+    while i < n {
+        var cp int = s.sub(i, i + 1).char_at(0).to_codepoint()
+        var ok bool = false
+        if cp >= 48 && cp <= 57 { ok = true }
+        if cp >= 97 && cp <= 122 { ok = true }
+        if cp >= 65 && cp <= 90 { ok = true }
+        if cp == 95 || cp == 45 { ok = true }
+        if !ok {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn fc_hex_digit(v int) str {
+    if v == 0 { return "0" }
+    if v == 1 { return "1" }
+    if v == 2 { return "2" }
+    if v == 3 { return "3" }
+    if v == 4 { return "4" }
+    if v == 5 { return "5" }
+    if v == 6 { return "6" }
+    if v == 7 { return "7" }
+    if v == 8 { return "8" }
+    if v == 9 { return "9" }
+    if v == 10 { return "a" }
+    if v == 11 { return "b" }
+    if v == 12 { return "c" }
+    if v == 13 { return "d" }
+    if v == 14 { return "e" }
+    return "f"
+}
+
+fn fc_u31_to_hex8(v_in int) str {
+    var v int = v_in
+    if v < 0 { v = -v }
+    var d7 int = (v / 268435456) % 16
+    var d6 int = (v / 16777216) % 16
+    var d5 int = (v / 1048576) % 16
+    var d4 int = (v / 65536) % 16
+    var d3 int = (v / 4096) % 16
+    var d2 int = (v / 256) % 16
+    var d1 int = (v / 16) % 16
+    var d0 int = v % 16
+    return fc_hex_digit(d7) + fc_hex_digit(d6) + fc_hex_digit(d5) + fc_hex_digit(d4) + fc_hex_digit(d3) + fc_hex_digit(d2) + fc_hex_digit(d1) + fc_hex_digit(d0)
+}
+
+/// Deterministic 124-bit lowercase hex digest (32 hex chars) over Unicode codepoints.
+/// Pure i64 arithmetic (all intermediates < 2^48, zero overflow, zero Hash.sha256 str-Void pitfall).
+fn fc_hash_hex(s str) str {
+    var h1 int = 5381
+    var h2 int = 216613626
+    var h3 int = 987654321
+    var h4 int = 135792468
+    var m1 int = 2147483647
+    var m2 int = 2147483629
+    var m3 int = 2147483587
+    var m4 int = 2147483579
+    var n int = s.len()
+    var i int = 0
+    while i < n {
+        var cp int = s.char_at(i).to_codepoint()
+        if cp < 0 { cp = 0 }
+        h1 = (h1 * 131 + cp + 1) % m1
+        h2 = (h2 * 1313 + cp + 17) % m2
+        h3 = (h3 * 13131 + cp + 37) % m3
+        h4 = (h4 * 31337 + cp + 73) % m4
+        i = i + 1
+    }
+    h1 = (h1 * 131 + n + 97) % m1
+    h2 = (h2 * 1313 + n + 193) % m2
+    h3 = (h3 * 13131 + n + 389) % m3
+    h4 = (h4 * 31337 + n + 769) % m4
+    return fc_u31_to_hex8(h1) + fc_u31_to_hex8(h2) + fc_u31_to_hex8(h3) + fc_u31_to_hex8(h4)
+}
+
+fn fc_ascii_lower_byte(ch str) str {
+    if ch == "A" { return "a" }
+    if ch == "B" { return "b" }
+    if ch == "C" { return "c" }
+    if ch == "D" { return "d" }
+    if ch == "E" { return "e" }
+    if ch == "F" { return "f" }
+    if ch == "G" { return "g" }
+    if ch == "H" { return "h" }
+    if ch == "I" { return "i" }
+    if ch == "J" { return "j" }
+    if ch == "K" { return "k" }
+    if ch == "L" { return "l" }
+    if ch == "M" { return "m" }
+    if ch == "N" { return "n" }
+    if ch == "O" { return "o" }
+    if ch == "P" { return "p" }
+    if ch == "Q" { return "q" }
+    if ch == "R" { return "r" }
+    if ch == "S" { return "s" }
+    if ch == "T" { return "t" }
+    if ch == "U" { return "u" }
+    if ch == "V" { return "v" }
+    if ch == "W" { return "w" }
+    if ch == "X" { return "x" }
+    if ch == "Y" { return "y" }
+    if ch == "Z" { return "z" }
+    return ch
+}
+
+fn fc_ascii_lower(s str) str {
+    var n int = blen(s)
+    var i int = 0
+    var out str = ""
+    while i < n {
+        var w int = cw(s, i)
+        if w <= 0 { w = 1 }
+        if w == 1 {
+            out = out + fc_ascii_lower_byte(s.sub(i, i + 1))
+        } else {
+            out = out + s.sub(i, i + w)
+        }
+        i = i + w
+    }
+    return out
+}
+
+// ===== Calendar & Civil Date Math (Howard Hinnant) =====
+
+fn fc_is_leap_year(y int) bool {
+    if y % 400 == 0 { return true }
+    if y % 100 == 0 { return false }
+    return y % 4 == 0
+}
+
+fn fc_days_in_month(y int, m int) int {
+    if m == 1 || m == 3 || m == 5 || m == 7 || m == 8 || m == 10 || m == 12 { return 31 }
+    if m == 4 || m == 6 || m == 9 || m == 11 { return 30 }
+    if m == 2 {
+        if fc_is_leap_year(y) { return 29 }
+        return 28
+    }
+    return 0
+}
+
+fn fc_is_valid_date_key(key str) bool {
+    if blen(key) != 10 { return false }
+    if key.sub(4, 5) != "-" || key.sub(7, 8) != "-" { return false }
+    var ys str = key.sub(0, 4)
+    var ms str = key.sub(5, 7)
+    var ds str = key.sub(8, 10)
+    if !fc_all_digits(ys) || !fc_all_digits(ms) || !fc_all_digits(ds) {
+        return false
+    }
+    var y int = util.parse_int(ys)
+    var m int = util.parse_int(ms)
+    var d int = util.parse_int(ds)
+    if y < 1900 || y > 2999 { return false }
+    if m < 1 || m > 12 { return false }
+    var max_d int = fc_days_in_month(y, m)
+    if d < 1 || d > max_d { return false }
+    return true
+}
+
+fn fc_pad2(n int) str {
+    if n < 10 { return "0" + n.str() }
+    return n.str()
+}
+
+fn fc_pad4(n int) str {
+    if n < 10 { return "000" + n.str() }
+    if n < 100 { return "00" + n.str() }
+    if n < 1000 { return "0" + n.str() }
+    return n.str()
+}
+
+fn fc_days_from_civil(y_in int, m int, d int) int {
+    var y int = y_in
+    if m <= 2 { y = y - 1 }
+    var era int = 0
+    if y >= 0 {
+        era = y / 400
+    } else {
+        era = (y - 399) / 400
+    }
+    var yoe int = y - era * 400
+    var mp int = m - 3
+    if m <= 2 { mp = m + 9 }
+    var doy int = (153 * mp + 2) / 5 + d - 1
+    var doe int = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+fn fc_civil_from_days(z_in int) str {
+    var z int = z_in + 719468
+    var era int = 0
+    if z >= 0 {
+        era = z / 146097
+    } else {
+        era = (z - 146096) / 146097
+    }
+    var doe int = z - era * 146097
+    var yoe int = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    var y int = yoe + era * 400
+    var doy int = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    var mp int = (5 * doy + 2) / 153
+    var d int = doy - (153 * mp + 2) / 5 + 1
+    var m int = mp + 3
+    if mp >= 10 { m = mp - 9 }
+    if m <= 2 { y = y + 1 }
+    return fc_pad4(y) + "-" + fc_pad2(m) + "-" + fc_pad2(d)
+}
+
+fn fc_date_to_days(key str) int {
+    var y int = util.parse_int(key.sub(0, 4))
+    var m int = util.parse_int(key.sub(5, 7))
+    var d int = util.parse_int(key.sub(8, 10))
+    return fc_days_from_civil(y, m, d)
+}
+
+fn fc_local_day_safe() str {
+    var d str = util.local_day()
+    if fc_is_valid_date_key(d) {
+        return d
+    }
+    return "1970-01-01"
+}
+
+// ===== Verified Canonical Non-Symlink Workspace Doc Walker =====
+
+fn fc_has_control_or_backslash(s str) bool {
+    if s.contains("\\") { return true }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn fc_validate_doc_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" { return "" }
+    if fc_has_control_or_backslash(raw) || fc_has_control_or_backslash(t) { return "" }
+    if t.starts_with("/") || t.ends_with("/") { return "" }
+    if t.contains(":") { return "" }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." { return "" }
+        if seg.starts_with(".") { return "" }
+        i = i + 1
+    }
+    if doc_ext_of(t) == "" { return "" }
+    if doc_stem_of(t) == "" { return "" }
+    return t
+}
+
+fn fc_verify_existing_doc(norm str) str {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) { return "not-found" }
+    if File.is_dir(full) { return "is-dir" }
+    var ws_canon str = fc_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = fc_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" { return "out-of-scope" }
+    var expected str = ws_canon + "/" + norm
+    if file_canon != expected { return "out-of-scope" }
+    return "ok"
+}
+
+fn fc_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+fn fc_collect_verified_docs() List<DocPage> {
+    var out List<DocPage> = []
+    var ws str = wsys.root_dir()
+    var tj str = fs.tree(ws, 8)
+    var segs List<str> = tj.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = fc_decode_tree_id(head[0])
+                var norm str = fc_validate_doc_path(rel)
+                if norm != "" && fc_verify_existing_doc(norm) == "ok" {
+                    var fx str = doc_ext_of(norm)
+                    var stem str = doc_stem_of(norm)
+                    out.push(DocPage { stem: stem, rel: norm, fmt: fx })
+                }
+            }
+        }
+        i = i + 1
+    }
+    // Deterministic lexicographical sort by rel path (insertion sort).
+    var a int = 1
+    while a < out.len() {
+        var cur DocPage = out[a]
+        var b int = a - 1
+        while b >= 0 && out[b].rel > cur.rel {
+            out[b + 1] = out[b]
+            b = b - 1
+        }
+        out[b + 1] = cur
+        a = a + 1
+    }
+    return out
+}
+
+// ===== Isolated SM-2 State File (<user_data_dir>/flashcards-sm2.json) =====
+
+type FcSm2Rec = {
+    card_id: str
+    ease_x100: int
+    interval_days: int
+    repetitions: int
+    due_date: str
+    last_reviewed: str
+}
+
+type FcStoreLoad = {
+    source: str
+    corrupt: bool
+    diagnostic: str
+    records: List<FcSm2Rec>
+}
+
+fn fc_state_file_path() str {
+    var ov str = Env.get("AUTO_JADE_FLASHCARDS_PATH").trim()
+    if ov != "" {
+        return ov
+    }
+    var base str = wsys.user_data_dir()
+    if base == "" {
+        return ""
+    }
+    return base + "/flashcards-sm2.json"
+}
+
+fn fc_is_ws_byte(ch str) bool {
+    return ch == " " || ch == "\t" || ch == "\n" || ch == "\r"
+}
+
+fn fc_validate_json_container(src str, open_ch str, close_ch str) bool {
+    var t str = src.trim()
+    var slen int = blen(t)
+    if slen < 2 { return false }
+    if t.sub(0, 1) != open_ch || t.sub(slen - 1, slen) != close_ch {
+        return false
+    }
+    var i int = 0
+    var in_str bool = false
+    var esc bool = false
+    var brace int = 0
+    var bracket int = 0
+    var closed_root bool = false
+    while i < slen {
+        var w int = cw(t, i)
+        if w <= 0 { w = 1 }
+        var ch str = t.sub(i, i + w)
+        if closed_root {
+            return false
+        }
+        if in_str {
+            if esc {
+                esc = false
+            } else if ch == "\\" {
+                esc = true
+            } else if ch == "\"" {
+                in_str = false
+            }
+        } else {
+            if ch == "\"" {
+                in_str = true
+            } else if ch == "{" {
+                brace = brace + 1
+            } else if ch == "}" {
+                brace = brace - 1
+                if brace < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            } else if ch == "[" {
+                bracket = bracket + 1
+            } else if ch == "]" {
+                bracket = bracket - 1
+                if bracket < 0 { return false }
+                if brace == 0 && bracket == 0 { closed_root = true }
+            }
+        }
+        i = i + w
+    }
+    return !in_str && brace == 0 && bracket == 0 && closed_root
+}
+
+/// Extracts raw top-level JSON value token for `field` inside a JSON object string `{...}`.
+/// Returns "" if not found or malformed.
+fn fc_extract_raw_field(obj_str str, field str) str {
+    var s str = obj_str.trim()
+    var slen int = blen(s)
+    if slen < 2 || s.sub(0, 1) != "{" || s.sub(slen - 1, slen) != "}" {
+        return ""
+    }
+    var i int = 1
+    var limit int = slen - 1
+    while i < limit {
+        while i < limit && (fc_is_ws_byte(s.sub(i, i + 1)) || s.sub(i, i + 1) == ",") {
+            i = i + 1
+        }
+        if i >= limit { break }
+        if s.sub(i, i + 1) != "\"" { return "" }
+        var kstart int = i + 1
+        i = i + 1
+        var esc bool = false
+        while i < limit {
+            var w int = cw(s, i)
+            if w <= 0 { w = 1 }
+            var ch str = s.sub(i, i + w)
+            if esc {
+                esc = false
+            } else if ch == "\\" {
+                esc = true
+            } else if ch == "\"" {
+                break
+            }
+            i = i + w
+        }
+        if i >= limit { return "" }
+        var key str = s.sub(kstart, i)
+        i = i + 1
+        while i < limit && fc_is_ws_byte(s.sub(i, i + 1)) {
+            i = i + 1
+        }
+        if i >= limit || s.sub(i, i + 1) != ":" { return "" }
+        i = i + 1
+        while i < limit && fc_is_ws_byte(s.sub(i, i + 1)) {
+            i = i + 1
+        }
+        if i >= limit { return "" }
+        var vstart int = i
+        var fc str = s.sub(i, i + 1)
+        if fc == "\"" {
+            i = i + 1
+            var vesc bool = false
+            while i < limit {
+                var vw int = cw(s, i)
+                if vw <= 0 { vw = 1 }
+                var vch str = s.sub(i, i + vw)
+                if vesc {
+                    vesc = false
+                } else if vch == "\\" {
+                    vesc = true
+                } else if vch == "\"" {
+                    i = i + 1
+                    break
+                }
+                i = i + vw
+            }
+        } else if fc == "{" || fc == "[" {
+            var depth int = 0
+            var vin_str bool = false
+            var vesc2 bool = false
+            while i < limit {
+                var vw2 int = cw(s, i)
+                if vw2 <= 0 { vw2 = 1 }
+                var vch2 str = s.sub(i, i + vw2)
+                if vin_str {
+                    if vesc2 { vesc2 = false }
+                    else if vch2 == "\\" { vesc2 = true }
+                    else if vch2 == "\"" { vin_str = false }
+                } else {
+                    if vch2 == "\"" { vin_str = true }
+                    else if vch2 == "{" || vch2 == "[" { depth = depth + 1 }
+                    else if vch2 == "}" || vch2 == "]" {
+                        depth = depth - 1
+                        if depth == 0 {
+                            i = i + 1
+                            break
+                        }
+                    }
+                }
+                i = i + vw2
+            }
+        } else {
+            while i < limit && s.sub(i, i + 1) != "," && !fc_is_ws_byte(s.sub(i, i + 1)) {
+                i = i + 1
+            }
+        }
+        var raw_val str = s.sub(vstart, i).trim()
+        if key == field {
+            return raw_val
+        }
+    }
+    return ""
+}
+
+fn fc_unquote_json_str(raw str) str {
+    var t str = raw.trim()
+    if t == "" { return "" }
+    var out str = ""
+    try {
+        var p = json.parse(t)
+        out = json.as_string(p)
+        return out
+    } catch (e) {
+        out = ""
+    }
+    var n int = blen(t)
+    if n >= 2 && t.sub(0, 1) == "\"" && t.sub(n - 1, n) == "\"" {
+        var inner str = t.sub(1, n - 1)
+        inner = inner.replace("\\\"", "\"")
+        inner = inner.replace("\\\\", "\\")
+        return inner
+    }
+    return ""
+}
+
+fn fc_parse_nonneg_int(raw str, fallback int) int {
+    var t str = raw.trim()
+    if !fc_all_digits(t) {
+        return fallback
+    }
+    return util.parse_int(t)
+}
+
+/// Splits a JSON array of objects `[{...},{...}]` into ["ok", obj1, obj2, ...] or ["err"].
+fn fc_split_json_objects(arr_src str) List<str> {
+    var out List<str> = []
+    if !fc_validate_json_container(arr_src, "[", "]") {
+        out.push("err")
+        return out
+    }
+    var t str = arr_src.trim()
+    var inner str = t.sub(1, blen(t) - 1)
+    out.push("ok")
+    var slen int = blen(inner)
+    var i int = 0
+    while i < slen {
+        while i < slen && (fc_is_ws_byte(inner.sub(i, i + 1)) || inner.sub(i, i + 1) == ",") {
+            i = i + 1
+        }
+        if i >= slen { break }
+        if inner.sub(i, i + 1) != "{" {
+            var bad List<str> = []
+            bad.push("err")
+            return bad
+        }
+        var start int = i
+        var in_str bool = false
+        var esc bool = false
+        var depth int = 0
+        while i < slen {
+            var w int = cw(inner, i)
+            if w <= 0 { w = 1 }
+            var ch str = inner.sub(i, i + w)
+            if in_str {
+                if esc { esc = false }
+                else if ch == "\\" { esc = true }
+                else if ch == "\"" { in_str = false }
+            } else {
+                if ch == "\"" { in_str = true }
+                else if ch == "{" { depth = depth + 1 }
+                else if ch == "}" {
+                    depth = depth - 1
+                    if depth == 0 {
+                        i = i + 1
+                        break
+                    }
+                }
+            }
+            i = i + w
+        }
+        if depth != 0 {
+            var bad2 List<str> = []
+            bad2.push("err")
+            return bad2
+        }
+        out.push(inner.sub(start, i))
+    }
+    return out
+}
+
+fn fc_clamp_ease(ef int) int {
+    if ef < 130 { return 130 }
+    if ef > 350 { return 350 }
+    return ef
+}
+
+fn fc_upsert_rec(records List<FcSm2Rec>, rec FcSm2Rec) List<FcSm2Rec> {
+    var out List<FcSm2Rec> = []
+    var replaced bool = false
+    var i int = 0
+    while i < records.len() {
+        var cur FcSm2Rec = records[i]
+        if cur.card_id == rec.card_id {
+            out.push(rec)
+            replaced = true
+        } else {
+            out.push(cur)
+        }
+        i = i + 1
+    }
+    if !replaced {
+        out.push(rec)
+    }
+    return out
+}
+
+fn fc_find_rec_idx(records List<FcSm2Rec>, cid str) int {
+    var i int = 0
+    while i < records.len() {
+        if records[i].card_id == cid {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+/// Strictly read-only load of `<user_data_dir>/flashcards-sm2.json`.
+/// Missing -> default empty (corrupt=false, ZERO disk writes).
+/// Corrupt/truncated/non-object -> fallback empty (corrupt=true, diagnostic, ZERO disk writes).
+fn fc_load_store() FcStoreLoad {
+    var empty List<FcSm2Rec> = []
+    var pf str = fc_state_file_path()
+    if pf == "" || !File.exists(pf) {
+        return FcStoreLoad { source: "default", corrupt: false, diagnostic: "", records: empty }
+    }
+    var raw str = ""
+    try {
+        raw = File.read_text(pf)
+    } catch (e) {
+        return FcStoreLoad {
+            source: "fallback-corrupt",
+            corrupt: true,
+            diagnostic: "无法读取 SM-2 状态文件，已安全回退为空进度（工作区零影响）",
+            records: empty
+        }
+    }
+    // Validate JSON syntax via json.parse + root object container check
+    var parsed_ok bool = true
+    try {
+        var _p = json.parse(raw)
+        if !fc_validate_json_container(raw, "{", "}") {
+            parsed_ok = false
+        }
+    } catch (e) {
+        parsed_ok = false
+    }
+    if !parsed_ok {
+        return FcStoreLoad {
+            source: "fallback-corrupt",
+            corrupt: true,
+            diagnostic: "SM-2 复习进度文件已损坏或截断，已安全回退为空进度（原文文档与工作区零影响）",
+            records: empty
+        }
+    }
+    var ver_raw str = fc_extract_raw_field(raw, "version")
+    if ver_raw != "1" {
+        return FcStoreLoad {
+            source: "fallback-corrupt",
+            corrupt: true,
+            diagnostic: "SM-2 状态文件版本不受支持，已安全回退为空进度（原文文档与工作区零影响）",
+            records: empty
+        }
+    }
+    var recs_raw str = fc_extract_raw_field(raw, "records")
+    if recs_raw == "" {
+        return FcStoreLoad {
+            source: "fallback-corrupt",
+            corrupt: true,
+            diagnostic: "SM-2 状态文件缺少 records 列表，已安全回退为空进度（原文文档与工作区零影响）",
+            records: empty
+        }
+    }
+    var objs = fc_split_json_objects(recs_raw)
+    if objs.len() == 0 || objs[0] != "ok" {
+        return FcStoreLoad {
+            source: "fallback-corrupt",
+            corrupt: true,
+            diagnostic: "SM-2 状态记录数组格式损坏，已安全回退为空进度（原文文档与工作区零影响）",
+            records: empty
+        }
+    }
+    var recs List<FcSm2Rec> = []
+    var i int = 1
+    while i < objs.len() {
+        var obj str = objs[i]
+        var cid str = fc_unquote_json_str(fc_extract_raw_field(obj, "card_id")).trim()
+        if fc_is_safe_card_id(cid) {
+            var ef int = fc_clamp_ease(fc_parse_nonneg_int(fc_extract_raw_field(obj, "ease_x100"), 250))
+            var iv int = fc_parse_nonneg_int(fc_extract_raw_field(obj, "interval_days"), 0)
+            var reps int = fc_parse_nonneg_int(fc_extract_raw_field(obj, "repetitions"), 0)
+            var due str = fc_unquote_json_str(fc_extract_raw_field(obj, "due_date")).trim()
+            if due != "" && !fc_is_valid_date_key(due) {
+                due = ""
+            }
+            var lr str = fc_unquote_json_str(fc_extract_raw_field(obj, "last_reviewed")).trim()
+            if lr != "" && !fc_is_valid_date_key(lr) {
+                lr = ""
+            }
+            recs = fc_upsert_rec(recs, FcSm2Rec {
+                card_id: cid,
+                ease_x100: ef,
+                interval_days: iv,
+                repetitions: reps,
+                due_date: due,
+                last_reviewed: lr
+            })
+        }
+        i = i + 1
+    }
+    return FcStoreLoad { source: "disk", corrupt: false, diagnostic: "", records: recs }
+}
+
+/// Persists SM-2 records strictly into `<user_data_dir>/flashcards-sm2.json`.
+/// NEVER writes anywhere inside the user workspace directory!
+fn fc_save_store(records List<FcSm2Rec>) str {
+    var pf str = fc_state_file_path()
+    if pf == "" {
+        return "no-user-data-dir"
+    }
+    var parent str = fc_parent_dir(pf)
+    if parent != "" && !File.is_dir(parent) {
+        fs.mkdir_all(parent)
+    }
+    var out str = "{\n  \"version\": 1,\n  \"records\": [\n"
+    var i int = 0
+    while i < records.len() {
+        var r FcSm2Rec = records[i]
+        if i > 0 {
+            out = out + ",\n"
+        }
+        out = out + "    {\"card_id\":" + fc_json_str(r.card_id)
+        out = out + ",\"ease_x100\":" + r.ease_x100.str()
+        out = out + ",\"interval_days\":" + r.interval_days.str()
+        out = out + ",\"repetitions\":" + r.repetitions.str()
+        out = out + ",\"due_date\":" + fc_json_str(r.due_date)
+        out = out + ",\"last_reviewed\":" + fc_json_str(r.last_reviewed) + "}"
+        i = i + 1
+    }
+    if records.len() > 0 {
+        out = out + "\n"
+    }
+    out = out + "  ]\n}\n"
+    File.write_text(pf, out)
+    if !File.exists(pf) {
+        return "write-failed"
+    }
+    return "ok"
+}
+
+// ===== Deterministic Fixed-Point SM-2 Scheduler =====
+
+type FcSm2Next = {
+    ease_x100: int
+    interval_days: int
+    repetitions: int
+    due_date: str
+}
+
+/// Pure deterministic fixed-point SuperMemo-2 transition:
+///   - ease_x100 in [130, 350] (default 250 = 2.50)
+///   - rating == 1 (重来): reps = 0, iv = 1, ease = max(130, ease - 20)
+///   - rating == 2 (困难): reps += 1, iv = (reps==1 ? 1 : max(2, (iv*120+50)/100)), ease = max(130, ease - 15)
+///   - rating == 3 (良好): reps += 1, iv = (reps==1 ? 1 : reps==2 ? 6 : max(iv+1, (iv*ease+50)/100)), ease = ease
+///   - rating == 4 (简单): reps += 1, iv = (reps==1 ? 4 : reps==2 ? 10 : max(iv+2, (iv*ease*130+5000)/10000)), ease = min(350, ease + 15)
+///   - due_date = civil_from_days(today_day + new_iv)
+fn fc_sm2_next(ease_in int, iv_in int, reps_in int, rating int, today_day int) FcSm2Next {
+    var ef int = ease_in
+    if ef <= 0 { ef = 250 }
+    ef = fc_clamp_ease(ef)
+    var iv int = iv_in
+    if iv < 0 { iv = 0 }
+    var reps int = reps_in
+    if reps < 0 { reps = 0 }
+
+    var new_reps int = reps
+    var new_iv int = 1
+    var new_ease int = ef
+
+    if rating == 1 {
+        new_reps = 0
+        new_iv = 1
+        new_ease = ef - 20
+        if new_ease < 130 { new_ease = 130 }
+    } else if rating == 2 {
+        new_reps = reps + 1
+        if new_reps == 1 {
+            new_iv = 1
+        } else {
+            var calc2 int = (iv * 120 + 50) / 100
+            if calc2 < 2 { calc2 = 2 }
+            new_iv = calc2
+        }
+        new_ease = ef - 15
+        if new_ease < 130 { new_ease = 130 }
+    } else if rating == 3 {
+        new_reps = reps + 1
+        if new_reps == 1 {
+            new_iv = 1
+        } else if new_reps == 2 {
+            new_iv = 6
+        } else {
+            var calc3 int = (iv * ef + 50) / 100
+            if calc3 < iv + 1 { calc3 = iv + 1 }
+            new_iv = calc3
+        }
+        new_ease = ef
+    } else {
+        new_reps = reps + 1
+        if new_reps == 1 {
+            new_iv = 4
+        } else if new_reps == 2 {
+            new_iv = 10
+        } else {
+            var calc4 int = (iv * ef * 130 + 5000) / 10000
+            if calc4 < iv + 2 { calc4 = iv + 2 }
+            new_iv = calc4
+        }
+        new_ease = ef + 15
+        if new_ease > 350 { new_ease = 350 }
+    }
+
+    var due str = fc_civil_from_days(today_day + new_iv)
+    return FcSm2Next {
+        ease_x100: new_ease,
+        interval_days: new_iv,
+        repetitions: new_reps,
+        due_date: due
+    }
+}
+
+// ===== Lossless Frontmatter, Fence, Inline Backtick & Tag Helpers =====
+
+fn fc_count_newlines(s str) int {
+    var n int = blen(s)
+    var i int = 0
+    var cnt int = 0
+    while i < n {
+        if s.sub(i, i + 1) == "\n" {
+            cnt = cnt + 1
+        }
+        i = i + 1
+    }
+    return cnt
+}
+
+/// Splits raw document into [has_fm("0"|"1"), fm_body, fm_line_count_str, body].
+/// Handles UTF-8 BOM + LF/CRLF exact line accounting.
+fn fc_split_doc(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    if rest.starts_with("\uFEFF") {
+        var bp = util.split_once(rest, "\uFEFF")
+        if bp.len() == 2 {
+            rest = bp[1]
+        }
+    }
+    var open_delim str = ""
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        open_delim = "---\r\n"
+        var p = util.split_once(rest, "---\r\n")
+        if p.len() == 2 { after = p[1] }
+    } else if rest.starts_with("---\n") {
+        open_delim = "---\n"
+        var p2 = util.split_once(rest, "---\n")
+        if p2.len() == 2 { after = p2[1] }
+    } else {
+        out.push("0")
+        out.push("")
+        out.push("0")
+        out.push(rest)
+        return out
+    }
+    if after.starts_with("---\r\n") {
+        var pe1 = util.split_once(after, "---\r\n")
+        out.push("1")
+        out.push("")
+        out.push("2")
+        if pe1.len() == 2 { out.push(pe1[1]) } else { out.push("") }
+        return out
+    }
+    if after.starts_with("---\n") {
+        var pe2 = util.split_once(after, "---\n")
+        out.push("1")
+        out.push("")
+        out.push("2")
+        if pe2.len() == 2 { out.push(pe2[1]) } else { out.push("") }
+        return out
+    }
+    if after == "---" || after == "---\r" {
+        out.push("1")
+        out.push("")
+        out.push("2")
+        out.push("")
+        return out
+    }
+    var m1 = util.split_once(after, "\n---\n")
+    var m2 = util.split_once(after, "\n---\r\n")
+    var has1 bool = m1.len() == 2
+    var has2 bool = m2.len() == 2
+    if has1 && has2 {
+        var b1 str = m1[0]
+        var b2 str = m2[0]
+        if blen(b1) <= blen(b2) {
+            var fm1 str = b1 + "\n"
+            var lc1 int = 1 + fc_count_newlines(fm1) + 1
+            out.push("1")
+            out.push(fm1)
+            out.push(lc1.str())
+            out.push(m1[1])
+            return out
+        } else {
+            var fm2 str = b2 + "\n"
+            var lc2 int = 1 + fc_count_newlines(fm2) + 1
+            out.push("1")
+            out.push(fm2)
+            out.push(lc2.str())
+            out.push(m2[1])
+            return out
+        }
+    }
+    if has1 {
+        var fm3 str = m1[0] + "\n"
+        var lc3 int = 1 + fc_count_newlines(fm3) + 1
+        out.push("1")
+        out.push(fm3)
+        out.push(lc3.str())
+        out.push(m1[1])
+        return out
+    }
+    if has2 {
+        var fm4 str = m2[0] + "\n"
+        var lc4 int = 1 + fc_count_newlines(fm4) + 1
+        out.push("1")
+        out.push(fm4)
+        out.push(lc4.str())
+        out.push(m2[1])
+        return out
+    }
+    if after.ends_with("\n---") || after.ends_with("\n---\r") {
+        var lines = after.split("\n")
+        var fm_acc str = ""
+        var li int = 0
+        var last int = lines.len() - 1
+        while li < last {
+            fm_acc = fm_acc + lines[li] + "\n"
+            li = li + 1
+        }
+        var lc5 int = 1 + fc_count_newlines(fm_acc) + 1
+        out.push("1")
+        out.push(fm_acc)
+        out.push(lc5.str())
+        out.push("")
+        return out
+    }
+    out.push("0")
+    out.push("")
+    out.push("0")
+    out.push(rest)
+    return out
+}
+
+fn fc_unquote_yaml(raw str) str {
+    var v str = raw.trim()
+    var n int = blen(v)
+    if n >= 2 {
+        if v.sub(0, 1) == "\"" && v.sub(n - 1, n) == "\"" {
+            var inner str = v.sub(1, n - 1)
+            inner = inner.replace("\\\"", "\"")
+            inner = inner.replace("\\\\", "\\")
+            return inner
+        }
+        if v.sub(0, 1) == "'" && v.sub(n - 1, n) == "'" {
+            var inner2 str = v.sub(1, n - 1)
+            inner2 = inner2.replace("''", "'")
+            return inner2
+        }
+    }
+    return v
+}
+
+fn fc_fm_scalar(fm str, key str) str {
+    if fm == "" { return "" }
+    var lines = fm.split("\n")
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if !nested && !line.starts_with("#") && line.starts_with(khead) {
+            var vp = util.split_once(line, ":")
+            if vp.len() == 2 {
+                return fc_unquote_yaml(vp[1])
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn fc_fm_list(fm str, key str) List<str> {
+    var out List<str> = []
+    if fm == "" { return out }
+    var lines = fm.split("\n")
+    var collecting bool = false
+    var done bool = false
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        if !done {
+            var raw str = lines[i]
+            var line str = raw.trim()
+            if collecting {
+                if line.starts_with("-") {
+                    var ip = util.split_once(line, "-")
+                    if ip.len() == 2 {
+                        var item str = fc_unquote_yaml(ip[1])
+                        if item != "" { out.push(item) }
+                    }
+                } else {
+                    collecting = false
+                    done = true
+                }
+            } else {
+                var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+                if !nested && !line.starts_with("#") && line.starts_with(khead) {
+                    var vp = util.split_once(line, khead)
+                    if vp.len() == 2 {
+                        var val str = vp[1].trim()
+                        if val == "" {
+                            collecting = true
+                        } else {
+                            if val.starts_with("[") && val.ends_with("]") {
+                                var inner str = val.sub(1, blen(val) - 1)
+                                var fparts = inner.split(",")
+                                var fi int = 0
+                                while fi < fparts.len() {
+                                    var fitem str = fc_unquote_yaml(fparts[fi])
+                                    if fitem != "" { out.push(fitem) }
+                                    fi = fi + 1
+                                }
+                            } else {
+                                var single str = fc_unquote_yaml(val)
+                                if single != "" { out.push(single) }
+                            }
+                            done = true
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn fc_fence_run(trimmed str, fch str) int {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < 3 { return 0 }
+    if fch == "`" {
+        var tail str = trimmed.sub(r, n)
+        if tail.contains("`") { return 0 }
+    }
+    return r
+}
+
+fn fc_is_fence_close(trimmed str, fch str, flen int) bool {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < flen { return false }
+    return trimmed.sub(r, n).trim() == ""
+}
+
+fn fc_top_folder(rel str) str {
+    if !rel.contains("/") { return "(根目录)" }
+    var segs = rel.split("/")
+    if segs.len() >= 2 && segs[0] != "" { return segs[0] }
+    return "(根目录)"
+}
+
+fn fc_clean_tag(raw str) str {
+    var t str = raw.trim()
+    while t.starts_with("#") {
+        t = t.sub(1, blen(t)).trim()
+    }
+    return t
+}
+
+fn fc_is_flashcard_tag_name(raw str) bool {
+    var t str = fc_clean_tag(raw)
+    if t == "" { return false }
+    var tl str = fc_ascii_lower(t)
+    if tl == "flashcard" || tl == "flashcards" { return true }
+    if t == "复习" { return true }
+    return false
+}
+
+fn fc_is_tag_stop_char(ch str) bool {
+    if ch == "" || ch == " " || ch == "\t" || ch == "\r" || ch == "\n" { return true }
+    if ch == "#" || ch == "[" || ch == "]" || ch == "(" || ch == ")" { return true }
+    if ch == "," || ch == "." || ch == ";" || ch == ":" || ch == "!" || ch == "?" { return true }
+    if ch == "\"" || ch == "'" || ch == "`" || ch == "<" || ch == ">" || ch == "\\" { return true }
+    if ch == "{" || ch == "}" || ch == "|" || ch == "~" { return true }
+    if ch == "，" || ch == "。" || ch == "（" || ch == "）" || ch == "、" { return true }
+    if ch == "「" || ch == "」" || ch == "；" || ch == "：" || ch == "【" || ch == "】" { return true }
+    if ch == "！" || ch == "？" || ch == "《" || ch == "》" { return true }
+    return false
+}
+
+fn fc_is_tag_prev_boundary(ch str) bool {
+    if ch == "" || ch == " " || ch == "\t" || ch == "(" || ch == "[" || ch == "," { return true }
+    if ch == "，" || ch == "（" || ch == "；" || ch == "【" || ch == ">" { return true }
+    return false
+}
+
+/// Given `line` where byte `pos` is a backtick `` ` ``, returns the byte index right AFTER
+/// the matching closing backtick run (single or multi-backtick). If unclosed on this line,
+/// returns `pos + run_len` (treating the run as literal text).
+fn fc_skip_inline_backticks(line str, pos int) int {
+    var n int = blen(line)
+    var r int = 0
+    while pos + r < n && line.sub(pos + r, pos + r + 1) == "`" {
+        r = r + 1
+    }
+    if r <= 0 { return pos + 1 }
+    var j int = pos + r
+    while j < n {
+        if line.sub(j, j + 1) == "`" {
+            var cr int = 0
+            while j + cr < n && line.sub(j + cr, j + cr + 1) == "`" {
+                cr = cr + 1
+            }
+            if cr == r {
+                return j + cr
+            }
+            j = j + cr
+        } else {
+            var w int = cw(line, j)
+            if w <= 0 { w = 1 }
+            j = j + w
+        }
+    }
+    return pos + r
+}
+
+/// Checks whether a line (outside fenced code) contains inline `#flashcard` or `#复习`
+/// outside inline backtick spans.
+fn fc_line_has_flashcard_tag(line str) bool {
+    var n int = blen(line)
+    var i int = 0
+    var prev_ch str = ""
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if ch == "`" {
+            i = fc_skip_inline_backticks(line, i)
+            prev_ch = "`"
+        } else if ch == "#" && fc_is_tag_prev_boundary(prev_ch) {
+            var j int = i + 1
+            while j < n {
+                var tw int = cw(line, j)
+                if tw <= 0 { tw = 1 }
+                var tch str = line.sub(j, j + tw)
+                if fc_is_tag_stop_char(tch) {
+                    break
+                }
+                j = j + tw
+            }
+            if j > i + 1 {
+                var tag_name str = line.sub(i + 1, j)
+                if fc_is_flashcard_tag_name(tag_name) {
+                    return true
+                }
+            }
+            prev_ch = "#"
+            i = j
+        } else {
+            prev_ch = ch
+            i = i + w
+        }
+    }
+    return false
+}
+
+/// Strips optional leading Markdown list marker (`- `, `* `, `+ `, `1. `) from trimmed text.
+fn fc_strip_list_marker(raw str) str {
+    var s str = raw.trim()
+    var n int = blen(s)
+    if n >= 2 {
+        var c0 str = s.sub(0, 1)
+        var c1 str = s.sub(1, 2)
+        if (c0 == "-" || c0 == "*" || c0 == "+") && (c1 == " " || c1 == "\t") {
+            return s.sub(2, n).trim()
+        }
+    }
+    // Check ordered list marker: <digits>.<space|tab>
+    var i int = 0
+    while i < n && fc_is_digit_byte(s.sub(i, i + 1)) {
+        i = i + 1
+    }
+    if i > 0 && i + 1 < n && s.sub(i, i + 1) == "." {
+        var sp str = s.sub(i + 1, i + 2)
+        if sp == " " || sp == "\t" {
+            return s.sub(i + 2, n).trim()
+        }
+    }
+    return s
+}
+
+/// Finds the byte offset of the first `::` in `line` that:
+///   1. lies strictly outside single/multi-backtick inline code spans, AND
+///   2. has ASCII whitespace (` ` or `\t`) immediately BEFORE and immediately AFTER `::`.
+/// Returns -1 if not found. (Guarantees Rust `std::fs::read` / C++ `a::b` is never matched!)
+fn fc_find_qa_separator(line str) int {
+    var n int = blen(line)
+    var i int = 0
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if ch == "`" {
+            i = fc_skip_inline_backticks(line, i)
+        } else if ch == ":" && i > 0 && i + 2 < n && line.sub(i, i + 2) == "::" {
+            var prev_b str = line.sub(i - 1, i)
+            var next_b str = line.sub(i + 2, i + 3)
+            if (prev_b == " " || prev_b == "\t") && (next_b == " " || next_b == "\t") {
+                return i
+            }
+            i = i + 2
+        } else {
+            i = i + w
+        }
+    }
+    return -1
+}
+
+/// Removes `==...==` highlight delimiters outside inline backticks so cloze context reads cleanly.
+fn fc_strip_cloze_markers(s str) str {
+    var n int = blen(s)
+    var i int = 0
+    var out str = ""
+    while i < n {
+        var w int = cw(s, i)
+        if w <= 0 { w = 1 }
+        var ch str = s.sub(i, i + w)
+        if ch == "`" {
+            var nxt int = fc_skip_inline_backticks(s, i)
+            out = out + s.sub(i, nxt)
+            i = nxt
+        } else if ch == "=" && i + 1 < n && s.sub(i, i + 2) == "==" {
+            // Skip runs of 3+ equals intact (e.g. `===`)
+            var run int = 0
+            while i + run < n && s.sub(i + run, i + run + 1) == "=" {
+                run = run + 1
+            }
+            if run != 2 {
+                out = out + s.sub(i, i + run)
+                i = i + run
+            } else {
+                // Find matching closing `==` outside inline backticks
+                var j int = i + 2
+                var close_pos int = -1
+                while j < n {
+                    var jw int = cw(s, j)
+                    if jw <= 0 { jw = 1 }
+                    var jch str = s.sub(j, j + jw)
+                    if jch == "`" {
+                        j = fc_skip_inline_backticks(s, j)
+                    } else if jch == "=" && j + 1 < n && s.sub(j, j + 2) == "==" {
+                        var crun int = 0
+                        while j + crun < n && s.sub(j + crun, j + crun + 1) == "=" {
+                            crun = crun + 1
+                        }
+                        if crun == 2 {
+                            close_pos = j
+                            break
+                        }
+                        j = j + crun
+                    } else {
+                        j = j + jw
+                    }
+                }
+                if close_pos > i + 2 {
+                    var inner str = s.sub(i + 2, close_pos)
+                    if inner.trim() != "" {
+                        out = out + inner
+                    } else {
+                        out = out + s.sub(i, close_pos + 2)
+                    }
+                    i = close_pos + 2
+                } else {
+                    out = out + "=="
+                    i = i + 2
+                }
+            }
+        } else {
+            out = out + ch
+            i = i + w
+        }
+    }
+    return out
+}
+
+type FcClozeSpan = {
+    start_b: int
+    end_b: int
+    answer: str
+}
+
+/// Finds all valid non-empty `==target==` cloze spans on `line` outside inline backticks.
+/// Ignores empty `====`, whitespace-only `== ==`, and 3+ equals `===`.
+fn fc_find_cloze_spans(line str) List<FcClozeSpan> {
+    var out List<FcClozeSpan> = []
+    var n int = blen(line)
+    var i int = 0
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if ch == "`" {
+            i = fc_skip_inline_backticks(line, i)
+        } else if ch == "=" && i + 1 < n && line.sub(i, i + 2) == "==" {
+            var run int = 0
+            while i + run < n && line.sub(i + run, i + run + 1) == "=" {
+                run = run + 1
+            }
+            if run != 2 {
+                i = i + run
+            } else {
+                var j int = i + 2
+                var close_pos int = -1
+                while j < n {
+                    var jw int = cw(line, j)
+                    if jw <= 0 { jw = 1 }
+                    var jch str = line.sub(j, j + jw)
+                    if jch == "`" {
+                        j = fc_skip_inline_backticks(line, j)
+                    } else if jch == "=" && j + 1 < n && line.sub(j, j + 2) == "==" {
+                        var crun int = 0
+                        while j + crun < n && line.sub(j + crun, j + crun + 1) == "=" {
+                            crun = crun + 1
+                        }
+                        if crun == 2 {
+                            close_pos = j
+                            break
+                        }
+                        j = j + crun
+                    } else {
+                        j = j + jw
+                    }
+                }
+                if close_pos > i + 2 {
+                    var ans str = line.sub(i + 2, close_pos).trim()
+                    if ans != "" {
+                        out.push(FcClozeSpan { start_b: i, end_b: close_pos + 2, answer: ans })
+                    }
+                    i = close_pos + 2
+                } else {
+                    i = i + 2
+                }
+            }
+        } else {
+            i = i + w
+        }
+    }
+    return out
+}
+
+// ===== Card Extraction & Query Assembly =====
+
+type FcRawCard = {
+    card_id: str
+    kind: str
+    front: str
+    back: str
+    cloze_answer: str
+    full_text: str
+    path: str
+    title: str
+    deck: str
+    line: int
+}
+
+type FcDeckAgg = {
+    name: str
+    total: int
+    due: int
+    new_count: int
+}
+
+fn fc_doc_has_flashcard_tag(fm str, body str) bool {
+    var tags1 List<str> = fc_fm_list(fm, "tags")
+    var i int = 0
+    while i < tags1.len() {
+        if fc_is_flashcard_tag_name(tags1[i]) { return true }
+        i = i + 1
+    }
+    var tags2 List<str> = fc_fm_list(fm, "tag")
+    var j int = 0
+    while j < tags2.len() {
+        if fc_is_flashcard_tag_name(tags2[j]) { return true }
+        j = j + 1
+    }
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+    var li int = 0
+    while li < lines.len() {
+        var raw_line str = lines[li]
+        var slen int = blen(raw_line)
+        if slen > 0 && raw_line.sub(slen - 1, slen) == "\r" {
+            slen = slen - 1
+        }
+        var line str = raw_line.sub(0, slen)
+        var trimmed str = line.trim()
+        var skip bool = false
+        if !in_fence {
+            var fr1 int = fc_fence_run(trimmed, "`")
+            var fr2 int = fc_fence_run(trimmed, "~")
+            if fr1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = fr1
+                skip = true
+            } else if fr2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = fr2
+                skip = true
+            }
+        } else {
+            skip = true
+            if fc_is_fence_close(trimmed, fence_ch, fence_len) {
+                in_fence = false
+                fence_ch = ""
+                fence_len = 0
+            }
+        }
+        if !skip && fc_line_has_flashcard_tag(line) {
+            return true
+        }
+        li = li + 1
+    }
+    return false
+}
+
+fn fc_first_h1(body str) str {
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+    var li int = 0
+    while li < lines.len() {
+        var raw_line str = lines[li]
+        var slen int = blen(raw_line)
+        if slen > 0 && raw_line.sub(slen - 1, slen) == "\r" {
+            slen = slen - 1
+        }
+        var line str = raw_line.sub(0, slen)
+        var trimmed str = line.trim()
+        var skip bool = false
+        if !in_fence {
+            var fr1 int = fc_fence_run(trimmed, "`")
+            var fr2 int = fc_fence_run(trimmed, "~")
+            if fr1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = fr1
+                skip = true
+            } else if fr2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = fr2
+                skip = true
+            }
+        } else {
+            skip = true
+            if fc_is_fence_close(trimmed, fence_ch, fence_len) {
+                in_fence = false
+                fence_ch = ""
+                fence_len = 0
+            }
+        }
+        if !skip && trimmed.starts_with("# ") {
+            var h str = trimmed.sub(2, blen(trimmed)).trim()
+            if h != "" { return h }
+        }
+        li = li + 1
+    }
+    return ""
+}
+
+fn fc_extract_cards_from_doc(rel str, stem str, raw str) List<FcRawCard> {
+    var out List<FcRawCard> = []
+    var sp = fc_split_doc(raw)
+    var fm str = sp[1]
+    var fm_lines int = util.parse_int(sp[2])
+    var body str = sp[3]
+
+    var title str = fc_fm_scalar(fm, "title")
+    if title == "" {
+        title = fc_first_h1(body)
+    }
+    if title == "" {
+        title = stem
+    }
+    var deck str = fc_top_folder(rel)
+    var allow_cloze bool = fc_doc_has_flashcard_tag(fm, body)
+
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+    var li int = 0
+    while li < lines.len() {
+        var raw_line str = lines[li]
+        var slen int = blen(raw_line)
+        if slen > 0 && raw_line.sub(slen - 1, slen) == "\r" {
+            slen = slen - 1
+        }
+        var line str = raw_line.sub(0, slen)
+        var trimmed str = line.trim()
+        var skip bool = false
+        if !in_fence {
+            var fr1 int = fc_fence_run(trimmed, "`")
+            var fr2 int = fc_fence_run(trimmed, "~")
+            if fr1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = fr1
+                skip = true
+            } else if fr2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = fr2
+                skip = true
+            }
+        } else {
+            skip = true
+            if fc_is_fence_close(trimmed, fence_ch, fence_len) {
+                in_fence = false
+                fence_ch = ""
+                fence_len = 0
+            }
+        }
+
+        if !skip && trimmed != "" {
+            var line_no int = fm_lines + li + 1
+            // Rule A: Single-line QA (` :: ` with whitespace on BOTH sides outside inline backticks)
+            var sep_b int = fc_find_qa_separator(line)
+            if sep_b > 0 {
+                var raw_front str = line.sub(0, sep_b).trim()
+                var front str = fc_strip_list_marker(raw_front)
+                var back str = line.sub(sep_b + 2, blen(line)).trim()
+                if front != "" && back != "" {
+                    var cid str = fc_hash_hex(rel + "|qa|" + front + "|" + back)
+                    out.push(FcRawCard {
+                        card_id: cid,
+                        kind: "qa",
+                        front: front,
+                        back: back,
+                        cloze_answer: "",
+                        full_text: front + " :: " + back,
+                        path: rel,
+                        title: title,
+                        deck: deck,
+                        line: line_no
+                    })
+                }
+            } else if allow_cloze {
+                // Rule B: Cloze (`==target==`) ONLY in documents with #flashcard or #复习
+                var work str = fc_strip_list_marker(trimmed)
+                var spans = fc_find_cloze_spans(work)
+                var wn int = blen(work)
+                var full_clean str = fc_strip_cloze_markers(work)
+                var si int = 0
+                while si < spans.len() {
+                    var csp FcClozeSpan = spans[si]
+                    var pre str = fc_strip_cloze_markers(work.sub(0, csp.start_b))
+                    var post str = fc_strip_cloze_markers(work.sub(csp.end_b, wn))
+                    var cfront str = pre + "[...]" + post
+                    var cback str = csp.answer
+                    if full_clean != "" && full_clean != csp.answer {
+                        cback = csp.answer + " — " + full_clean
+                    }
+                    var ccid str = fc_hash_hex(rel + "|cloze|" + cfront + "|" + cback)
+                    out.push(FcRawCard {
+                        card_id: ccid,
+                        kind: "cloze",
+                        front: cfront,
+                        back: cback,
+                        cloze_answer: csp.answer,
+                        full_text: full_clean,
+                        path: rel,
+                        title: title,
+                        deck: deck,
+                        line: line_no
+                    })
+                    si = si + 1
+                }
+            }
+        }
+        li = li + 1
+    }
+    return out
+}
+
+fn fc_deck_add(decks List<FcDeckAgg>, name str, is_actionable bool, is_new bool) List<FcDeckAgg> {
+    var out List<FcDeckAgg> = []
+    var found bool = false
+    var i int = 0
+    while i < decks.len() {
+        var d FcDeckAgg = decks[i]
+        if d.name == name {
+            var nd int = d.due
+            if is_actionable { nd = nd + 1 }
+            var nn int = d.new_count
+            if is_new { nn = nn + 1 }
+            out.push(FcDeckAgg { name: d.name, total: d.total + 1, due: nd, new_count: nn })
+            found = true
+        } else {
+            out.push(d)
+        }
+        i = i + 1
+    }
+    if !found {
+        var d0 int = 0
+        if is_actionable { d0 = 1 }
+        var n0 int = 0
+        if is_new { n0 = 1 }
+        out.push(FcDeckAgg { name: name, total: 1, due: d0, new_count: n0 })
+    }
+    return out
+}
+
+/// GET /api/flashcards_query — pure read-only extraction + isolated SM-2 merge (ZERO disk writes).
+pub fn flashcards_query_impl() str {
+    var today str = fc_local_day_safe()
+    var today_day int = fc_date_to_days(today)
+    var st FcStoreLoad = fc_load_store()
+    var docs = fc_collect_verified_docs()
+
+    var cards List<FcRawCard> = []
+    var seen_ids List<str> = []
+    var di int = 0
+    while di < docs.len() {
+        var doc DocPage = docs[di]
+        var full str = wsys.resolve_path(doc.rel)
+        var raw_env str = fs.versioned_read(full)
+        var env = fc_split_env(raw_env)
+        if env[0] == "ok" {
+            var extracted = fc_extract_cards_from_doc(doc.rel, doc.stem, env[3])
+            var ei int = 0
+            while ei < extracted.len() {
+                var c FcRawCard = extracted[ei]
+                // Deduplicate identical card_ids in case a document repeats identical card text
+                var dup bool = false
+                var si int = 0
+                while si < seen_ids.len() {
+                    if seen_ids[si] == c.card_id {
+                        dup = true
+                        break
+                    }
+                    si = si + 1
+                }
+                if !dup {
+                    seen_ids.push(c.card_id)
+                    cards.push(c)
+                }
+                ei = ei + 1
+            }
+        }
+        di = di + 1
+    }
+
+    var total_cards int = cards.len()
+    var due_count int = 0
+    var new_count int = 0
+    var mastered_count int = 0
+    var scheduled_count int = 0
+    var decks List<FcDeckAgg> = []
+    var cards_json str = ""
+
+    var recs List<FcSm2Rec> = st.records
+    var ci int = 0
+    while ci < cards.len() {
+        var c FcRawCard = cards[ci]
+        var ef int = 250
+        var iv int = 0
+        var reps int = 0
+        var due_date str = ""
+        var last_rev str = ""
+        var ri int = 0
+        while ri < recs.len() {
+            if recs[ri].card_id == c.card_id {
+                var rec FcSm2Rec = recs[ri]
+                ef = rec.ease_x100
+                iv = rec.interval_days
+                reps = rec.repetitions
+                due_date = rec.due_date
+                last_rev = rec.last_reviewed
+                break
+            }
+            ri = ri + 1
+        }
+
+        var state str = "new"
+        if reps == 0 && last_rev == "" {
+            state = "new"
+            new_count = new_count + 1
+        } else if due_date == "" || due_date <= today {
+            state = "due"
+            due_count = due_count + 1
+        } else if iv >= 6 {
+            state = "mastered"
+            mastered_count = mastered_count + 1
+        } else {
+            state = "scheduled"
+            scheduled_count = scheduled_count + 1
+        }
+
+        var is_actionable bool = (state == "due" || state == "new")
+        decks = fc_deck_add(decks, c.deck, is_actionable, state == "new")
+
+        var p1 FcSm2Next = fc_sm2_next(ef, iv, reps, 1, today_day)
+        var p2 FcSm2Next = fc_sm2_next(ef, iv, reps, 2, today_day)
+        var p3 FcSm2Next = fc_sm2_next(ef, iv, reps, 3, today_day)
+        var p4 FcSm2Next = fc_sm2_next(ef, iv, reps, 4, today_day)
+
+        if ci > 0 {
+            cards_json = cards_json + ","
+        }
+        cards_json = cards_json + "{\"card_id\":" + fc_json_str(c.card_id)
+        cards_json = cards_json + ",\"kind\":" + fc_json_str(c.kind)
+        cards_json = cards_json + ",\"front\":" + fc_json_str(c.front)
+        cards_json = cards_json + ",\"back\":" + fc_json_str(c.back)
+        cards_json = cards_json + ",\"cloze_answer\":" + fc_json_str(c.cloze_answer)
+        cards_json = cards_json + ",\"full_text\":" + fc_json_str(c.full_text)
+        cards_json = cards_json + ",\"path\":" + fc_json_str(c.path)
+        cards_json = cards_json + ",\"title\":" + fc_json_str(c.title)
+        cards_json = cards_json + ",\"deck\":" + fc_json_str(c.deck)
+        cards_json = cards_json + ",\"line\":" + c.line.str()
+        cards_json = cards_json + ",\"state\":" + fc_json_str(state)
+        cards_json = cards_json + ",\"ease_x100\":" + ef.str()
+        cards_json = cards_json + ",\"interval_days\":" + iv.str()
+        cards_json = cards_json + ",\"repetitions\":" + reps.str()
+        cards_json = cards_json + ",\"due_date\":" + fc_json_str(due_date)
+        cards_json = cards_json + ",\"last_reviewed\":" + fc_json_str(last_rev)
+        cards_json = cards_json + ",\"preview_intervals\":[" + p1.interval_days.str() + "," + p2.interval_days.str() + "," + p3.interval_days.str() + "," + p4.interval_days.str() + "]}"
+        ci = ci + 1
+    }
+
+    var decks_json str = ""
+    var dki int = 0
+    while dki < decks.len() {
+        var dk FcDeckAgg = decks[dki]
+        if dki > 0 { decks_json = decks_json + "," }
+        decks_json = decks_json + "{\"name\":" + fc_json_str(dk.name)
+        decks_json = decks_json + ",\"total\":" + dk.total.str()
+        decks_json = decks_json + ",\"due\":" + dk.due.str()
+        decks_json = decks_json + ",\"new_count\":" + dk.new_count.str() + "}"
+        dki = dki + 1
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"today\":" + fc_json_str(today)
+    out = out + ",\"source\":" + fc_json_str(st.source)
+    out = out + ",\"corrupt\":" + fc_bool_str(st.corrupt)
+    out = out + ",\"diagnostic\":" + fc_json_str(st.diagnostic)
+    out = out + ",\"total_cards\":" + total_cards.str()
+    out = out + ",\"due_count\":" + due_count.str()
+    out = out + ",\"new_count\":" + new_count.str()
+    out = out + ",\"mastered_count\":" + mastered_count.str()
+    out = out + ",\"scheduled_count\":" + scheduled_count.str()
+    out = out + ",\"decks\":[" + decks_json + "]"
+    out = out + ",\"cards\":[" + cards_json + "]}"
+    return out
+}
+
+/// POST /api/flashcard_review — applies deterministic SM-2 step and writes ONLY to `<user_data_dir>/flashcards-sm2.json`.
+pub fn flashcard_review_impl(card_id str, rating int, date_override str) str {
+    var cid str = card_id.trim()
+    if !fc_is_safe_card_id(cid) {
+        return "{\"ok\":false,\"error\":" + fc_json_str("card_id 非法（需为 1..128 位字母/数字/下划线/短横线）") + "}"
+    }
+    if rating < 1 || rating > 4 {
+        return "{\"ok\":false,\"error\":" + fc_json_str("rating 必须为 1..4（1=重来, 2=困难, 3=良好, 4=简单）") + "}"
+    }
+    var dov str = date_override.trim()
+    var today str = ""
+    if dov != "" {
+        if !fc_is_valid_date_key(dov) {
+            return "{\"ok\":false,\"error\":" + fc_json_str("date_override 日期格式非法（需为有效 YYYY-MM-DD）") + "}"
+        }
+        today = dov
+    } else {
+        today = fc_local_day_safe()
+    }
+    var today_day int = fc_date_to_days(today)
+
+    var st FcStoreLoad = fc_load_store()
+    var recs List<FcSm2Rec> = st.records
+    var cur_ef int = 250
+    var cur_iv int = 0
+    var cur_reps int = 0
+    var ri int = 0
+    while ri < recs.len() {
+        if recs[ri].card_id == cid {
+            var cur FcSm2Rec = recs[ri]
+            cur_ef = cur.ease_x100
+            cur_iv = cur.interval_days
+            cur_reps = cur.repetitions
+            break
+        }
+        ri = ri + 1
+    }
+
+    var nxt FcSm2Next = fc_sm2_next(cur_ef, cur_iv, cur_reps, rating, today_day)
+    var updated = fc_upsert_rec(recs, FcSm2Rec {
+        card_id: cid,
+        ease_x100: nxt.ease_x100,
+        interval_days: nxt.interval_days,
+        repetitions: nxt.repetitions,
+        due_date: nxt.due_date,
+        last_reviewed: today
+    })
+    var save_st str = fc_save_store(updated)
+    if save_st != "ok" {
+        return "{\"ok\":false,\"error\":" + fc_json_str("写入独立 SM-2 状态文件失败：" + save_st) + "}"
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"card_id\":" + fc_json_str(cid)
+    out = out + ",\"rating\":" + rating.str()
+    out = out + ",\"ease_x100\":" + nxt.ease_x100.str()
+    out = out + ",\"interval_days\":" + nxt.interval_days.str()
+    out = out + ",\"repetitions\":" + nxt.repetitions.str()
+    out = out + ",\"due_date\":" + fc_json_str(nxt.due_date)
+    out = out + ",\"last_reviewed\":" + fc_json_str(today) + "}"
+    return out
+}
+
+/// POST /api/flashcard_reset — clears single card_id or all SM-2 records strictly inside `<user_data_dir>/flashcards-sm2.json`.
+pub fn flashcard_reset_impl(card_id str) str {
+    var cid str = card_id.trim()
+    if cid != "" && !fc_is_safe_card_id(cid) {
+        return "{\"ok\":false,\"error\":" + fc_json_str("card_id 非法（需为 1..128 位字母/数字/下划线/短横线）") + "}"
+    }
+    var st FcStoreLoad = fc_load_store()
+    var old_len int = st.records.len()
+    var next_recs List<FcSm2Rec> = []
+    if cid != "" {
+        var i int = 0
+        while i < st.records.len() {
+            if st.records[i].card_id != cid {
+                next_recs.push(st.records[i])
+            }
+            i = i + 1
+        }
+    }
+    var cleared int = old_len - next_recs.len()
+    var pf str = fc_state_file_path()
+    // Only write if the state file already exists or we are explicitly resetting corrupt/existing records
+    if pf != "" && (File.exists(pf) || old_len > 0) {
+        var save_st str = fc_save_store(next_recs)
+        if save_st != "ok" {
+            return "{\"ok\":false,\"error\":" + fc_json_str("重置 SM-2 状态文件失败：" + save_st) + "}"
+        }
+    }
+    return "{\"ok\":true,\"card_id\":" + fc_json_str(cid) + ",\"cleared\":" + cleared.str() + ",\"remaining\":" + next_recs.len().str() + "}"
+}

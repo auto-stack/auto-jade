@@ -1,0 +1,25 @@
+// flashcards_panel.at — PLAN-073 AutoFlash Spaced Repetition Deck & Isolated SM-2 Review Stage
+// (.jade-flash-overlay -> .jade-flash-host).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape closes cleanly
+// and returns focus to .cm-content with ZERO workspace/document writes. Driven by scripts/autoflash-client.ts.
+
+use editor_store: EditorStore
+
+widget FlashcardsOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.flashcards_open {
+            div (style: "jade-flash-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-flash-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.FlashcardsClose() }
+    }
+}
