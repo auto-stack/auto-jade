@@ -1,0 +1,31 @@
+{
+  "plan": "068",
+  "cases": [
+    {
+      "id": "068-v01-hybrid-search-and-replace-backend",
+      "plan": "068",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: POST /api/hybrid_search (BM25 multi-field title/tag > body ranking, CJK+ASCII tokenization, all 9 structured operators, UTF-8 byte-exact snippets, zero disk writes), POST /api/workspace_replace_plan (pure read-only, BOM+CRLF frontmatter & fenced code skipping), POST /api/workspace_replace_commit (byte-lossless BOM+CRLF replace, stale version / drifted match / mid-UTF8 / overlap / symlink rejection with zero writes)",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/068/v01-hybrid-search-and-replace-backend.test.mjs"],
+      "expected_assertions": 42,
+      "result_file": "tests/default-editor/068/.results/068-v01-hybrid-search-and-replace-backend.json"
+    },
+    {
+      "id": "068-v02-hybrid-search-replace-vue",
+      "plan": "068",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium Ctrl+Shift+H & Ctrl+Shift+P opening, BM25 structured search + click-hit jump to exact line, Cross-File Replace preview, dirty-tab auto-disabled guard (zero disk writes), clean-tab BaseSyncCleanTab sync without false dirty + reload persistence, XSS escaping, Escape focus return to .cm-content, and Dark/Light screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/068/v02-hybrid-search-replace-vue.test.mjs"],
+      "expected_assertions": 26,
+      "result_file": "tests/default-editor/068/.results/068-v02-hybrid-search-replace-vue.json"
+    }
+  ]
+}

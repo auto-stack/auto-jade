@@ -412,4 +412,23 @@ D-03 在册形态），回声路径整体绕开；双轨同源实现。
 4. **纯只读扫描零写盘与 RFC 8259 控制字符转义**：
    - `POST /api/unlinked_mentions`、`GET /api/calendar_overview` 与 `GET /api/vault_health` 全程严格零磁盘写入，自动跳过点目录、符号链接与非 UTF-8 文件；所有 JSON 字符串经 `json.encode` 完整转义控制字符，前端所有摘要/标题/路径渲染均经 HTML 转义杜绝 XSS。
 
+## 16. 跨文件批量替换四重校验、脏标签自动禁选与逐字节恒等不变式（PLAN-068 · SD-03）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/hybrid_search.at`、`scripts/hybrid-search-client.ts`。验证：`tests/default-editor/068/`（`068-v01` 与 `068-v02`）。
+
+1. **检索与替换计划严格只读零写盘**：
+   - `POST /api/hybrid_search` 与 `POST /api/workspace_replace_plan` 均为纯只读扫描，严禁产生任何工作区或缓存文件写入，并自动跳过点目录、符号链接与非 UTF-8 二进制文件。
+   - 当 `skip_fm_and_code == true`（默认）时，`workspace_replace_plan` 严格跳过 `[0, fmEnd)` YAML Frontmatter（完整支持 UTF-8 BOM 与 CRLF/LF）以及围栏代码块（```` ``` ```` / `~~~`），绝不误改元数据或代码示例。
+2. **`POST /api/workspace_replace_commit` 逐文件四重安全校验**：
+   - 每个勾选文件独立核验，单文件失败仅跳过该文件并如实汇报状态，不影响批次内其余合法文件：
+     - ① **工作区与符号链接边界**：前置拒绝路径穿越、绝对路径、反斜杠、控制字符与点目录/点文件，经 `fs.canonical` 校验目标规范路径严格等于 `<ws_canon>/<rel>`，且经 `fs.versioned_read` 确认合法 UTF-8；否则跳过记 `status: "invalid"`（零写盘）。
+     - ② **PLAN-044 并发版本门**：强制核验非空 `expected_version` 与磁盘当前版本一致；空版本或陈旧版本一律跳过记 `status: "conflict"`（零写盘）。
+     - ③ **UTF-8 字符边界、非重叠与原文防漂移**：逐项核验 `0 <= byte_start < byte_end <= total_bytes`、起止偏移均落在合法 UTF-8 字符边界（`ranges.cw > 0`）、所有区间按 `byte_start` 排序严格不重叠且 `content.sub(byte_start, byte_end) == expected_match`；任一失配立即跳过记 `status: "mismatch"`（零写盘）。
+     - ④ **逆序区间拼接与 PLAN-044 原子落盘**：仅在四重核验全通过后，按 `byte_start` 降序仅替换 `[byte_start, byte_end)` 字节段，保证 UTF-8 BOM、CRLF/LF 行尾、YAML Frontmatter、围栏代码块及全部未命中字节 **100% 逐字节恒等**，再经 `write_source_versioned_impl(..., "replace")` 原子写盘。
+3. **前端脏标签自动禁选保护与干净标签无脏同步**：
+   - 渲染预览与提交前均实时扫描 `EditorStore.tabs`：凡已在编辑器打开且 `dirty === true` 的文档，其勾选框强制禁选并取消勾选，展示琥珀色守卫徽章（`.jade-hs-dirty-guard`：「未保存修改 · 已自动保护跳过」），绝不发往 `/api/workspace_replace_commit`（零磁盘写入）。
+   - 已打开且处于干净态（`dirty === false`）的文档在替换成功后，立即调用 `store.BaseSyncCleanTab(path, content, expected_version)` 原地同步内容与磁盘版本，保持 `dirty === false` 且杜绝假脏或陈旧版本冲突。
+4. **RFC 8259 转义与全链路 XSS 防护**：
+   - 后端所有 JSON 字符串经 `json.encode(s)` 完整转义；前端检索命中摘要、文档标题、标签及跨文件红删绿增 Diff 预览行均经严格 HTML 转义（`escapeHtml`），杜绝任意恶意 Markdown/HTML 注入执行脚本。
+
 

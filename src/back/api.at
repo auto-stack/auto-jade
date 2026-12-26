@@ -36,6 +36,7 @@ use templates_bookmarks: templates_list_impl, template_render_impl, bookmarks_ge
 use ai_copilot: ai_status_impl, ai_assist_impl
 use canvas: canvas_list_impl, canvas_read_impl, canvas_save_impl
 use vault_health: unlinked_mentions_impl, link_mention_impl, calendar_overview_impl, periodic_note_impl, vault_health_impl
+use hybrid_search: hybrid_search_impl, workspace_replace_plan_impl, workspace_replace_commit_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
@@ -692,7 +693,6 @@ pub fn lc_commit_b(bundle str) str {
     return lc_commit_b_impl(bundle)
 }
 
-<<<<<<< HEAD
 /// 影响面预览（PLAN-047）：同一份方案的逐行文本。bundle 文法见 lifecycle.at。
 /// POST /api/lc_impact_b
 #[api(method = "POST", path = "/api/lc_impact_b")]
@@ -983,6 +983,29 @@ pub fn periodic_note(kind str, key str) str {
 #[api(method = "GET", path = "/api/vault_health")]
 pub fn vault_health() str {
     return vault_health_impl()
+}
+
+// ---- 混合相关性检索引擎（BM25 + 结构化算子）与跨文件安全批量替换契约（PLAN-068；实现 src/back/hybrid_search.at） ----
+
+/// 纯只读混合相关性检索：BM25 多字段加权（标题/H1 3.0x、标签 2.2x、正文 1.0x、短语 +2.5）+ 9 类结构化算子 + 精确 UTF-8 字节命中片段（零写盘）。
+/// POST /api/hybrid_search
+#[api(method = "POST", path = "/api/hybrid_search")]
+pub fn hybrid_search(query str, sort_by str, limit int) str {
+    return hybrid_search_impl(query, sort_by, limit)
+}
+
+/// 纯只读跨文件安全批量替换计划：可选结构化范围过滤、可选跳过 Frontmatter 与围栏代码块、返回每文件 PLAN-044 expected_version 与精确 UTF-8 字节区间（零写盘）。
+/// POST /api/workspace_replace_plan
+#[api(method = "POST", path = "/api/workspace_replace_plan")]
+pub fn workspace_replace_plan(query str, find str, replace str, case_sensitive bool, skip_fm_and_code bool) str {
+    return workspace_replace_plan_impl(query, find, replace, case_sensitive, skip_fm_and_code)
+}
+
+/// 四重校验跨文件原子批量替换：边界/非软链 + PLAN-044 expected_version + UTF-8 边界与原文切片防漂移 + 逆序拼接原子落盘，未命中字节 100% 逐字节恒等。
+/// POST /api/workspace_replace_commit
+#[api(method = "POST", path = "/api/workspace_replace_commit")]
+pub fn workspace_replace_commit(replace str, files_json str) str {
+    return workspace_replace_commit_impl(replace, files_json)
 }
 
 // ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────

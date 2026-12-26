@@ -342,6 +342,20 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的日历与健康巡检面板留待后续批次评估。
 
+### 1.23 高级检索（BM25 + 结构化算子）与跨文件预览式安全批量替换工作台（PLAN-068 · SD-02）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{hybrid_search,api}.at`、`src/front/{hybrid_search_panel,editor_store,pkm_util,app}.at`、`scripts/{hybrid-search-client.ts,regen-vue.mjs}`。
+> 证据：`tests/default-editor/068/`（`AUTO_JADE_068_PORT=9687 AUTO_JADE_068_FRONT_PORT=6881 node scripts/editor-check.mjs --plan 068`，2 案全通过且每案 `wallMs <= 10s`）、PLAN-067 与 AutoLookup `058` 回归及明暗双主题视觉截图 `/home/zpm/autostack/plan-artifacts/plan-068/`。
+
+| 能力 | Vue 轨（`HybridSearchModal` / `hybrid-search.ts`） | 后端契约（`src/back/hybrid_search.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| 统一悬浮双模工作台（`.jade-hybrid-modal`） | 支持 `Ctrl+Shift+H`、左侧 Ribbon 图标（`.jade-ribbon-hybrid-search`）、视图菜单「高级检索与批量替换」与 `Ctrl+Shift+P`「高级检索与跨文件批量替换」唤起；不卸载编辑器，顶栏支持 `智能检索 (BM25)` / `跨文件替换` 双模切换，`Escape` 或点击遮罩关闭并归还焦点至 `.cm-content` | 独立状态 `hybrid_open` 挂载于主区浮层，与 `src/back/knowledge.at`（`/api/knowledge-provider/1/*`）零冲突并存 | 全程不丢失编辑区光标与撤销栈 |
+| 智能检索（BM25 + 快捷算子胶囊 + 点击跳精确行） | 查询框 + 9 类快捷算子胶囊（`status:`、`tag:`、`path:`、`priority:`、`ext:ad`、`has:tasks`、`has:links`、`"短语"`、`-排除`）+ 排序切换（`相关性 BM25` / `标题` / `路径`）；结果卡展示 BM25 评分徽章、状态/优先级/标签胶囊与至多 3 处 HTML 转义高亮命中片段（`.jade-hs-hit`），点击命中直接开页并定位脉冲至精确源码行 | `POST /api/hybrid_search` 纯只读多字段 BM25 相关性排序与精确 UTF-8 字节命中片段 | 纯只读零写盘；所有摘要与标题均经 HTML 转义杜绝 XSS |
+| 跨文件预览式安全批量替换 | 提供「查找」「替换为」「可选范围过滤」输入框与「跳过 Frontmatter 与代码块」（默认勾选）、「区分大小写」开关；「生成替换预览」列出命中文件、逐文件勾选框及红删（`-`）/绿增（`+`）HTML 转义 Diff 对照；自动检测 `EditorStore.tabs` 中 `dirty === true` 文档并禁选加琥珀守卫徽章（`.jade-hs-dirty-guard`）；提交后通过 `store.BaseSyncCleanTab` 无脏同步干净打开标签并展示汇总回执 | `POST /api/workspace_replace_plan`（纯只读计划 + PLAN-044 `expected_version`）与 `POST /api/workspace_replace_commit`（四重安全校验 + 逆序精确 UTF-8 字节拼接 + PLAN-044 原子替换） | 预览零写盘；脏标签自动保护零写盘；干净打开标签同步后保持 `dirty === false` |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的高级检索与跨文件批量替换浮层留待后续批次评估；跨行多行正则替换留待后续扩展。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

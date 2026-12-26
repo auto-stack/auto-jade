@@ -1,0 +1,2113 @@
+// back/hybrid_search.at — PLAN-068 Hybrid Relevance Search Engine (BM25 + Structured Operators)
+// & Preview-Driven Safe Cross-File Batch Replace:
+//   1. POST /api/hybrid_search — pure read-only workspace scan (ZERO disk writes):
+//      - Structured query parser: path:, tag:, status:, priority:, ext:ad|md,
+//        has:tasks, has:links, -exclude, "exact phrase", and free terms.
+//      - CJK single-char + bigram + lowercase ASCII word tokenizer.
+//      - Multi-field BM25 (k1=1.2, b=0.75) in deterministic fixed-point arithmetic:
+//        title/H1 (3.0x), tags (2.2x), body (1.0x), plus exact phrase bonus (+2.5).
+//      - Returns up to 3 UTF-8 byte-exact highlighted match snippets per document.
+//   2. POST /api/workspace_replace_plan — pure read-only workspace scan (ZERO disk writes):
+//      - Optional structured scope filter (`query`) + non-empty `find` + `replace`,
+//        `case_sensitive`, `skip_fm_and_code` (skips BOM+CRLF/LF YAML frontmatter &
+//        fenced ```/~~~ code blocks when true).
+//      - Returns per-file PLAN-044 `expected_version` and non-overlapping exact UTF-8
+//        byte spans `[byte_start, byte_end)` with 1-based line, `expected_match`,
+//        `before_line`, and `after_line`.
+//   3. POST /api/workspace_replace_commit — four-layer verified atomic batch replace:
+//      - Processes each requested file independently:
+//        Layer 1: Workspace boundary + `fs.canonical` exact match + non-symlink + .md/.ad + UTF-8;
+//        Layer 2: PLAN-044 `expected_version` match (mismatch/empty -> skip "conflict", zero writes);
+//        Layer 3: Every span in bounds, non-overlapping, valid UTF-8 char boundaries (`ranges.cw`),
+//                 exact slice `content[byte_start..byte_end] == expected_match`
+//                 (any failure -> skip "mismatch", zero writes);
+//        Layer 4: Sort spans descending by `byte_start`, splice ONLY [byte_start, byte_end) -> replace
+//                 (preserving BOM, CRLF/LF, frontmatter, untouched body 100% byte-for-byte identical),
+//                 save atomically via PLAN-044 `write_source_versioned_impl(..., "replace")`.
+
+use wsys
+use util
+use ranges: blen, cw
+use document_catalog: DocPage, doc_ext_of, doc_stem_of, cat_dir_of
+use versioned_save: write_source_versioned_impl
+
+fn hs_bool_str(b bool) str {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+fn hs_json_esc(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc.slice(1, enc.len() - 1)
+    }
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return r
+}
+
+fn hs_json_str_arr(items List<str>) str {
+    var out str = "["
+    var i int = 0
+    while i < items.len() {
+        if i > 0 {
+            out = out + ","
+        }
+        out = out + "\"" + hs_json_esc(items[i]) + "\""
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn hs_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn hs_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn hs_has_control_or_backslash(s str) bool {
+    if s.contains("\\") {
+        return true
+    }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn hs_validate_doc_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if hs_has_control_or_backslash(raw) || hs_has_control_or_backslash(t) {
+        return ""
+    }
+    if t.starts_with("/") || t.ends_with("/") {
+        return ""
+    }
+    if t.contains(":") {
+        return ""
+    }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." {
+            return ""
+        }
+        if seg.starts_with(".") {
+            return ""
+        }
+        i = i + 1
+    }
+    if doc_ext_of(t) == "" {
+        return ""
+    }
+    if doc_stem_of(t) == "" {
+        return ""
+    }
+    return t
+}
+
+fn hs_verify_existing_doc(norm str) str {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) {
+        return "not-found"
+    }
+    if File.is_dir(full) {
+        return "is-dir"
+    }
+    var ws_canon str = hs_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = hs_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" {
+        return "out-of-scope"
+    }
+    var expected str = ws_canon + "/" + norm
+    if file_canon != expected {
+        return "out-of-scope"
+    }
+    return "ok"
+}
+
+fn hs_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+fn hs_collect_verified_docs() List<DocPage> {
+    var out List<DocPage> = []
+    var ws str = wsys.root_dir()
+    var tj str = fs.tree(ws, 8)
+    var segs List<str> = tj.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = hs_decode_tree_id(head[0])
+                var norm str = hs_validate_doc_path(rel)
+                if norm != "" && hs_verify_existing_doc(norm) == "ok" {
+                    var fx str = doc_ext_of(norm)
+                    var stem str = doc_stem_of(norm)
+                    out.push(DocPage { stem: stem, rel: norm, fmt: fx })
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn hs_list_contains(items List<str>, target str) bool {
+    var i int = 0
+    while i < items.len() {
+        if items[i] == target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn hs_list_contains_ci(items List<str>, target str) bool {
+    var tl str = hs_ascii_lower(target)
+    var i int = 0
+    while i < items.len() {
+        if hs_ascii_lower(items[i]) == tl {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn hs_list_push_unique(items List<str>, val str) List<str> {
+    if val != "" && !hs_list_contains(items, val) {
+        items.push(val)
+    }
+    return items
+}
+
+fn hs_list_push_unique_ci(items List<str>, val str) List<str> {
+    if val != "" && !hs_list_contains_ci(items, val) {
+        items.push(val)
+    }
+    return items
+}
+
+/// Strictly 1:1 byte-preserving ASCII lowercase (leaves all UTF-8 multi-byte chars intact,
+/// guaranteeing blen(hs_ascii_lower(s)) == blen(s) for exact byte-offset mapping).
+fn hs_ascii_lower_byte(ch str) str {
+    if ch == "A" { return "a" }
+    if ch == "B" { return "b" }
+    if ch == "C" { return "c" }
+    if ch == "D" { return "d" }
+    if ch == "E" { return "e" }
+    if ch == "F" { return "f" }
+    if ch == "G" { return "g" }
+    if ch == "H" { return "h" }
+    if ch == "I" { return "i" }
+    if ch == "J" { return "j" }
+    if ch == "K" { return "k" }
+    if ch == "L" { return "l" }
+    if ch == "M" { return "m" }
+    if ch == "N" { return "n" }
+    if ch == "O" { return "o" }
+    if ch == "P" { return "p" }
+    if ch == "Q" { return "q" }
+    if ch == "R" { return "r" }
+    if ch == "S" { return "s" }
+    if ch == "T" { return "t" }
+    if ch == "U" { return "u" }
+    if ch == "V" { return "v" }
+    if ch == "W" { return "w" }
+    if ch == "X" { return "x" }
+    if ch == "Y" { return "y" }
+    if ch == "Z" { return "z" }
+    return ch
+}
+
+fn hs_ascii_lower(s str) str {
+    var n int = blen(s)
+    var i int = 0
+    var out str = ""
+    while i < n {
+        var w int = cw(s, i)
+        if w <= 0 {
+            w = 1
+        }
+        if w == 1 {
+            out = out + hs_ascii_lower_byte(s.sub(i, i + 1))
+        } else {
+            out = out + s.sub(i, i + w)
+        }
+        i = i + w
+    }
+    return out
+}
+
+fn hs_is_ascii_alnum_byte(ch str) bool {
+    if ch == "" || blen(ch) != 1 {
+        return false
+    }
+    if ch >= "0" && ch <= "9" { return true }
+    if ch >= "A" && ch <= "Z" { return true }
+    if ch >= "a" && ch <= "z" { return true }
+    if ch == "_" { return true }
+    return false
+}
+
+fn hs_is_cjk_cp(cp int) bool {
+    // CJK Unified Ideographs, Extension A, Compatibility, Hiragana, Katakana, Hangul
+    if cp >= 0x4E00 && cp <= 0x9FFF { return true }
+    if cp >= 0x3400 && cp <= 0x4DBF { return true }
+    if cp >= 0xF900 && cp <= 0xFAFF { return true }
+    if cp >= 0x3040 && cp <= 0x30FF { return true }
+    if cp >= 0xAC00 && cp <= 0xD7AF { return true }
+    return false
+}
+
+/// Tokenizes text into lowercase ASCII words + CJK single characters and adjacent CJK bigrams.
+fn hs_tokenize(text str) List<str> {
+    var out List<str> = []
+    var n int = blen(text)
+    var i int = 0
+    var word str = ""
+    var prev_cjk str = ""
+    while i < n {
+        var w int = cw(text, i)
+        if w <= 0 {
+            w = 1
+        }
+        var ch str = text.sub(i, i + w)
+        if w == 1 {
+            if hs_is_ascii_alnum_byte(ch) {
+                word = word + hs_ascii_lower_byte(ch)
+            } else {
+                if word != "" {
+                    out.push(word)
+                    word = ""
+                }
+            }
+            prev_cjk = ""
+        } else {
+            if word != "" {
+                out.push(word)
+                word = ""
+            }
+            var cp int = ch.char_at(0).to_codepoint()
+            if hs_is_cjk_cp(cp) {
+                out.push(ch)
+                if prev_cjk != "" {
+                    out.push(prev_cjk + ch)
+                }
+                prev_cjk = ch
+            } else {
+                prev_cjk = ""
+            }
+        }
+        i = i + w
+    }
+    if word != "" {
+        out.push(word)
+    }
+    return out
+}
+
+/// Tokenizes query text: lowercase ASCII words + for contiguous CJK runs, emits
+/// bigrams when run length >= 2 (avoiding noisy single-char false positives) or
+/// the single character when run length == 1.
+fn hs_tokenize_query(text str) List<str> {
+    var out List<str> = []
+    var n int = blen(text)
+    var i int = 0
+    var word str = ""
+    var cjk_run List<str> = []
+    while i < n {
+        var w int = cw(text, i)
+        if w <= 0 {
+            w = 1
+        }
+        var ch str = text.sub(i, i + w)
+        if w == 1 {
+            if cjk_run.len() == 1 {
+                out.push(cjk_run[0])
+                cjk_run = []
+            } else if cjk_run.len() >= 2 {
+                var ci int = 0
+                while ci + 1 < cjk_run.len() {
+                    out.push(cjk_run[ci] + cjk_run[ci + 1])
+                    ci = ci + 1
+                }
+                cjk_run = []
+            }
+            if hs_is_ascii_alnum_byte(ch) {
+                word = word + hs_ascii_lower_byte(ch)
+            } else {
+                if word != "" {
+                    out.push(word)
+                    word = ""
+                }
+            }
+        } else {
+            if word != "" {
+                out.push(word)
+                word = ""
+            }
+            var cp int = ch.char_at(0).to_codepoint()
+            if hs_is_cjk_cp(cp) {
+                cjk_run.push(ch)
+            } else {
+                if cjk_run.len() == 1 {
+                    out.push(cjk_run[0])
+                    cjk_run = []
+                } else if cjk_run.len() >= 2 {
+                    var ci2 int = 0
+                    while ci2 + 1 < cjk_run.len() {
+                        out.push(cjk_run[ci2] + cjk_run[ci2 + 1])
+                        ci2 = ci2 + 1
+                    }
+                    cjk_run = []
+                }
+            }
+        }
+        i = i + w
+    }
+    if word != "" {
+        out.push(word)
+    }
+    if cjk_run.len() == 1 {
+        out.push(cjk_run[0])
+    } else if cjk_run.len() >= 2 {
+        var ci3 int = 0
+        while ci3 + 1 < cjk_run.len() {
+            out.push(cjk_run[ci3] + cjk_run[ci3 + 1])
+            ci3 = ci3 + 1
+        }
+    }
+    return out
+}
+
+fn hs_tokens_pack(tokens List<str>) str {
+    if tokens.len() == 0 {
+        return ""
+    }
+    var out str = " "
+    var i int = 0
+    while i < tokens.len() {
+        out = out + tokens[i] + " "
+        i = i + 1
+    }
+    return out
+}
+
+fn hs_count_packed(packed str, qt str) int {
+    if packed == "" || qt == "" {
+        return 0
+    }
+    var needle str = " " + qt + " "
+    var nlen int = blen(needle)
+    var plen int = blen(packed)
+    var step int = blen(qt) + 1
+    var cnt int = 0
+    var cur int = 0
+    while cur + nlen <= plen {
+        var tail str = packed.sub(cur, plen)
+        var hit int = tail.find(needle)
+        if hit < 0 {
+            break
+        }
+        cnt = cnt + 1
+        cur = cur + hit + step
+    }
+    return cnt
+}
+
+/// Lossless BOM + Frontmatter splitter.
+/// Returns [bom, has_fm("1"|"0"), open_delim, fm_inner, close_delim, body_exact].
+fn hs_split_doc(raw str) List<str> {
+    var out List<str> = []
+    var bom str = ""
+    var rest str = raw
+    if rest.starts_with("\uFEFF") {
+        bom = "\uFEFF"
+        var bp = util.split_once(rest, "\uFEFF")
+        if bp.len() == 2 {
+            rest = bp[1]
+        }
+    }
+    var open_delim str = ""
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        open_delim = "---\r\n"
+        var p = util.split_once(rest, "---\r\n")
+        if p.len() == 2 {
+            after = p[1]
+        }
+    } else if rest.starts_with("---\n") {
+        open_delim = "---\n"
+        var p2 = util.split_once(rest, "---\n")
+        if p2.len() == 2 {
+            after = p2[1]
+        }
+    } else {
+        out.push(bom)
+        out.push("0")
+        out.push("")
+        out.push("")
+        out.push("")
+        out.push(rest)
+        return out
+    }
+    if after.starts_with("---\r\n") {
+        var pe1 = util.split_once(after, "---\r\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\r\n")
+        if pe1.len() == 2 { out.push(pe1[1]) } else { out.push("") }
+        return out
+    }
+    if after.starts_with("---\n") {
+        var pe2 = util.split_once(after, "---\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\n")
+        if pe2.len() == 2 { out.push(pe2[1]) } else { out.push("") }
+        return out
+    }
+    if after == "---" || after == "---\r" {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push(after)
+        out.push("")
+        return out
+    }
+    var m1 = util.split_once(after, "\n---\n")
+    var m2 = util.split_once(after, "\n---\r\n")
+    var has1 bool = m1.len() == 2
+    var has2 bool = m2.len() == 2
+    if has1 && has2 {
+        var b1 str = m1[0]
+        var b2 str = m2[0]
+        if b1.len() <= b2.len() {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(b1 + "\n")
+            out.push("---\n")
+            out.push(m1[1])
+            return out
+        } else {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(b2 + "\n")
+            out.push("---\r\n")
+            out.push(m2[1])
+            return out
+        }
+    }
+    if has1 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m1[0] + "\n")
+        out.push("---\n")
+        out.push(m1[1])
+        return out
+    }
+    if has2 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m2[0] + "\n")
+        out.push("---\r\n")
+        out.push(m2[1])
+        return out
+    }
+    if after.ends_with("\n---") || after.ends_with("\n---\r") {
+        var lines = after.split("\n")
+        var fm_acc str = ""
+        var li int = 0
+        var last int = lines.len() - 1
+        while li < last {
+            var ln str = lines[li]
+            fm_acc = fm_acc + ln + "\n"
+            li = li + 1
+        }
+        var cdelim str = lines[last]
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(fm_acc)
+        out.push(cdelim)
+        out.push("")
+        return out
+    }
+    out.push(bom)
+    out.push("0")
+    out.push("")
+    out.push("")
+    out.push("")
+    out.push(rest)
+    return out
+}
+
+fn hs_unquote_yaml(raw str) str {
+    var v str = raw.trim()
+    if v.len() >= 2 {
+        if v.starts_with("\"") && v.ends_with("\"") {
+            var inner str = v.slice(1, v.len() - 1)
+            inner = inner.replace("\\\"", "\"")
+            inner = inner.replace("\\\\", "\\")
+            return inner
+        }
+        if v.starts_with("'") && v.ends_with("'") {
+            var inner2 str = v.slice(1, v.len() - 1)
+            inner2 = inner2.replace("''", "'")
+            return inner2
+        }
+    }
+    return v
+}
+
+fn hs_fm_scalar(fm str, key str) str {
+    if fm == "" {
+        return ""
+    }
+    var lines = fm.split("\n")
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if !nested && !line.starts_with("#") && line.starts_with(khead) {
+            var vp = util.split_once(line, ":")
+            if vp.len() == 2 {
+                return hs_unquote_yaml(vp[1])
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn hs_fm_list(fm str, key str) List<str> {
+    var out List<str> = []
+    if fm == "" {
+        return out
+    }
+    var lines = fm.split("\n")
+    var collecting bool = false
+    var done bool = false
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        if !done {
+            var raw str = lines[i]
+            var line str = raw.trim()
+            if collecting {
+                if line.starts_with("-") {
+                    var ip = util.split_once(line, "-")
+                    if ip.len() == 2 {
+                        var item str = hs_unquote_yaml(ip[1])
+                        if item.starts_with("#") {
+                            item = item.slice(1, item.len())
+                        }
+                        out = hs_list_push_unique_ci(out, item)
+                    }
+                } else {
+                    collecting = false
+                    done = true
+                }
+            } else {
+                var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+                if !nested && !line.starts_with("#") && line.starts_with(khead) {
+                    var vp = util.split_once(line, khead)
+                    if vp.len() == 2 {
+                        var val str = vp[1].trim()
+                        if val == "" {
+                            collecting = true
+                        } else {
+                            if val.starts_with("[") && val.ends_with("]") {
+                                var inner str = val.slice(1, val.len() - 1)
+                                var fparts = inner.split(",")
+                                var fi int = 0
+                                while fi < fparts.len() {
+                                    var fitem str = hs_unquote_yaml(fparts[fi])
+                                    if fitem.starts_with("#") {
+                                        fitem = fitem.slice(1, fitem.len())
+                                    }
+                                    out = hs_list_push_unique_ci(out, fitem)
+                                    fi = fi + 1
+                                }
+                            } else {
+                                var single str = hs_unquote_yaml(val)
+                                if single.starts_with("#") {
+                                    single = single.slice(1, single.len())
+                                }
+                                out = hs_list_push_unique_ci(out, single)
+                            }
+                            done = true
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn hs_count_lf(s str) int {
+    var parts = s.split("\n")
+    if parts.len() <= 1 {
+        return 0
+    }
+    return parts.len() - 1
+}
+
+fn hs_fence_run(trimmed str, fch str) int {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < 3 {
+        return 0
+    }
+    if fch == "`" {
+        var tail str = trimmed.sub(r, n)
+        if tail.contains("`") {
+            return 0
+        }
+    }
+    return r
+}
+
+fn hs_is_fence_close(trimmed str, fch str, flen int) bool {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < flen {
+        return false
+    }
+    return trimmed.sub(r, n).trim() == ""
+}
+
+fn hs_is_tag_stop_byte(ch str) bool {
+    if ch == "" || ch == " " || ch == "\t" || ch == "\r" || ch == "\n" { return true }
+    if ch == "#" || ch == "[" || ch == "]" || ch == "(" || ch == ")" { return true }
+    if ch == "," || ch == "." || ch == ";" || ch == ":" || ch == "!" || ch == "?" { return true }
+    if ch == "\"" || ch == "'" || ch == "`" || ch == "<" || ch == ">" { return true }
+    return false
+}
+
+fn hs_extract_inline_tags(line str, tags List<str>) List<str> {
+    var out List<str> = tags
+    var n int = blen(line)
+    var i int = 0
+    var in_code bool = false
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if ch == "`" {
+            in_code = !in_code
+            i = i + 1
+        } else if !in_code && ch == "#" {
+            var prev_ok bool = i == 0
+            if !prev_ok {
+                var pb str = line.sub(i - 1, i)
+                if pb == " " || pb == "\t" || pb == "(" || pb == "[" || pb == "," {
+                    prev_ok = true
+                }
+            }
+            if prev_ok && i + 1 < n {
+                var k int = i + 1
+                var started bool = false
+                while k < n {
+                    var wk int = cw(line, k)
+                    if wk <= 0 { wk = 1 }
+                    var kc str = line.sub(k, k + wk)
+                    if wk == 1 && hs_is_tag_stop_byte(kc) {
+                        break
+                    }
+                    if wk > 1 {
+                        var kcp int = kc.char_at(0).to_codepoint()
+                        if kcp == 0x3002 || kcp == 0xFF0C || kcp == 0xFF08 || kcp == 0xFF09 || kcp == 0x3001 {
+                            break
+                        }
+                    }
+                    started = true
+                    k = k + wk
+                }
+                if started && k > i + 1 {
+                    var tg str = line.sub(i + 1, k)
+                    if !tg.starts_with("#") {
+                        out = hs_list_push_unique_ci(out, tg)
+                    }
+                    i = k
+                } else {
+                    i = i + 1
+                }
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + w
+        }
+    }
+    return out
+}
+
+fn hs_line_has_wikilink(line str) bool {
+    var n int = blen(line)
+    var i int = 0
+    var in_code bool = false
+    while i < n {
+        var w int = cw(line, i)
+        if w <= 0 { w = 1 }
+        var ch str = line.sub(i, i + w)
+        if ch == "\\" && i + 1 < n {
+            var w2 int = cw(line, i + 1)
+            if w2 <= 0 { w2 = 1 }
+            i = i + 1 + w2
+        } else if ch == "`" {
+            in_code = !in_code
+            i = i + 1
+        } else if !in_code && ch == "[" && i + 2 <= n && line.sub(i, i + 2) == "[[" {
+            var rest str = line.sub(i + 2, n)
+            var cl int = rest.find("]]")
+            if cl > 0 {
+                var inner str = rest.sub(0, cl).trim()
+                if inner != "" {
+                    return true
+                }
+            }
+            i = i + 2
+        } else {
+            i = i + w
+        }
+    }
+    return false
+}
+
+fn hs_line_has_task(trimmed str) bool {
+    if trimmed.starts_with("- [ ]") || trimmed.starts_with("- [x]") || trimmed.starts_with("- [X]") {
+        return true
+    }
+    if trimmed.starts_with("* [ ]") || trimmed.starts_with("* [x]") || trimmed.starts_with("* [X]") {
+        return true
+    }
+    return false
+}
+
+type ParsedQuery = {
+    paths: List<str>
+    tags: List<str>
+    statuses: List<str>
+    priorities: List<str>
+    exts: List<str>
+    has_tasks: bool
+    has_links: bool
+    excludes: List<str>
+    phrases: List<str>
+    raw_terms: List<str>
+    tokens: List<str>
+}
+
+fn hs_parse_query(raw_q str) ParsedQuery {
+    var paths List<str> = []
+    var tags List<str> = []
+    var statuses List<str> = []
+    var priorities List<str> = []
+    var exts List<str> = []
+    var has_tasks bool = false
+    var has_links bool = false
+    var excludes List<str> = []
+    var phrases List<str> = []
+    var raw_terms List<str> = []
+    var tokens List<str> = []
+
+    var q str = raw_q.trim()
+    var n int = blen(q)
+    var i int = 0
+    while i < n {
+        // Skip whitespace
+        while i < n {
+            var wc str = q.sub(i, i + 1)
+            if wc == " " || wc == "\t" || wc == "\r" || wc == "\n" {
+                i = i + 1
+            } else {
+                break
+            }
+        }
+        if i >= n {
+            break
+        }
+        var c str = q.sub(i, i + 1)
+        if c == "\"" {
+            var start int = i + 1
+            var k int = start
+            while k < n && q.sub(k, k + 1) != "\"" {
+                var wk int = cw(q, k)
+                if wk <= 0 { wk = 1 }
+                k = k + wk
+            }
+            var ph str = q.sub(start, k).trim()
+            if ph != "" {
+                phrases = hs_list_push_unique_ci(phrases, ph)
+            }
+            if k < n && q.sub(k, k + 1) == "\"" {
+                i = k + 1
+            } else {
+                i = k
+            }
+        } else if c == "-" && i + 1 < n && q.sub(i + 1, i + 2) == "\"" {
+            var start2 int = i + 2
+            var k2 int = start2
+            while k2 < n && q.sub(k2, k2 + 1) != "\"" {
+                var wk2 int = cw(q, k2)
+                if wk2 <= 0 { wk2 = 1 }
+                k2 = k2 + wk2
+            }
+            var ex_ph str = q.sub(start2, k2).trim()
+            if ex_ph != "" {
+                excludes = hs_list_push_unique_ci(excludes, ex_ph)
+            }
+            if k2 < n && q.sub(k2, k2 + 1) == "\"" {
+                i = k2 + 1
+            } else {
+                i = k2
+            }
+        } else {
+            var start3 int = i
+            var k3 int = i
+            while k3 < n {
+                var ch3 str = q.sub(k3, k3 + 1)
+                if ch3 == " " || ch3 == "\t" || ch3 == "\r" || ch3 == "\n" {
+                    break
+                }
+                var wk3 int = cw(q, k3)
+                if wk3 <= 0 { wk3 = 1 }
+                k3 = k3 + wk3
+            }
+            var tok str = q.sub(start3, k3)
+            i = k3
+            var tokl str = hs_ascii_lower(tok)
+            if tokl.starts_with("path:") {
+                var pv str = tok.sub(5, blen(tok)).trim().replace("\\", "/")
+                while pv.starts_with("/") { pv = pv.sub(1, blen(pv)) }
+                if pv != "" { paths = hs_list_push_unique_ci(paths, pv) }
+            } else if tokl.starts_with("tag:") {
+                var tv str = tok.sub(4, blen(tok)).trim()
+                if tv.starts_with("#") { tv = tv.sub(1, blen(tv)) }
+                if tv != "" { tags = hs_list_push_unique_ci(tags, tv) }
+            } else if tokl.starts_with("status:") {
+                var sv str = tok.sub(7, blen(tok)).trim()
+                if sv != "" { statuses = hs_list_push_unique_ci(statuses, sv) }
+            } else if tokl.starts_with("priority:") {
+                var prv str = tok.sub(9, blen(tok)).trim()
+                if prv != "" { priorities = hs_list_push_unique_ci(priorities, prv) }
+            } else if tokl.starts_with("ext:") {
+                var ev str = hs_ascii_lower(tok.sub(4, blen(tok)).trim())
+                if ev.starts_with(".") { ev = ev.sub(1, blen(ev)) }
+                if ev != "" { exts = hs_list_push_unique(exts, ev) }
+            } else if tokl.starts_with("has:") {
+                var hv str = hs_ascii_lower(tok.sub(4, blen(tok)).trim())
+                if hv == "tasks" || hv == "task" {
+                    has_tasks = true
+                } else if hv == "links" || hv == "link" {
+                    has_links = true
+                }
+            } else if tok.starts_with("-") && blen(tok) > 1 {
+                var exv str = tok.sub(1, blen(tok)).trim()
+                if exv != "" { excludes = hs_list_push_unique_ci(excludes, exv) }
+            } else {
+                raw_terms = hs_list_push_unique_ci(raw_terms, tok)
+                var sub_toks List<str> = hs_tokenize_query(tok)
+                var sti int = 0
+                while sti < sub_toks.len() {
+                    tokens = hs_list_push_unique(tokens, sub_toks[sti])
+                    sti = sti + 1
+                }
+            }
+        }
+    }
+
+    return ParsedQuery {
+        paths: paths,
+        tags: tags,
+        statuses: statuses,
+        priorities: priorities,
+        exts: exts,
+        has_tasks: has_tasks,
+        has_links: has_links,
+        excludes: excludes,
+        phrases: phrases,
+        raw_terms: raw_terms,
+        tokens: tokens,
+    }
+}
+
+/// Fixed-point natural log: returns round(ln(v_1000 / 1000.0) * 1000) for v_1000 >= 1000.
+fn hs_ln_1000(v_in int) int {
+    if v_in <= 1000 {
+        return 0
+    }
+    var v int = v_in
+    var acc int = 0
+    while v >= 2000 {
+        v = v / 2
+        acc = acc + 693
+    }
+    // 1000 <= v < 2000: y = (v - 1000) * 1000 / (v + 1000) in [0..333]
+    var y int = ((v - 1000) * 1000) / (v + 1000)
+    var y2 int = (y * y) / 1000
+    var t1 int = 2 * y
+    var t3 int = (2 * y * y2) / 3000
+    var t5 int = (2 * y * y2 * y2) / 5000000
+    return acc + t1 + t3 + t5
+}
+
+/// BM25 IDF scaled by 1000: ln(1 + (N - df + 0.5) / (df + 0.5)) * 1000.
+fn hs_bm25_idf_1000(n_docs int, df int) int {
+    var numer int = 2 * n_docs - 2 * df + 1
+    if numer < 1 {
+        numer = 1
+    }
+    var denom int = 2 * df + 1
+    if denom < 1 {
+        denom = 1
+    }
+    var ratio_1000 int = (numer * 1000) / denom
+    var arg_1000 int = 1000 + ratio_1000
+    var idf int = hs_ln_1000(arg_1000)
+    if idf < 100 {
+        idf = 100
+    }
+    return idf
+}
+
+/// BM25 TF saturation scaled by 1000 (k1 = 1.2, b = 0.75).
+fn hs_bm25_tf_1000(tf_in int, dl int, avgdl_in int) int {
+    if tf_in <= 0 {
+        return 0
+    }
+    var tf int = tf_in
+    if tf > 100 {
+        tf = 100
+    }
+    var avgdl int = avgdl_in
+    if avgdl < 1 {
+        avgdl = 1
+    }
+    var ratio_1000 int = (dl * 1000) / avgdl
+    if ratio_1000 > 20000 {
+        ratio_1000 = 20000
+    }
+    var len_norm int = 250 + (750 * ratio_1000) / 1000
+    var k1_norm int = (1200 * len_norm) / 1000
+    var denom int = tf * 1000 + k1_norm
+    if denom < 1 {
+        denom = 1
+    }
+    return (tf * 2200 * 1000) / denom
+}
+
+fn hs_format_score(score_1000 int) str {
+    var s int = score_1000
+    if s < 0 {
+        s = 0
+    }
+    var rounded int = (s + 5) / 10
+    var whole int = rounded / 100
+    var frac int = rounded % 100
+    var frac_s str = frac.str()
+    if frac < 10 {
+        frac_s = "0" + frac_s
+    }
+    return whole.str() + "." + frac_s
+}
+
+type IndexedDoc = {
+    path: str
+    title: str
+    folder: str
+    fmt: str
+    status: str
+    priority: str
+    tags: List<str>
+    has_tasks: bool
+    has_links: bool
+    raw: str
+    fm_end_bytes: int
+    body: str
+    title_l: str
+    body_l: str
+    tags_l: str
+    title_tok_str: str
+    title_tok_len: int
+    tags_tok_str: str
+    tags_tok_len: int
+    body_tok_str: str
+    body_tok_len: int
+    ver: str
+}
+
+fn hs_load_doc(doc DocPage) IndexedDoc {
+    var empty_list List<str> = []
+    var full str = wsys.resolve_path(doc.rel)
+    var env = hs_split_env(fs.versioned_read(full))
+    if env[0] != "ok" {
+        return IndexedDoc {
+            path: "", title: "", folder: "", fmt: "", status: "", priority: "",
+            tags: empty_list, has_tasks: false, has_links: false,
+            raw: "", fm_end_bytes: 0, body: "", title_l: "", body_l: "", tags_l: "",
+            title_tok_str: "", title_tok_len: 0, tags_tok_str: "", tags_tok_len: 0,
+            body_tok_str: "", body_tok_len: 0, ver: "",
+        }
+    }
+    var ver str = env[1]
+    var raw str = env[3]
+    var sp = hs_split_doc(raw)
+    var fm_inner str = ""
+    var fm_end_bytes int = blen(sp[0])
+    if sp[1] == "1" {
+        fm_inner = sp[3]
+        fm_end_bytes = blen(sp[0]) + blen(sp[2]) + blen(sp[3]) + blen(sp[4])
+    }
+    var body str = sp[5]
+    var fm_title str = hs_fm_scalar(fm_inner, "title")
+    var status str = hs_fm_scalar(fm_inner, "status")
+    var priority str = hs_fm_scalar(fm_inner, "priority")
+    var tags List<str> = hs_fm_list(fm_inner, "tags")
+    var folder str = cat_dir_of(doc.rel)
+
+    // Scan body outside fenced code blocks for H1, inline #tags, tasks, and wikilinks
+    var h1 str = ""
+    var has_tasks bool = false
+    var has_links bool = false
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+    var lines = body.split("\n")
+    var li int = 0
+    while li < lines.len() {
+        var ln str = lines[li]
+        var lnb int = blen(ln)
+        if lnb > 0 && ln.sub(lnb - 1, lnb) == "\r" {
+            ln = ln.sub(0, lnb - 1)
+        }
+        var trimmed str = ln.trim()
+        var skip bool = false
+        if !in_fence {
+            var fr1 int = hs_fence_run(trimmed, "`")
+            var fr2 int = hs_fence_run(trimmed, "~")
+            if fr1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = fr1
+                skip = true
+            } else if fr2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = fr2
+                skip = true
+            }
+        } else {
+            skip = true
+            if hs_is_fence_close(trimmed, fence_ch, fence_len) {
+                in_fence = false
+                fence_ch = ""
+                fence_len = 0
+            }
+        }
+        if !skip {
+            if h1 == "" && trimmed.starts_with("# ") {
+                h1 = trimmed.sub(2, blen(trimmed)).trim()
+            }
+            if !has_tasks && hs_line_has_task(trimmed) {
+                has_tasks = true
+            }
+            if !has_links && hs_line_has_wikilink(ln) {
+                has_links = true
+            }
+            if ln.contains("#") {
+                tags = hs_extract_inline_tags(ln, tags)
+            }
+        }
+        li = li + 1
+    }
+
+    var display_title str = fm_title
+    if display_title == "" {
+        display_title = h1
+    }
+    if display_title == "" {
+        display_title = doc.stem
+    }
+    var title_field str = display_title
+    if h1 != "" && h1 != display_title {
+        title_field = title_field + " " + h1
+    }
+    if doc.stem != "" && doc.stem != display_title {
+        title_field = title_field + " " + doc.stem
+    }
+    var tags_joined str = ""
+    var ti int = 0
+    while ti < tags.len() {
+        if ti > 0 { tags_joined = tags_joined + " " }
+        tags_joined = tags_joined + tags[ti]
+        ti = ti + 1
+    }
+
+    var t_toks List<str> = hs_tokenize(title_field)
+    var g_toks List<str> = hs_tokenize(tags_joined)
+    var b_toks List<str> = hs_tokenize(body)
+    var t_len int = t_toks.len()
+    var g_len int = g_toks.len()
+    var b_len int = b_toks.len()
+
+    return IndexedDoc {
+        path: doc.rel,
+        title: display_title,
+        folder: folder,
+        fmt: doc.fmt,
+        status: status,
+        priority: priority,
+        tags: tags,
+        has_tasks: has_tasks,
+        has_links: has_links,
+        raw: raw,
+        fm_end_bytes: fm_end_bytes,
+        body: body,
+        title_l: hs_ascii_lower(title_field),
+        body_l: hs_ascii_lower(body),
+        tags_l: hs_ascii_lower(tags_joined),
+        title_tok_str: hs_tokens_pack(t_toks),
+        title_tok_len: t_len,
+        tags_tok_str: hs_tokens_pack(g_toks),
+        tags_tok_len: g_len,
+        body_tok_str: hs_tokens_pack(b_toks),
+        body_tok_len: b_len,
+        ver: ver,
+    }
+}
+
+fn hs_doc_passes_filters(d IndexedDoc, pq ParsedQuery) bool {
+    var rel_l str = hs_ascii_lower(d.path)
+    var i int = 0
+    while i < pq.paths.len() {
+        var pf str = hs_ascii_lower(pq.paths[i])
+        if !rel_l.starts_with(pf) && !rel_l.contains(pf) {
+            return false
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < pq.tags.len() {
+        var want_t str = hs_ascii_lower(pq.tags[i])
+        var ok_t bool = false
+        var ti int = 0
+        while ti < d.tags.len() {
+            var dt str = hs_ascii_lower(d.tags[ti])
+            if dt == want_t || dt.starts_with(want_t + "/") {
+                ok_t = true
+                break
+            }
+            ti = ti + 1
+        }
+        if !ok_t {
+            return false
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < pq.statuses.len() {
+        if hs_ascii_lower(d.status) != hs_ascii_lower(pq.statuses[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < pq.priorities.len() {
+        if hs_ascii_lower(d.priority) != hs_ascii_lower(pq.priorities[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < pq.exts.len() {
+        if hs_ascii_lower(d.fmt) != hs_ascii_lower(pq.exts[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    if pq.has_tasks && !d.has_tasks {
+        return false
+    }
+    if pq.has_links && !d.has_links {
+        return false
+    }
+    i = 0
+    while i < pq.excludes.len() {
+        var exl str = hs_ascii_lower(pq.excludes[i])
+        if d.title_l.contains(exl) || d.body_l.contains(exl) || d.tags_l.contains(exl) {
+            return false
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < pq.phrases.len() {
+        var phl str = hs_ascii_lower(pq.phrases[i])
+        if !d.title_l.contains(phl) && !d.body_l.contains(phl) && !d.tags_l.contains(phl) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+type SearchHitSpan = {
+    line: int
+    byte_start: int
+    byte_end: int
+    match_text: str
+    snippet: str
+}
+
+fn hs_build_snippet(line str, hit_s int, hit_e int) str {
+    var n int = blen(line)
+    var s int = hit_s - 48
+    if s < 0 {
+        s = 0
+    } else {
+        while s < hit_s && cw(line, s) <= 0 {
+            s = s + 1
+        }
+    }
+    var e int = hit_e + 72
+    if e > n {
+        e = n
+    } else {
+        while e < n && cw(line, e) <= 0 {
+            e = e + 1
+        }
+    }
+    var core str = line.sub(s, e).trim()
+    if s > 0 {
+        core = "…" + core
+    }
+    if e < n {
+        core = core + "…"
+    }
+    return core
+}
+
+fn hs_collect_doc_matches(d IndexedDoc, pq ParsedQuery) List<SearchHitSpan> {
+    var needles List<str> = []
+    var i int = 0
+    while i < pq.phrases.len() {
+        needles = hs_list_push_unique_ci(needles, pq.phrases[i])
+        i = i + 1
+    }
+    i = 0
+    while i < pq.raw_terms.len() {
+        needles = hs_list_push_unique_ci(needles, pq.raw_terms[i])
+        i = i + 1
+    }
+    i = 0
+    while i < pq.tokens.len() {
+        var tk str = pq.tokens[i]
+        if blen(tk) >= 2 || pq.raw_terms.len() == 0 {
+            needles = hs_list_push_unique_ci(needles, tk)
+        }
+        i = i + 1
+    }
+    // Sort needles longest first so phrases / full terms highlight before single chars
+    var a int = 0
+    while a < needles.len() {
+        var best int = a
+        var b int = a + 1
+        while b < needles.len() {
+            if blen(needles[b]) > blen(needles[best]) {
+                best = b
+            }
+            b = b + 1
+        }
+        if best != a {
+            var tmp str = needles[a]
+            needles[a] = needles[best]
+            needles[best] = tmp
+        }
+        a = a + 1
+    }
+
+    var hits List<SearchHitSpan> = []
+    if needles.len() == 0 {
+        return hits
+    }
+    var raw str = d.raw
+    var lines = raw.split("\n")
+    var pos int = 0
+    var li int = 0
+    while li < lines.len() {
+        var raw_line str = lines[li]
+        var raw_line_blen int = blen(raw_line)
+        var scan_len int = raw_line_blen
+        if scan_len > 0 && raw_line.sub(scan_len - 1, scan_len) == "\r" {
+            scan_len = scan_len - 1
+        }
+        if scan_len > 0 {
+            var line str = raw_line.sub(0, scan_len)
+            var line_l str = hs_ascii_lower(line)
+            var ni int = 0
+            while ni < needles.len() {
+                var nd str = hs_ascii_lower(needles[ni])
+                var nd_blen int = blen(nd)
+                if nd_blen > 0 && nd_blen <= scan_len {
+                    var cur int = 0
+                    while cur + nd_blen <= scan_len {
+                        var tail str = line_l.sub(cur, scan_len)
+                        var rel_hit int = tail.find(nd)
+                        if rel_hit < 0 {
+                            break
+                        }
+                        var hs int = cur + rel_hit
+                        var he int = hs + nd_blen
+                        var abs_s int = pos + hs
+                        var abs_e int = pos + he
+                        var already bool = false
+                        var hi int = 0
+                        while hi < hits.len() {
+                            var oh = hits[hi]
+                            if abs_s < oh.byte_end && abs_e > oh.byte_start {
+                                already = true
+                                break
+                            }
+                            hi = hi + 1
+                        }
+                        if !already {
+                            var exact str = raw.sub(abs_s, abs_e)
+                            if blen(exact) == nd_blen {
+                                hits.push(SearchHitSpan {
+                                    line: li + 1,
+                                    byte_start: abs_s,
+                                    byte_end: abs_e,
+                                    match_text: exact,
+                                    snippet: hs_build_snippet(line, hs, he),
+                                })
+                            }
+                        }
+                        cur = he
+                    }
+                }
+                ni = ni + 1
+            }
+        }
+        pos = pos + raw_line_blen + 1
+        li = li + 1
+    }
+    return hits
+}
+
+type ScoredDoc = {
+    idx: int
+    score_1000: int
+    match_count: int
+    matches: List<SearchHitSpan>
+}
+
+/// POST /api/hybrid_search — pure read-only BM25 + structured operators search (ZERO disk writes).
+pub fn hybrid_search_impl(query str, sort_by str, limit int) str {
+    var eff_limit int = limit
+    if eff_limit <= 0 {
+        eff_limit = 50
+    }
+    if eff_limit > 200 {
+        eff_limit = 200
+    }
+    var sort_mode str = hs_ascii_lower(sort_by.trim())
+    if sort_mode != "title" && sort_mode != "path" {
+        sort_mode = "score"
+    }
+
+    var pq ParsedQuery = hs_parse_query(query)
+    var doc_pages List<DocPage> = hs_collect_verified_docs()
+    var docs List<IndexedDoc> = []
+    var di int = 0
+    while di < doc_pages.len() {
+        var loaded IndexedDoc = hs_load_doc(doc_pages[di])
+        if loaded.path != "" {
+            docs.push(loaded)
+        }
+        di = di + 1
+    }
+
+    var n_docs int = docs.len()
+    var sum_title_len int = 0
+    var sum_tags_len int = 0
+    var sum_body_len int = 0
+    di = 0
+    while di < n_docs {
+        sum_title_len = sum_title_len + docs[di].title_tok_len
+        sum_tags_len = sum_tags_len + docs[di].tags_tok_len
+        sum_body_len = sum_body_len + docs[di].body_tok_len
+        di = di + 1
+    }
+    var avg_title int = 1
+    var avg_tags int = 1
+    var avg_body int = 1
+    if n_docs > 0 {
+        avg_title = sum_title_len / n_docs
+        if avg_title < 1 { avg_title = 1 }
+        avg_tags = sum_tags_len / n_docs
+        if avg_tags < 1 { avg_tags = 1 }
+        avg_body = sum_body_len / n_docs
+        if avg_body < 1 { avg_body = 1 }
+    }
+
+    // Compute document frequency (df) across ALL workspace docs for each query token
+    var q_idfs List<int> = []
+    var qi int = 0
+    while qi < pq.tokens.len() {
+        var qt str = pq.tokens[qi]
+        var df int = 0
+        di = 0
+        while di < n_docs {
+            var dd IndexedDoc = docs[di]
+            if hs_count_packed(dd.title_tok_str, qt) > 0 || hs_count_packed(dd.tags_tok_str, qt) > 0 || hs_count_packed(dd.body_tok_str, qt) > 0 {
+                df = df + 1
+            }
+            di = di + 1
+        }
+        q_idfs.push(hs_bm25_idf_1000(n_docs, df))
+        qi = qi + 1
+    }
+
+    var has_text_query bool = pq.tokens.len() > 0 || pq.phrases.len() > 0
+    var scored List<ScoredDoc> = []
+    di = 0
+    while di < n_docs {
+        var d IndexedDoc = docs[di]
+        if hs_doc_passes_filters(d, pq) {
+            var total_score int = 0
+            var matched_tokens int = 0
+            qi = 0
+            while qi < pq.tokens.len() {
+                var qt str = pq.tokens[qi]
+                var idf int = q_idfs[qi]
+                var tf_ti int = hs_count_packed(d.title_tok_str, qt)
+                var tf_tg int = hs_count_packed(d.tags_tok_str, qt)
+                var tf_bd int = hs_count_packed(d.body_tok_str, qt)
+                if tf_ti > 0 || tf_tg > 0 || tf_bd > 0 {
+                    matched_tokens = matched_tokens + 1
+                    var s_ti int = (idf * hs_bm25_tf_1000(tf_ti, d.title_tok_len, avg_title)) / 1000
+                    var s_tg int = (idf * hs_bm25_tf_1000(tf_tg, d.tags_tok_len, avg_tags)) / 1000
+                    var s_bd int = (idf * hs_bm25_tf_1000(tf_bd, d.body_tok_len, avg_body)) / 1000
+                    // Multi-field weights: title/H1 3.0x, tags 2.2x, body 1.0x
+                    total_score = total_score + (s_ti * 30) / 10 + (s_tg * 22) / 10 + s_bd
+                }
+                qi = qi + 1
+            }
+            // Exact phrase bonus (+2.5 per phrase)
+            var pi int = 0
+            while pi < pq.phrases.len() {
+                var phl str = hs_ascii_lower(pq.phrases[pi])
+                if d.title_l.contains(phl) || d.body_l.contains(phl) || d.tags_l.contains(phl) {
+                    total_score = total_score + 2500
+                    if d.title_l.contains(phl) {
+                        total_score = total_score + 1000
+                    }
+                }
+                pi = pi + 1
+            }
+            var include bool = false
+            if !has_text_query {
+                total_score = 1000
+                include = true
+            } else if pq.tokens.len() == 0 && pq.phrases.len() > 0 {
+                // Phrases already verified by hs_doc_passes_filters
+                include = true
+            } else if total_score > 0 {
+                include = true
+            }
+            if include {
+                var all_hits List<SearchHitSpan> = hs_collect_doc_matches(d, pq)
+                scored.push(ScoredDoc {
+                    idx: di,
+                    score_1000: total_score,
+                    match_count: all_hits.len(),
+                    matches: all_hits,
+                })
+            }
+        }
+        di = di + 1
+    }
+
+    // Deterministic sort
+    var a int = 0
+    while a < scored.len() {
+        var best int = a
+        var b int = a + 1
+        while b < scored.len() {
+            var sa ScoredDoc = scored[b]
+            var sb ScoredDoc = scored[best]
+            var da IndexedDoc = docs[sa.idx]
+            var db IndexedDoc = docs[sb.idx]
+            var better bool = false
+            if sort_mode == "title" {
+                var ta str = hs_ascii_lower(da.title)
+                var tb str = hs_ascii_lower(db.title)
+                if ta < tb || (ta == tb && da.path < db.path) {
+                    better = true
+                }
+            } else if sort_mode == "path" {
+                if hs_ascii_lower(da.path) < hs_ascii_lower(db.path) {
+                    better = true
+                }
+            } else {
+                if sa.score_1000 > sb.score_1000 || (sa.score_1000 == sb.score_1000 && da.path < db.path) {
+                    better = true
+                }
+            }
+            if better {
+                best = b
+            }
+            b = b + 1
+        }
+        if best != a {
+            var tmp ScoredDoc = scored[a]
+            scored[a] = scored[best]
+            scored[best] = tmp
+        }
+        a = a + 1
+    }
+
+    var matched_docs int = scored.len()
+    var emit_n int = matched_docs
+    if emit_n > eff_limit {
+        emit_n = eff_limit
+    }
+
+    var items_sb str = ""
+    var ei int = 0
+    while ei < emit_n {
+        var sd ScoredDoc = scored[ei]
+        var d IndexedDoc = docs[sd.idx]
+        var m_sb str = ""
+        var m_cap int = sd.matches.len()
+        if m_cap > 3 {
+            m_cap = 3
+        }
+        var mi int = 0
+        while mi < m_cap {
+            var mh SearchHitSpan = sd.matches[mi]
+            if mi > 0 { m_sb = m_sb + "," }
+            m_sb = m_sb + "{\"line\":" + mh.line.str()
+            m_sb = m_sb + ",\"byte_start\":" + mh.byte_start.str()
+            m_sb = m_sb + ",\"byte_end\":" + mh.byte_end.str()
+            m_sb = m_sb + ",\"match_text\":\"" + hs_json_esc(mh.match_text) + "\""
+            m_sb = m_sb + ",\"snippet\":\"" + hs_json_esc(mh.snippet) + "\"}"
+            mi = mi + 1
+        }
+        var item str = "{\"path\":\"" + hs_json_esc(d.path) + "\""
+        item = item + ",\"title\":\"" + hs_json_esc(d.title) + "\""
+        item = item + ",\"folder\":\"" + hs_json_esc(d.folder) + "\""
+        item = item + ",\"fmt\":\"" + hs_json_esc(d.fmt) + "\""
+        item = item + ",\"status\":\"" + hs_json_esc(d.status) + "\""
+        item = item + ",\"priority\":\"" + hs_json_esc(d.priority) + "\""
+        item = item + ",\"tags\":" + hs_json_str_arr(d.tags)
+        item = item + ",\"score\":" + hs_format_score(sd.score_1000)
+        item = item + ",\"match_count\":" + sd.match_count.str()
+        item = item + ",\"matches\":[" + m_sb + "]}"
+        if ei > 0 { items_sb = items_sb + "," }
+        items_sb = items_sb + item
+        ei = ei + 1
+    }
+
+    var ops_json str = "{"
+    ops_json = ops_json + "\"paths\":" + hs_json_str_arr(pq.paths)
+    ops_json = ops_json + ",\"tags\":" + hs_json_str_arr(pq.tags)
+    ops_json = ops_json + ",\"statuses\":" + hs_json_str_arr(pq.statuses)
+    ops_json = ops_json + ",\"priorities\":" + hs_json_str_arr(pq.priorities)
+    ops_json = ops_json + ",\"exts\":" + hs_json_str_arr(pq.exts)
+    ops_json = ops_json + ",\"has_tasks\":" + hs_bool_str(pq.has_tasks)
+    ops_json = ops_json + ",\"has_links\":" + hs_bool_str(pq.has_links)
+    ops_json = ops_json + ",\"excludes\":" + hs_json_str_arr(pq.excludes)
+    ops_json = ops_json + ",\"phrases\":" + hs_json_str_arr(pq.phrases)
+    ops_json = ops_json + ",\"terms\":" + hs_json_str_arr(pq.raw_terms)
+    ops_json = ops_json + "}"
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"query\":\"" + hs_json_esc(query) + "\""
+    out = out + ",\"sort_by\":\"" + hs_json_esc(sort_mode) + "\""
+    out = out + ",\"total_docs\":" + n_docs.str()
+    out = out + ",\"matched_docs\":" + matched_docs.str()
+    out = out + ",\"parsed_operators\":" + ops_json
+    out = out + ",\"items\":[" + items_sb + "]}"
+    return out
+}
+
+// ============================================================================
+// POST /api/workspace_replace_plan — pure read-only cross-file replace plan
+// ============================================================================
+
+/// POST /api/workspace_replace_plan — pure read-only (ZERO disk writes).
+pub fn workspace_replace_plan_impl(query str, find str, replace str, case_sensitive bool, skip_fm_and_code bool) str {
+    if find == "" {
+        return "{\"ok\":false,\"error\":\"查找内容不能为空\",\"find\":\"\",\"replace\":\"" + hs_json_esc(replace) + "\",\"total_files\":0,\"total_matches\":0,\"files\":[]}"
+    }
+    if find.contains("\n") || find.contains("\r") {
+        return "{\"ok\":false,\"error\":\"当前仅支持单行查找串\",\"find\":\"" + hs_json_esc(find) + "\",\"replace\":\"" + hs_json_esc(replace) + "\",\"total_files\":0,\"total_matches\":0,\"files\":[]}"
+    }
+
+    var pq ParsedQuery = hs_parse_query(query)
+    var has_scope_terms bool = pq.tokens.len() > 0
+    var needle str = find
+    if !case_sensitive {
+        needle = hs_ascii_lower(find)
+    }
+    var needle_blen int = blen(needle)
+
+    var doc_pages List<DocPage> = hs_collect_verified_docs()
+    var files_sb str = ""
+    var total_files int = 0
+    var total_matches int = 0
+
+    var di int = 0
+    while di < doc_pages.len() {
+        var d IndexedDoc = hs_load_doc(doc_pages[di])
+        if d.path != "" && hs_doc_passes_filters(d, pq) {
+            var scope_ok bool = true
+            if has_scope_terms {
+                scope_ok = false
+                var ti int = 0
+                while ti < pq.tokens.len() {
+                    var qt str = pq.tokens[ti]
+                    if hs_count_packed(d.title_tok_str, qt) > 0 || hs_count_packed(d.tags_tok_str, qt) > 0 || hs_count_packed(d.body_tok_str, qt) > 0 {
+                        scope_ok = true
+                        break
+                    }
+                    ti = ti + 1
+                }
+            }
+            if scope_ok {
+                var raw str = d.raw
+                var total_bytes int = blen(raw)
+                var scan_text str = raw
+                var pos int = 0
+                var line_no int = 1
+                if skip_fm_and_code {
+                    scan_text = d.body
+                    pos = d.fm_end_bytes
+                    if pos > 0 {
+                        line_no = 1 + hs_count_lf(raw.sub(0, pos))
+                    }
+                }
+                var lines = scan_text.split("\n")
+                var in_fence bool = false
+                var fence_ch str = ""
+                var fence_len int = 0
+                var m_sb str = ""
+                var f_matches int = 0
+
+                var li int = 0
+                while li < lines.len() {
+                    var raw_line str = lines[li]
+                    var raw_line_blen int = blen(raw_line)
+                    var scan_len int = raw_line_blen
+                    if scan_len > 0 && raw_line.sub(scan_len - 1, scan_len) == "\r" {
+                        scan_len = scan_len - 1
+                    }
+                    var line str = raw_line.sub(0, scan_len)
+                    var trimmed str = line.trim()
+                    var skip_line bool = false
+
+                    if skip_fm_and_code {
+                        if !in_fence {
+                            var fr1 int = hs_fence_run(trimmed, "`")
+                            var fr2 int = hs_fence_run(trimmed, "~")
+                            if fr1 >= 3 {
+                                in_fence = true
+                                fence_ch = "`"
+                                fence_len = fr1
+                                skip_line = true
+                            } else if fr2 >= 3 {
+                                in_fence = true
+                                fence_ch = "~"
+                                fence_len = fr2
+                                skip_line = true
+                            }
+                        } else {
+                            skip_line = true
+                            if hs_is_fence_close(trimmed, fence_ch, fence_len) {
+                                in_fence = false
+                                fence_ch = ""
+                                fence_len = 0
+                            }
+                        }
+                    }
+
+                    if !skip_line && scan_len >= needle_blen {
+                        var hay str = line
+                        if !case_sensitive {
+                            hay = hs_ascii_lower(line)
+                        }
+                        var cur int = 0
+                        while cur + needle_blen <= scan_len {
+                            var tail str = hay.sub(cur, scan_len)
+                            var rel_hit int = tail.find(needle)
+                            if rel_hit < 0 {
+                                break
+                            }
+                            var hit_s int = cur + rel_hit
+                            var hit_e int = hit_s + needle_blen
+                            var abs_s int = pos + hit_s
+                            var abs_e int = pos + hit_e
+                            var boundary_ok bool = abs_s >= 0 && abs_e <= total_bytes
+                            if boundary_ok && abs_s > 0 && cw(raw, abs_s) <= 0 {
+                                boundary_ok = false
+                            }
+                            if boundary_ok && abs_e < total_bytes && cw(raw, abs_e) <= 0 {
+                                boundary_ok = false
+                            }
+                            if boundary_ok {
+                                var exact str = raw.sub(abs_s, abs_e)
+                                if blen(exact) == needle_blen {
+                                    var before_ln str = line
+                                    var after_ln str = line.sub(0, hit_s) + replace + line.sub(hit_e, scan_len)
+                                    var m_item str = "{\"line\":" + line_no.str()
+                                    m_item = m_item + ",\"byte_start\":" + abs_s.str()
+                                    m_item = m_item + ",\"byte_end\":" + abs_e.str()
+                                    m_item = m_item + ",\"expected_match\":\"" + hs_json_esc(exact) + "\""
+                                    m_item = m_item + ",\"before_line\":\"" + hs_json_esc(before_ln) + "\""
+                                    m_item = m_item + ",\"after_line\":\"" + hs_json_esc(after_ln) + "\"}"
+                                    if f_matches > 0 {
+                                        m_sb = m_sb + ","
+                                    }
+                                    m_sb = m_sb + m_item
+                                    f_matches = f_matches + 1
+                                }
+                            }
+                            cur = hit_e
+                        }
+                    }
+
+                    pos = pos + raw_line_blen + 1
+                    line_no = line_no + 1
+                    li = li + 1
+                }
+
+                if f_matches > 0 {
+                    var f_item str = "{\"path\":\"" + hs_json_esc(d.path) + "\""
+                    f_item = f_item + ",\"title\":\"" + hs_json_esc(d.title) + "\""
+                    f_item = f_item + ",\"fmt\":\"" + hs_json_esc(d.fmt) + "\""
+                    f_item = f_item + ",\"expected_version\":\"" + hs_json_esc(d.ver) + "\""
+                    f_item = f_item + ",\"match_count\":" + f_matches.str()
+                    f_item = f_item + ",\"matches\":[" + m_sb + "]}"
+                    if total_files > 0 {
+                        files_sb = files_sb + ","
+                    }
+                    files_sb = files_sb + f_item
+                    total_files = total_files + 1
+                    total_matches = total_matches + f_matches
+                }
+            }
+        }
+        di = di + 1
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"find\":\"" + hs_json_esc(find) + "\""
+    out = out + ",\"replace\":\"" + hs_json_esc(replace) + "\""
+    out = out + ",\"case_sensitive\":" + hs_bool_str(case_sensitive)
+    out = out + ",\"skip_fm_and_code\":" + hs_bool_str(skip_fm_and_code)
+    out = out + ",\"total_files\":" + total_files.str()
+    out = out + ",\"total_matches\":" + total_matches.str()
+    out = out + ",\"files\":[" + files_sb + "]}"
+    return out
+}
+
+// ============================================================================
+// POST /api/workspace_replace_commit — four-layer verified atomic batch replace
+// ============================================================================
+
+type ReplaceSpan = {
+    byte_start: int
+    byte_end: int
+    expected_match: str
+}
+
+fn hs_sort_spans_asc(spans List<ReplaceSpan>) List<ReplaceSpan> {
+    var arr List<ReplaceSpan> = []
+    var i int = 0
+    while i < spans.len() {
+        arr.push(spans[i])
+        i = i + 1
+    }
+    var n int = arr.len()
+    var a int = 0
+    while a < n {
+        var best int = a
+        var b int = a + 1
+        while b < n {
+            if arr[b].byte_start < arr[best].byte_start {
+                best = b
+            }
+            b = b + 1
+        }
+        if best != a {
+            var tmp ReplaceSpan = arr[a]
+            arr[a] = arr[best]
+            arr[best] = tmp
+        }
+        a = a + 1
+    }
+    return arr
+}
+
+fn hs_commit_result_json(path str, status str, replaced_count int, ver str, content str, err str) str {
+    var r str = "{\"path\":\"" + hs_json_esc(path) + "\""
+    r = r + ",\"status\":\"" + hs_json_esc(status) + "\""
+    r = r + ",\"replaced_count\":" + replaced_count.str()
+    r = r + ",\"expected_version\":\"" + hs_json_esc(ver) + "\""
+    r = r + ",\"content\":\"" + hs_json_esc(content) + "\""
+    r = r + ",\"error\":\"" + hs_json_esc(err) + "\"}"
+    return r
+}
+
+/// POST /api/workspace_replace_commit — four-layer verified atomic cross-file batch replace.
+pub fn workspace_replace_commit_impl(replace str, files_json str) str {
+    var trimmed str = files_json.trim()
+    if !trimmed.starts_with("[") || !trimmed.ends_with("]") {
+        return "{\"ok\":false,\"error\":\"files_json 必须是 JSON 数组\",\"applied_files\":0,\"applied_matches\":0,\"skipped_files\":0,\"results\":[]}"
+    }
+    var parsed_ok bool = true
+    var file_count int = 0
+    var root = json.parse("[]")
+    try {
+        root = json.parse(trimmed)
+        file_count = json.len(root)
+    } catch (e) {
+        parsed_ok = false
+    }
+    if !parsed_ok {
+        return "{\"ok\":false,\"error\":\"files_json 解析失败\",\"applied_files\":0,\"applied_matches\":0,\"skipped_files\":0,\"results\":[]}"
+    }
+
+    var results_sb str = ""
+    var applied_files int = 0
+    var applied_matches int = 0
+    var skipped_files int = 0
+
+    var fi int = 0
+    while fi < file_count {
+        var entry = json.get_at(root, fi)
+        var raw_path str = json.as_string(json.get(entry, "path"))
+        var exp_ver str = json.as_string(json.get(entry, "expected_version")).trim()
+        var spans_node = json.get(entry, "spans")
+        var span_cnt int = json.len(spans_node)
+
+        var res_item str = ""
+        var norm str = hs_validate_doc_path(raw_path)
+        if norm == "" {
+            skipped_files = skipped_files + 1
+            res_item = hs_commit_result_json(raw_path, "invalid", 0, "", "", "源文档路径非法")
+        } else {
+            // Layer 1: workspace boundary + fs.canonical exact match + non-symlink + .md/.ad
+            var vchk str = hs_verify_existing_doc(norm)
+            if vchk != "ok" {
+                skipped_files = skipped_files + 1
+                res_item = hs_commit_result_json(norm, "invalid", 0, "", "", "拒绝写入符号链接、不存在或工作区外路径")
+            } else {
+                var full str = wsys.resolve_path(norm)
+                var env = hs_split_env(fs.versioned_read(full))
+                if env[0] != "ok" {
+                    skipped_files = skipped_files + 1
+                    res_item = hs_commit_result_json(norm, "invalid", 0, "", "", "文件不是合法 UTF-8 文本或无法读取")
+                } else {
+                    var cur_ver str = env[1]
+                    var content str = env[3]
+                    var total_bytes int = blen(content)
+
+                    // Layer 2: PLAN-044 expected_version match
+                    if exp_ver == "" || exp_ver != cur_ver {
+                        skipped_files = skipped_files + 1
+                        res_item = hs_commit_result_json(norm, "conflict", 0, cur_ver, "", "磁盘版本已变化，已安全跳过")
+                    } else if span_cnt <= 0 {
+                        skipped_files = skipped_files + 1
+                        res_item = hs_commit_result_json(norm, "invalid", 0, cur_ver, "", "替换区间列表为空")
+                    } else {
+                        // Layer 3: validate every span (bounds, UTF-8 char boundaries, exact slice, non-overlapping)
+                        var spans List<ReplaceSpan> = []
+                        var spans_ok bool = true
+                        var err_msg str = ""
+                        var si int = 0
+                        while si < span_cnt {
+                            var sp = json.get_at(spans_node, si)
+                            var bs int = json.as_int(json.get(sp, "byte_start"))
+                            var be int = json.as_int(json.get(sp, "byte_end"))
+                            var em str = json.as_string(json.get(sp, "expected_match"))
+                            if bs < 0 || be <= bs || be > total_bytes {
+                                spans_ok = false
+                                err_msg = "字节区间越界"
+                                break
+                            }
+                            if bs > 0 && cw(content, bs) <= 0 {
+                                spans_ok = false
+                                err_msg = "起始字节不在 UTF-8 字符边界上"
+                                break
+                            }
+                            if be < total_bytes && cw(content, be) <= 0 {
+                                spans_ok = false
+                                err_msg = "结束字节不在 UTF-8 字符边界上"
+                                break
+                            }
+                            if em == "" || blen(em) != be - bs {
+                                spans_ok = false
+                                err_msg = "预期文本长度与字节区间不一致"
+                                break
+                            }
+                            if content.sub(bs, be) != em {
+                                spans_ok = false
+                                err_msg = "目标字节区间内容已漂移，已取消写入"
+                                break
+                            }
+                            spans.push(ReplaceSpan { byte_start: bs, byte_end: be, expected_match: em })
+                            si = si + 1
+                        }
+
+                        var sorted List<ReplaceSpan> = []
+                        if spans_ok {
+                            sorted = hs_sort_spans_asc(spans)
+                            var oi int = 1
+                            while oi < sorted.len() {
+                                if sorted[oi - 1].byte_end > sorted[oi].byte_start {
+                                    spans_ok = false
+                                    err_msg = "替换区间存在重叠，已取消写入"
+                                    break
+                                }
+                                oi = oi + 1
+                            }
+                        }
+
+                        if !spans_ok {
+                            skipped_files = skipped_files + 1
+                            res_item = hs_commit_result_json(norm, "mismatch", 0, cur_ver, "", err_msg)
+                        } else {
+                            // Layer 4: splice descending by byte_start -> atomic PLAN-044 write
+                            var next_content str = content
+                            var ki int = sorted.len() - 1
+                            while ki >= 0 {
+                                var cur_sp ReplaceSpan = sorted[ki]
+                                var cur_len int = blen(next_content)
+                                var prefix str = ""
+                                if cur_sp.byte_start > 0 {
+                                    prefix = next_content.sub(0, cur_sp.byte_start)
+                                }
+                                var suffix str = ""
+                                if cur_sp.byte_end < cur_len {
+                                    suffix = next_content.sub(cur_sp.byte_end, cur_len)
+                                }
+                                next_content = prefix + replace + suffix
+                                ki = ki - 1
+                            }
+
+                            var w_env = hs_split_env(write_source_versioned_impl(norm, exp_ver, next_content, "replace"))
+                            var w_st str = w_env[0]
+                            if w_st == "saved" || w_st == "no-change" {
+                                var final_ver str = w_env[1]
+                                if final_ver == "" {
+                                    var rb = hs_split_env(fs.versioned_read(full))
+                                    final_ver = rb[1]
+                                }
+                                applied_files = applied_files + 1
+                                applied_matches = applied_matches + sorted.len()
+                                res_item = hs_commit_result_json(norm, "applied", sorted.len(), final_ver, next_content, "")
+                            } else if w_st == "conflict" {
+                                skipped_files = skipped_files + 1
+                                res_item = hs_commit_result_json(norm, "conflict", 0, w_env[1], "", "写入时发生并发版本冲突")
+                            } else {
+                                skipped_files = skipped_files + 1
+                                res_item = hs_commit_result_json(norm, "invalid", 0, cur_ver, "", "原子写入失败: " + w_env[2])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if fi > 0 {
+            results_sb = results_sb + ","
+        }
+        results_sb = results_sb + res_item
+        fi = fi + 1
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"applied_files\":" + applied_files.str()
+    out = out + ",\"applied_matches\":" + applied_matches.str()
+    out = out + ",\"skipped_files\":" + skipped_files.str()
+    out = out + ",\"results\":[" + results_sb + "]}"
+    return out
+}

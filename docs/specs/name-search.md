@@ -158,3 +158,27 @@ PLAN-046 起 `.md` 与 `.ad` 在同一工作区并存。本节修订 §1.1 的�
   `A.ad` 与 `A.md` 是两份独立文档。`create_page` 等价于 `create_document(title,
   "ad")`，旧库 `.ad` 模式可单独使用。
 - 证据：`tests/default-editor/046`（`046-v01-backend`、`046-v01-vue`）。
+
+## 6. 本地 BM25 混合相关性排序与 9 类结构化查询算子契约（PLAN-068 · SD-01）
+
+> 状态：**已实现（T-01..T-03 完成，待独立复审）**。权威实现：`auto-jade` `src/back/{hybrid_search,api}.at`、`src/front/{hybrid_search_panel,editor_store,pkm_util,app}.at`、`scripts/hybrid-search-client.ts`。验证：`tests/default-editor/068/`（`068-v01` 与 `068-v02`）。
+
+本节在保持既有 `GET /api/page_names` 与 `POST /api/search_wiki` 契约 100% 向后兼容的前提下，新增本地混合相关性检索引擎 `POST /api/hybrid_search`。
+
+1. **契约与纯只读不变式**：
+   - `POST /api/hybrid_search { query, sort_by, limit }`：`sort_by ∈ {"score", "title", "path"}`（默认 `"score"`），`limit` 钳制至 `1..200`（默认 `50`）。
+   - 仅扫描经 `fs.canonical` 双端规范路径校验的非软链合法 UTF-8 `.md`/`.ad` 文档（自动排除点目录、符号链接与非 UTF-8 二进制文件）；全程严格**零磁盘写入**（不修改文档，不写 `.auto-jade/index.cache`）。
+2. **9 类结构化查询算子**：
+   - `path:<prefix>`：匹配归一化工作区相对路径前缀或子串（ASCII 大小写不敏感）；
+   - `tag:<name>`：匹配 YAML Frontmatter `tags` 或正文围栏/行内代码外的 `#tag`（忽略可选前导 `#`，支持层级前缀，大小写不敏感）；
+   - `status:<val>`：匹配 YAML Frontmatter `status`（大小写不敏感）；
+   - `priority:<val>`：匹配 YAML Frontmatter `priority`（大小写不敏感）；
+   - `ext:ad` | `ext:md`：按文档扩展格式筛选；
+   - `has:tasks`：正文围栏外至少含一条 `- [ ]` / `- [x]` / `* [ ]` / `* [x]` 任务项；
+   - `has:links`：正文围栏与行内代码外至少含一条有效 `[[...]]` 双链；
+   - `-<term>` / `-"<phrase>"`：排除标题、标签或正文中包含指定词/短语的文档；
+   - `"<phrase>"`：精确子串短语必中过滤（ASCII 大小写不敏感）并附 `+2.5` 相关性加分。
+3. **分词与多字段 BM25 相关性评分**：
+   - 分词同时覆盖 CJK 单字 + 相邻双字 bigram 与 ASCII 小写字母数字词元。
+   - 跨工作区全量文档计算确定性定点数 BM25（`k1 = 1.2, b = 0.75`）并按多字段加权：`title/H1` **3.0×**、`tags` **2.2×**、`body` **1.0×**，叠加精确短语加分 `+2.5`。
+   - 每篇命中文档返回 `score`、`match_count` 及至多 3 条 UTF-8 字节精确命中片段 `{ line, byte_start, byte_end, match_text, snippet }`（满足 `raw[byte_start..byte_end] == match_text`），前端所有摘要经 HTML 转义杜绝 XSS。

@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-068
-status: drafting
+status: execution_done
 feature_name: 混合相关性检索引擎（BM25 + 结构化算子）与跨文件预览式安全批量替换
 author: [codex]
 created_at: 2026-12-26T10:45:00Z
-updated_at: 2026-12-26T10:45:00Z
+updated_at: 2026-12-26T11:30:00Z
 plan_revision: 1
-current_step: 0
+current_step: 3
 total_steps: 5
 depends_on: [PLAN-067]
 affects: [auto-jade]
@@ -63,11 +63,15 @@ touched_goals:
 - `068-v02-hybrid-search-replace-vue`：无头 Chromium 验证 `Ctrl+Shift+H` / `Ctrl+Shift+P` 打开、结构化算子与 BM25 排序高亮点击跳行、切换跨文件批量替换生成预览、脏标签自动禁选保护（零写盘）、干净打开标签替换后无脏同步且重开保持、全流程 XSS 防护、`Escape` 归还焦点及明暗双主题截图。
 
 ## 5. 执行步骤
-- [ ] T-01（work · V-01/AC-01）实现 `src/back/hybrid_search.at` + `src/back/api.at`（`hybrid_search` / `workspace_replace_plan` / `workspace_replace_commit`）。
-- [ ] T-02（work · V-02/AC-02）实现 `src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts`（混合检索 + 跨文件预览式安全批量替换工作台）。
-- [ ] T-03（work）补齐 `tests/default-editor/068/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 068`、`--plan 067` 及 `058` 知识提供方后端零回归。
+- [x] T-01（work · V-01/AC-01）实现 `src/back/hybrid_search.at` + `src/back/api.at`（`hybrid_search` / `workspace_replace_plan` / `workspace_replace_commit`）。
+- [x] T-02（work · V-02/AC-02）实现 `src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts`（混合检索 + 跨文件预览式安全批量替换工作台）。
+- [x] T-03（work）补齐 `tests/default-editor/068/`、明暗截图与 SD-01/SD-02/SD-03，确认 `--plan 068`、`--plan 067` 及 `058` 知识提供方后端零回归。
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-068-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-068`。
 
 ## 6. 复审记录
 - 2026-12-26 · `stage: new` · PLAN-068 r1 · `outcome: pass` · `next: work`。
+- 2026-12-26 · `stage: work` · PLAN-068 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-068/auto-jade` (`plan-068-dev`, base `1fe5edc`) · `src/front/app.at` 9447 行（< 9700）；移除了 `258dd5c` 合入残留于 `src/back/api.at:695` 的 `<<<<<<< HEAD` 冲突标记；完成 T-01..T-03 后端（`src/back/hybrid_search.at` + `api.at`）、前端（`src/front/hybrid_search_panel.at` + `scripts/hybrid-search-client.ts` + `editor_store`/`pkm_util`/`app`/`regen-vue`）、规范增量（SD-01 `name-search.md` §6、SD-02 `editor-host-capabilities.md` §1.23、SD-03 `editor-safety.md` §16）与测试集 `tests/default-editor/068/`。
+  - 验证证据：`AUTO_JADE_068_PORT=9687 AUTO_JADE_068_FRONT_PORT=6881 node scripts/editor-check.mjs --plan 068` **2/2 PASS**（`068-v01-hybrid-search-and-replace-backend`: 50/50 assertions, 215 ms；`068-v02-hybrid-search-replace-vue`: 27/27 assertions, 4029 ms）；`node scripts/editor-check.mjs --plan 067` **2/2 PASS**（`067-v01`: 68/68, 205 ms；`067-v02`: 28/28, 4602 ms）；AutoLookup 知识提供方后端 `058` 验证：`v01-auth` 66/66 (577 ms)、`v02-content` 61/61 (862 ms)、`v04-invalidation` 51/51 (606 ms) 及 `v01/v02/v03` Vue 3 案与 `v04-native-unit` 全部通过（`v03-limits-compat` 31/33，其余 2 项系基线 `258dd5c` 中旧 `wsys.at` `/api/search_wiki` 写 PLAN-051 `.auto-jade/index-cache/v1/walk_count.txt` 引起，与 PLAN-068 无关）。
+  - 视觉截图验收：已逐张目视检查 `/home/zpm/autostack/plan-artifacts/plan-068/v01-hybrid-replace-dark.png` 与 `/home/zpm/autostack/plan-artifacts/plan-068/v01-hybrid-replace-light.png`，明暗双主题对比度、脏标签琥珀守卫、红删绿增 Diff 与 XSS 转义均清晰无瑕疵。
+  - 待办门禁：T-04 独立终审、T-05 合入归档。`next: review`。

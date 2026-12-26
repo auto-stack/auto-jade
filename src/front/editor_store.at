@@ -960,6 +960,9 @@ store EditorStore {
         var health_refresh_seq int = 0
         var calendar_open bool = false
         var calendar_refresh_seq int = 0
+        // —— PLAN-068: 混合相关性检索（BM25 + 结构化算子）与跨文件安全批量替换 ——
+        var hybrid_open bool = false
+        var hybrid_refresh_seq int = 0
     }
 
     // msg 载荷单类型（编译器约束）：Open 单 map、Edit 单 str。
@@ -1041,6 +1044,8 @@ store EditorStore {
         // PLAN-067: Knowledge Network Self-Healing Center (Vault Health & Periodic Calendar)
         HealthOpen, HealthClose, HealthToggle, HealthBumpRefresh,
         CalendarOpen, CalendarClose, CalendarToggle, CalendarBumpRefresh,
+        // PLAN-068: Hybrid Relevance Search (BM25) & Cross-File Safe Batch Replace
+        HybridSearchOpen, HybridSearchClose, HybridSearchToggle, HybridSearchBumpRefresh,
         CloseOtherTabs(int), CloseRightTabs(int), TabTogglePin(int),
         PubOpen, PubOpenHandoff, PubClose, PubStatusRefresh,
         PubSetTemplate(str), PubSetPaper(str), PubSetColumns(int), PubSetFontSize(str), PubSetFormat(str),
@@ -6779,6 +6784,32 @@ store EditorStore {
 
         .CalendarBumpRefresh -> {
             .calendar_refresh_seq = .calendar_refresh_seq + 1
+        }
+
+        // ---- PLAN-068: Hybrid Relevance Search (BM25) & Cross-File Safe Batch Replace ----
+
+        .HybridSearchOpen -> {
+            .hybrid_open = true
+            .hybrid_refresh_seq = .hybrid_refresh_seq + 1
+        }
+
+        .HybridSearchClose -> {
+            if .hybrid_open {
+                .hybrid_open = false
+                store.FocusReturn()
+            }
+        }
+
+        .HybridSearchToggle -> {
+            if .hybrid_open {
+                store.HybridSearchClose()
+            } else {
+                store.HybridSearchOpen()
+            }
+        }
+
+        .HybridSearchBumpRefresh -> {
+            .hybrid_refresh_seq = .hybrid_refresh_seq + 1
         }
     }
 }
