@@ -2,10 +2,12 @@
 
 - plan_id: PLAN-070 · plan_revision: 1 · feature_name: AutoSlides 沉浸式演示模式与交互式文档思维导图视图（Mindmap View）
 - review_scope: **final**
-- verdict: **`needs_fix`**（首轮独立终审发现 1 项可稳定复现的阻断缺陷 **F-01**：AutoSlides 打开时未与 `HybridSearchModal` 互斥且 `handleSlidesKeydown` 未对 `<input>`/`<textarea>`/外部模态对话框做守卫，导致在 AutoSlides 开启期间按 `Ctrl+Shift+H` 唤起高级检索弹窗后，输入 `o`/`n`/`t`/`Space` 被 AutoSlides 劫持吞没（输入框值为空，背后演示反而切换总览/备注/主题），且 `Escape` 无法关闭上层检索弹窗。其余全部核心能力、XSS 防护、围栏感知、零写盘不变式、计时器清理、无文档空态、明暗双主题 4 张视觉截图、SD-01 规范增量与既有 `--plan 068`/`069`/`070` 回归均表现优秀。请针对 F-01 做最小定向修复并补 1 条 E2E 回归断言后重交 T-04 复审。）
-- 审阅日期：2026-12-26
+- verdict: **`needs_fix`**（Round 2 独立复审 @ **`158f542`**）：
+  - **Round 1 阻断项 F-01 已完全闭环（CLOSED）**：`src/front/editor_store.at` 双向互斥、`scripts/slides-mindmap-client.ts` 的 `isExternalModalOrEditableFocused` / `handleSlidesKeydown` / `handleMindmapKeydown` 守卫与开启同步离焦、`scripts/regen-vue.mjs` 捕获期守卫及 `gen/front/vue/src/slides-mindmap*.ts` 逐字节一致性全部核验通过；7/7 项 Round 2 对抗探针（含实时外挂 `[role="dialog"]` + `<input>` 与双向 `Ctrl+Shift+H` ↔ `Ctrl+Shift+M` 切换）全部 PASS，`--plan 068` 2/2 PASS，`T-01` 与 `T-02` 均已通过。
+  - **Round 2 新增阻断项 F-02（仅测试竞态，影响 `T-03`，无需改业务代码）**：`tests/default-editor/070/v02-slides-and-mindmap-vue.test.mjs` 第 231–245 行新增的 F-01 回归用例在独立复跑 Run 1 即失败（`44/45`，`actual: ""` vs `expected: "not "`），原因是未等待 `HybridSearchEngine.onOpenOrRefresh(true)` 触发的首次异步 `runSearch()` 渲染落定（`.jade-hs-results`）即提前 `hsInput.focus()` + `keyboard.type('not ')`，导致 `runSearch()` 结束调用 `rerenderIfMounted()` 重建 `host.innerHTML` 顶掉旧 `<input>` 焦点。等待 `.jade-hybrid-modal .jade-hs-results` 落定后再聚焦键入并重跑连续 2 轮 `--plan 070` 即可快速闭环交 Round 3 终审。
+- 审阅日期：2026-12-26（Round 1 @ `f671482`；Round 2 @ `158f542`）
 - reviewed_commit：
-  - `auto-jade`：**`f6714826afddb6f7a7a2d31196e9b4fb3989e044`**（分支 `plan-070-dev`，基点 `2f80e8d`）
+  - `auto-jade`：**`158f542fab4faa5ae0164b217aadda50390a4d22`**（Round 2，分支 `plan-070-dev`，基点 `2f80e8d`；Round 1 受审提交 `f6714826afddb6f7a7a2d31196e9b4fb3989e044`）
   - `auto-ui`：**`054fe4b4638af8a74a3d0902b0bef375d4e460ca`**（干净零改动）
   - `auto-down`：**`ec81459e1beb996235032d3f077124276cb858ab`**（干净零改动）
   - `auto-lang`：**`d23ececfd30a252344720a752a0661134fb2bf3c`**（干净零改动）
@@ -46,9 +48,9 @@
 
 | 验收项 | 状态 | 实测与核查摘要 |
 | --- | --- | --- |
-| **AC-01 / V-01（T-01）** AutoSlides 分页/备注解析、XSS 防护、全屏演示 UI、计时器与快捷键隔离 | **未通过（受 F-01 阻断）** | 解析与渲染核心完全达标：`070-v01` 48/48（`5 ms`）+ 对抗探针通过——BOM+CRLF Frontmatter 剥离保留精确 1-based 行号；无 FM 含 `---` 分页文档（`# Slide 1\n---\n# Slide 2`）零误吞；4 反引号含 3 反引号、3 空格缩进波浪线与 EOF 未闭合围栏均完美隔离 `---`/`## `/`<!-- note: -->`；`javascript:`/`JAVASCRIPT:`/`data:`/`vbscript:` 链接、属性引号突破、代码语言围栏 XSS、标题/备注/表格/双链 HTML 全部安全转义且无脚本执行；`setInterval` 在 `Escape`/`Ctrl+Shift+M`/切导图/关闭钮 4 条路径均清理归零；无文档打开时展示洁净空态零报错；关闭后在 `.cm-content` 键入 `o`/`n`/`t`/`Space` 正常。<br>**阻断缺口（F-01）**：AutoSlides 开启时未与 `HybridSearchModal` 互斥且 `handleSlidesKeydown` 未检查焦点是否位于 `<input>`/`<textarea>`/`contentEditable` 或存在外部模态弹窗，导致开启演示后唤起 `Ctrl+Shift+H` 检索弹窗时输入 `o`/`n`/`t`/`Space` 全部被演示拦截且 `Escape` 无法关闭上层弹窗。 |
-| **AC-02 / V-02（T-02）** Mindmap 树状布局与交互式思维导图（缩放/平移/折叠/跳源/零写盘） | **通过（不受 F-01 影响，可复用）** | `070-v01` + `070-v02` 41/41（连续 2 轮 `4128 ms / 4316 ms`）+ 对抗探针全绿：BOM+CRLF 精准 1-based 行号；跳级标题 `H1→H5→H2→H6→H3`、空文档、仅标题文档与 60 标题+120 列表项（181 节点，`0.6 ms`）布局坐标严格有限零 `NaN`；支持 Ribbon `.jade-ribbon-mindmap`、`Ctrl+Shift+P`、视图菜单及大纲 `.jade-outline-mindmap-btn` 四入口；SVG 三次贝塞尔连线与分支配色、折叠 `+K` 徽章、缩放适应、点击节点精确跳转第 28 行（及对抗探针第 10 行）并脉冲高亮；严格零写盘且 `active_body`/`active_rev`/`active_dirty` 100% 不变；`Escape` 归还焦点至 `.cm-content`；无文档打开点击根节点零报错；全节点 DOM 零 XSS。 |
-| **T-03 测试覆盖、稳定性、回归与体量红线** | **需随 F-01 复验** | 现有 `--plan 070`（2/2 × 2 轮，`<= 10000 ms`）、`--plan 069`（2/2）、`--plan 068`（2/2）全绿，`app.at` = `9526` 行（`< 9700`）；修复 F-01 后需重跑 `node scripts/regen-vue.mjs` 并补 1 条 E2E 回归断言复验。 |
+| **AC-01 / V-01（T-01）** AutoSlides 分页/备注解析、XSS 防护、全屏演示 UI、计时器与快捷键隔离 | **通过（Round 2 闭环 F-01）** | Round 1 核心解析/XSS/围栏/计时器/无文档空态全部通过 + **Round 2 @ `158f542` 闭环 F-01**：`src/front/editor_store.at` 对 `HybridSearchOpen`/`PubOpen`/`TplOpen` 与 `SlidesOpen`/`MindmapOpen` 实现双向互斥；`scripts/slides-mindmap-client.ts` 新增 `isExternalModalOrEditableFocused` 守卫（覆盖 `hybrid_open`/`pub_open`/`tpl_open`/`cmd_open`、外部可见 `[role="dialog"]`/`[role="alertdialog"]` 以及 `INPUT`/`TEXTAREA`/`SELECT`/非背景 `contentEditable`）并同步应用于 `handleSlidesKeydown` 与 `handleMindmapKeydown`，开启浮层即同步离焦并聚焦 shell；7/7 项 Round 2 对抗探针（含实时外挂外部对话框输入 `"not "` 与 `Escape` 穿透）全部 PASS。 |
+| **AC-02 / V-02（T-02）** Mindmap 树状布局与交互式思维导图（缩放/平移/折叠/跳源/零写盘） | **通过（复用 Round 1 + Round 2 复核）** | Round 1 全绿证据复用 + Round 2 对抗探针 `R2-4` 额外验证 `handleMindmapKeydown` 在外部 `[role="dialog"]` 打开时正确让出 `Escape`。 |
+| **T-03 测试覆盖、稳定性、回归与体量红线** | **未通过（受 F-02 测试竞态阻断）** | `app.at` 仍为 `9526` 行（`< 9700`），`gen/front/vue/src/slides-mindmap*.ts` 与源文件逐字节一致，`--plan 068` 2/2 PASS（`50/50 in 193 ms`、`27/27 in 3943 ms`）；但 `tests/default-editor/070/v02-slides-and-mindmap-vue.test.mjs` 新增的 F-01 回归断言在独立复跑 Run 1 即复现时序竞态失败（`44/45 in 4392 ms`，见 **F-02**）。 |
 | **SD-01 规范增量** | **冻结一致** | `docs/specs/editor-host-capabilities.md` §1.25 准确记载全部入口、核心能力、只读零写盘与 XSS 约束及 Iced 已知未覆盖限制；零 legacy `specs.json` 写入。 |
 
 ## 4. 实测记录
@@ -83,27 +85,35 @@
 | **B5（退出后编辑器打字隔离）** | 关闭 AutoSlides 后在 `.cm-content` 输入 `"ont "` | **PASS (1/1)** | 正常写入编辑器，AutoSlides 保持关闭 |
 | **B6（大纲入口 + 跳源零写盘）** | 点击 `.jade-outline-mindmap-btn` 打开导图、验证 DOM XSS、点击第 10 行节点跳源 | **PASS (4/4)** | 跳转至精确行 10、`active_dirty`/`active_rev`/`active_body` 零变异、磁盘逐字节零写入、全程零 `pageerror` |
 
+### 4.3 Round 2 复跑与 F-01 专项对抗探针（独立实测 @ `158f542`）
+
+| 套件 / 探针 | 断言 / 结果 | wallMs | 摘要 |
+| --- | --- | --- | --- |
+| `070-v01-slides-mindmap-parser-unit`（Run 1） | 48/48 **PASS** | `5 ms` | 零退化 |
+| `070-v02-slides-and-mindmap-vue`（Run 1） | 44/45 **FAIL（F-02）** | `4392 ms` | `F-01: typing "not " into HybridSearch input` 读到 `""`（异步首次 `runSearch()` 重渲染顶掉焦点） |
+| `068-v01-hybrid-search-and-replace-backend` | 50/50 **PASS** | `193 ms` | 零回归 |
+| `068-v02-hybrid-search-replace-vue` | 27/27 **PASS** | `3943 ms` | 零回归 |
+| Round 2 对抗探针 `R2-1a..R2-5`（独立脚本） | **7/7 PASS** | — | `Ctrl+Shift+H` 关闭 `slides_open` 并打开 `hybrid_open`；待 `.jade-hs-results` 落定后输入 `"not "` 完整保留；反向 `Ctrl+Shift+M` 关闭 `hybrid_open`；外挂 `[role="dialog"]` + `<input>` 覆盖 AutoSlides 键入 `"not "` 零吞键且 `Escape` 穿透关闭外部弹窗；外挂对话框覆盖 Mindmap 时 `Escape` 同样正确让出；零 `pageerror` |
+
 ## 5. 发现与注记
 
-### 阻断发现（Blocking）
+### 已闭环发现（Closed in Round 2 @ `158f542`）
 
-- **F-01 · AutoSlides 快捷键隔离与 `HybridSearchModal` / 可编辑输入焦点冲突**
-  - **违反不变式**：键盘快捷键隔离（`ArrowLeft`/`ArrowRight`/`Space`/`Home`/`End`/`O`/`N`/`T` 仅在 AutoSlides 位于前台且用户未在输入框/检索弹窗内打字时触发）与逐层 `Escape` / 浮层互斥语义。
-  - **稳定复现步骤**：
-    1. 打开任意文档，按 `Ctrl+Shift+M` 启动 AutoSlides（`store.slides_open === true`）。
-    2. 按 `Ctrl+Shift+H` 唤起高级检索弹窗（`store.hybrid_open === true`，但 `store.slides_open` 未置 `false`；且两者同为 `z-50`、`SlidesOverlay` 在 `app.at` 中晚于 `HybridSearchModal` 挂载）。
-    3. 聚焦 `.jade-hybrid-modal input` 并键入 `"not "`，随后按 `Escape`。
-  - **预期 vs 实际**：
-    - **预期**：唤起 `HybridSearchModal` 时关闭 `slides_open`（或至少 `handleSlidesKeydown` 在 `hybrid_open`/`pub_open`/外部 `[role="dialog"]` 打开或 `e.target` 为 `INPUT`/`TEXTAREA`/`SELECT`/`contentEditable` 时直接 `return false`）；输入框正常接收 `"not "`，`Escape` 优先关闭上层检索弹窗。反向（检索弹窗开启时按 `Ctrl+Shift+M` 或打开 Mindmap）也应置 `.hybrid_open = false`，防止弹窗滞留底层。
-    - **实际**：`typedVal === ""`（`n`/`o`/`t`/` ` 全部被 `handleSlidesKeydown` 截获），AutoSlides 背后反而打开总览（`data-overview-open="true"`）并切换备注/主题；`Escape` 亦被 AutoSlides 截走，`hybrid_open` 仍为 `true`。
-  - **涉及路径**：
-    - `src/front/editor_store.at`（`HybridSearchOpen` 补 `.slides_open = false; .mindmap_open = false`；`SlidesOpen` 与 `MindmapOpen` 补 `.hybrid_open = false`）
-    - `scripts/slides-mindmap-client.ts`（`handleSlidesKeydown` 入口守卫：若 `st?.hybrid_open`、`st?.pub_open`、存在 `.jade-slides-overlay` 之外的可见 `[role="dialog"], [role="alertdialog"]`，或 `e.target` / `document.activeElement` 为 `INPUT`/`TEXTAREA`/`SELECT`/可编辑元素，直接 `return false`）
-    - `scripts/regen-vue.mjs`（第 812 行守卫同步避让 `st.hybrid_open`，修复后重跑 `node scripts/regen-vue.mjs` 刷新 `gen/front/vue/`）
+- **F-01（CLOSED）· AutoSlides 快捷键隔离与 `HybridSearchModal` / 可编辑输入焦点冲突**
+  - 已于 `158f542` 彻底修复：`editor_store.at` 双向互斥 + `slides-mindmap-client.ts` `isExternalModalOrEditableFocused` 守卫（覆盖 `handleSlidesKeydown` 与 `handleMindmapKeydown`）+ 开启同步离焦与 shell 聚焦 + `regen-vue.mjs` 捕获期守卫；7/7 项 Round 2 对抗探针全部通过。
+
+### 当前阻断发现（Open Blocking in Round 2 @ `158f542`）
+
+- **F-02 · `070-v02-slides-and-mindmap-vue.test.mjs` 新增 F-01 回归断言存在异步重渲染竞态导致间歇/首轮失败**
+  - **违反不变式**：测试稳定性纪律（`--plan 070` 需连续 2 轮 0 抖动全绿，无时间竞态）。
+  - **复现与根因**：
+    - `158f542` 在 `tests/default-editor/070/v02-slides-and-mindmap-vue.test.mjs` 第 231–245 行按 `Ctrl+Shift+H` 后，仅 `waitForSelector('.jade-hybrid-modal input')` 即调用 `await hsInput.focus()` 与 `await page.keyboard.type('not ')`。
+    - `HybridSearchEngine.onOpenOrRefresh(true)`（`scripts/hybrid-search-client.ts:810-869`）在首次打开时同步渲染 `.jade-hs-query-input` 并并发启动异步 `void this.runSearch()`（`POST /api/hybrid_search`）；当后端响应返回时，`finally` 调用 `this.rerenderIfMounted()` 重写 `host.innerHTML`，卸载刚聚焦的 `<input>` DOM 节点并将焦点退回 `document.body`。
+    - 独立复跑 Run 1 直接触发该竞态：`FAIL F-01: typing "not " into HybridSearch input has zero swallowed keystrokes ({"actual":"","expected":"not "})`（44/45）。
+  - **最小修复路径（仅改测试文件，零业务改动）**：
+    - 在 `tests/default-editor/070/v02-slides-and-mindmap-vue.test.mjs` 第 232 行将等待选择器改为等待首次搜索落定（`await page.waitForSelector('.jade-hybrid-modal .jade-hs-results', { timeout: 5000 })`），再定位 `.jade-hybrid-modal .jade-hs-query-input` 调用 `.click()` 后 `await page.keyboard.type('not ')`。
   - **最小验证要求**：
-    1. 重跑 `node scripts/regen-vue.mjs`，确认 `gen/front/vue/src/slides-mindmap.ts` 与源文件一致。
-    2. 在 `tests/default-editor/070/v02-slides-and-mindmap-vue.test.mjs` 补充回归断言：验证 AutoSlides 开启时按 `Ctrl+Shift+H` 后在检索输入框键入 `"not "` 正常输入且 `Escape` 关闭检索弹窗，以及退出 AutoSlides 后在 `.cm-content` 键入 `"ont "` 正常。
-    3. 复跑 `AUTO_JADE_070_PORT=9707 AUTO_JADE_070_FRONT_PORT=7081 node scripts/editor-check.mjs --plan 070`（连续 2 轮，全案 `<= 10000 ms`）与 `--plan 068` 回归。
+    - 连续 2 轮独立运行 `AUTO_JADE_070_PORT=9707 AUTO_JADE_070_FRONT_PORT=7081 node scripts/editor-check.mjs --plan 070`，确认 2/2 全绿（45/45）且全案 `wallMs <= 10000 ms`、0 抖动。
 
 ### 非阻断注记（Non-blocking）
 
@@ -121,4 +131,4 @@
 
 - **规范增量状态**（内容冻结一致，待 F-01 修复并终审 `pass` 后随 T-05 合入发布）：
   - `SD-01`：`docs/specs/editor-host-capabilities.md` §1.25
-- **下一步动作**：退回 `work` 阶段针对 **F-01** 做定向最小修复（重新打开 `T-01`、`T-03`，保留已通过的 `T-02` 证据），完成后再交 T-04 聚焦复审。
+- **下一步动作**：退回 `work` 阶段针对 **F-02** 稳定化 `tests/default-editor/070/v02-slides-and-mindmap-vue.test.mjs`（仅重开 `T-03`，保留已通过的 `T-01`/`T-02`/SD-01/视觉证据），完成后交 T-04 Round 3 快速复审。

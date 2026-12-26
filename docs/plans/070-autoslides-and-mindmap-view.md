@@ -1,12 +1,12 @@
 ---
 plan_id: PLAN-070
-status: execution_done
+status: executing
 feature_name: AutoSlides 沉浸式演示模式与交互式文档思维导图视图（Mindmap View）
 author: [codex]
 created_at: 2026-12-26T10:45:00Z
-updated_at: 2026-12-26T12:25:00Z
+updated_at: 2026-12-26T12:30:00Z
 plan_revision: 1
-current_step: 3
+current_step: 2
 total_steps: 5
 depends_on: [PLAN-069]
 affects: [auto-jade]
@@ -56,7 +56,7 @@ touched_goals:
 ## 5. 执行步骤
 - [x] T-01（work · V-01/AC-01）实现纯客户端 AutoSlides 分页/演讲备注引擎与全屏演示 UI（含缩略图总览、计时器、键盘导航与暗亮切换；Round 2 已闭环 F-01 互斥与输入框快捷键隔离）。
 - [x] T-02（work · V-02/AC-02）实现 Mindmap 树状布局引擎与交互式思维导图视图（缩放平移、折叠展开与点击跳源精确行定位）。
-- [x] T-03（work）补齐 `tests/default-editor/070/`、明暗截图与 SD-01，确认 `--plan 070`（含 F-01 回归断言连续 2 轮）与 `--plan 068`/`069` 零回归。
+- [ ] T-03（work）补齐 `tests/default-editor/070/`、明暗截图与 SD-01，确认 `--plan 070`（含 F-01 回归断言连续 2 轮）与 `--plan 068`/`069` 零回归。*（T-04 Round 2 因 F-02 重开：稳定化 `070-v02` 中 HybridSearch 首次异步搜索渲染等待，消除焦点竞态）*
 - [ ] T-04（review）独立终审并出具 `docs/reviews/PLAN-070-review.md`。
 - [ ] T-05（merge）fast-forward 合入、归档并清理 `.wt/jade-070`。
 
@@ -65,3 +65,4 @@ touched_goals:
 - 2026-12-26 · `stage: work` · PLAN-070 r1 · `outcome: execution_done` · worktree `/home/zpm/autostack/.wt/jade-070/auto-jade` (`plan-070-dev`, base `2f80e8d`) · 完成 T-01..T-03：`scripts/slides-mindmap-core.ts`、`scripts/slides-mindmap-client.ts`、`src/front/slides_mindmap_panel.at`、`src/front/{outline_panel,editor_store,pkm_util,app}.at`（`app.at` 9526 行 < 9700）、`scripts/regen-vue.mjs`、SD-01（`docs/specs/editor-host-capabilities.md` §1.25）及 `tests/default-editor/070/`。验证：`AUTO_JADE_070_PORT=9707 AUTO_JADE_070_FRONT_PORT=7081 node scripts/editor-check.mjs --plan 070` 2/2 PASS（`070-v01-slides-mindmap-parser-unit` 48/48 in 4 ms、`070-v02-slides-and-mindmap-vue` 41/41 in 4145 ms）；`--plan 069` 2/2 PASS（64/64 in 360 ms、32/32 in 3904 ms）；`--plan 068` 2/2 PASS（50/50 in 196 ms、27/27 in 4174 ms）；明暗双主题 4 张截图已于 `/home/zpm/autostack/plan-artifacts/plan-070/` 逐张目视核验（修复 Mindmap 顶栏脏标翠绿圆点配色后复验通过）· `next: review`（T-04/T-05 待执行）。
 - 2026-12-26 · `stage: review` · PLAN-070 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: f671482`（base `2f80e8d`）· 详见 [PLAN-070-review.md](../reviews/PLAN-070-review.md)。阻断项 **F-01**（影响 `T-01`/`T-03`，`T-02` 及 SD-01/视觉/零写盘/XSS/计时器均通过可复用）：AutoSlides 开启时未与 `HybridSearchModal` 互斥且 `handleSlidesKeydown` 未对可编辑 `<input>`/`<textarea>`/外部弹窗做守卫，导致开启演示后按 `Ctrl+Shift+H` 键入 `"not "` 被吞没且 `Escape` 无法关闭上层检索弹窗 · `next: work`（定向修复 F-01 后交 T-04 复审）。
 - 2026-12-26 · `stage: work`（Round 2 · F-01 修复）· PLAN-070 r1 · `outcome: execution_done` · 修复 `src/front/editor_store.at`（`HybridSearchOpen`/`PubOpen`/`TplOpen` 与 `SlidesOpen`/`MindmapOpen` 双向互斥）、`scripts/slides-mindmap-client.ts`（`isExternalModalOrEditableFocused` 守卫 + `handleSlidesKeydown`/`handleMindmapKeydown` 避让外部弹窗与 `<input>`/`<textarea>`/`<select>`/非背景可编辑节点 + 开启同步离焦避免 rAF 焦点竞态）及 `scripts/regen-vue.mjs` 捕获期守卫；在 `tests/default-editor/070/v02-slides-and-mindmap-vue.test.mjs` 新增 F-01 回归断言并重跑 `regen-vue.mjs`。实测：`--plan 070` 连续 2 轮 2/2 PASS（Run 1：`070-v01` 48/48 `4 ms`、`070-v02` 45/45 `4224 ms`；Run 2：`070-v01` 48/48 `4 ms`、`070-v02` 45/45 `4387 ms`），`--plan 068` 2/2 PASS（`068-v01` 50/50 `233 ms`、`068-v02` 27/27 `4033 ms`）· `next: review`（交 T-04 Round 2 复审）。
+- 2026-12-26 · `stage: review`（Round 2）· PLAN-070 r1 · `review_scope: final` · `outcome: needs_fix` · `reviewed_commit: 158f542`（base `2f80e8d`）· 详见 [PLAN-070-review.md](../reviews/PLAN-070-review.md)。**F-01 已闭环（CLOSED）**，`T-01`/`T-02`/SD-01/7 项 Round 2 对抗探针与 `--plan 068` 全部通过；新增阻断项 **F-02（仅测试竞态，重开 `T-03`）**：`070-v02` 独立复跑 Run 1 触发 `HybridSearchEngine` 首次异步 `runSearch()` 重渲染顶掉 `<input>` 焦点（44/45，`actual: ""` vs `expected: "not "`），需等待 `.jade-hybrid-modal .jade-hs-results` 落定后再聚焦键入 · `next: work`（修复测试竞态后交 T-04 Round 3 复审）。
