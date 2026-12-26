@@ -1,0 +1,1735 @@
+// back/pulse.at — PLAN-071 AutoPulse Knowledge Base Analytics, 365-Day Writing Heatmap
+// & Knowledge Centrality Dashboard backend.
+//
+// GET /api/vault_pulse — strictly read-only workspace scan (ZERO disk writes):
+//   - Scans all verified canonical non-symlink UTF-8 .md/.ad files in the workspace
+//     (skipping dotdirs/dotfiles, symlinks, and non-UTF-8 files).
+//   - Extracts per-document format (.ad/.md), top-level folder (or "(根目录)"),
+//     title (YAML frontmatter title -> first H1 -> stem), word count (CJK chars +
+//     ASCII words outside YAML frontmatter), deduplicated tags (YAML frontmatter +
+//     inline #tags outside fenced code & inline backticks), task counts (open/done
+//     outside YAML frontmatter & fenced code), and resolved [[wikilink]] centrality
+//     (in_degree, out_degree, degree, workspace total_links).
+//   - Active date attribution priority:
+//       1. daily/YYYY-MM-DD.{ad,md} (calendar-valid)
+//       2. YAML frontmatter calendar-valid `updated` or `date` (or `updated_at`)
+//       3. File `mtime` epoch seconds converted to local YYYY-MM-DD
+//   - Computes exact 365-day consecutive calendar heatmap ending on `today`
+//     (oldest -> newest), `active_days`, `current_streak` (preserving streak
+//     ending yesterday when today has 0 docs yet), `longest_streak`,
+//     folder distribution, top 20 tags, and top 10 knowledge hubs.
+//   - All JSON strings are escaped via `json.encode(s)` (RFC 8259).
+
+use wsys
+use util
+use ranges: blen, cw
+use document_catalog: DocPage, doc_ext_of, doc_stem_of, resolve_candidates
+
+fn pl_json_esc(s str) str {
+    var enc str = ""
+    try {
+        enc = json.encode(s)
+    } catch (e) {
+        enc = ""
+    }
+    if enc.len() >= 2 && enc.starts_with("\"") && enc.ends_with("\"") {
+        return enc.slice(1, enc.len() - 1)
+    }
+    var r str = s.replace("\\", "\\\\")
+    r = r.replace("\"", "\\\"")
+    r = r.replace("\n", "\\n")
+    r = r.replace("\r", "\\r")
+    r = r.replace("\t", "\\t")
+    return r
+}
+
+fn pl_json_str_arr(items List<str>) str {
+    var out str = "["
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if i > 0 {
+            out = out + ","
+        }
+        out = out + "\"" + pl_json_esc(it) + "\""
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn pl_slash_norm(p str) str {
+    var out str = p.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") {
+        out = out.slice(0, out.len() - 1)
+    }
+    return out
+}
+
+fn pl_split_env(raw str) List<str> {
+    var out List<str> = []
+    var rest str = raw
+    var i int = 0
+    while i < 3 {
+        var p = util.split_once(rest, "\n")
+        if p.len() == 2 {
+            out.push(p[0])
+            rest = p[1]
+        } else {
+            out.push(rest)
+            rest = ""
+        }
+        i = i + 1
+    }
+    out.push(rest)
+    return out
+}
+
+fn pl_has_control_or_backslash(s str) bool {
+    if s.contains("\\") {
+        return true
+    }
+    var i int = 0
+    while i < s.len() {
+        var c int = s.char_at(i).to_codepoint()
+        if c >= 0 && (c < 32 || c == 127) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn pl_validate_doc_path(raw str) str {
+    var t str = raw.trim()
+    if t == "" {
+        return ""
+    }
+    if pl_has_control_or_backslash(raw) || pl_has_control_or_backslash(t) {
+        return ""
+    }
+    if t.starts_with("/") || t.ends_with("/") {
+        return ""
+    }
+    if t.contains(":") {
+        return ""
+    }
+    var segs = t.split("/")
+    var i int = 0
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg == "" || seg == "." || seg == ".." {
+            return ""
+        }
+        if seg.starts_with(".") {
+            return ""
+        }
+        i = i + 1
+    }
+    if doc_ext_of(t) == "" {
+        return ""
+    }
+    if doc_stem_of(t) == "" {
+        return ""
+    }
+    return t
+}
+
+fn pl_verify_existing_doc(norm str) str {
+    var full str = wsys.resolve_path(norm)
+    if !File.exists(full) {
+        return "not-found"
+    }
+    if File.is_dir(full) {
+        return "is-dir"
+    }
+    var ws_canon str = pl_slash_norm(fs.canonical(wsys.root_dir()))
+    var file_canon str = pl_slash_norm(fs.canonical(full))
+    if ws_canon == "" || file_canon == "" {
+        return "out-of-scope"
+    }
+    var expected str = ws_canon + "/" + norm
+    if file_canon != expected {
+        return "out-of-scope"
+    }
+    return "ok"
+}
+
+fn pl_decode_tree_id(raw_id_json str) str {
+    var s str = raw_id_json.trim()
+    var out str = ""
+    try {
+        var p = json.parse(s)
+        out = json.as_string(p)
+    } catch (e) {
+        var qparts = s.split("\"")
+        if qparts.len() >= 2 {
+            out = qparts[1]
+        }
+    }
+    return out
+}
+
+fn pl_collect_verified_docs() List<DocPage> {
+    var out List<DocPage> = []
+    var ws str = wsys.root_dir()
+    var tj str = fs.tree(ws, 8)
+    var segs List<str> = tj.split("{\"id\":")
+    var i int = 1
+    while i < segs.len() {
+        var seg str = segs[i]
+        if seg.contains("\"kind\":\"file\"") {
+            var head = util.split_once(seg, ",\"label\":")
+            if head.len() == 2 {
+                var rel str = pl_decode_tree_id(head[0])
+                var norm str = pl_validate_doc_path(rel)
+                if norm != "" && pl_verify_existing_doc(norm) == "ok" {
+                    var fx str = doc_ext_of(norm)
+                    var stem str = doc_stem_of(norm)
+                    out.push(DocPage { stem: stem, rel: norm, fmt: fx })
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// ===== Pure Calendar & Timezone Math =====
+
+fn pl_is_digit_byte(ch str) bool {
+    return blen(ch) == 1 && ch >= "0" && ch <= "9"
+}
+
+fn pl_all_digits(s str) bool {
+    if s == "" {
+        return false
+    }
+    var n int = blen(s)
+    var i int = 0
+    while i < n {
+        if !pl_is_digit_byte(s.sub(i, i + 1)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn pl_is_leap_year(y int) bool {
+    if y % 400 == 0 { return true }
+    if y % 100 == 0 { return false }
+    return y % 4 == 0
+}
+
+fn pl_days_in_month(y int, m int) int {
+    if m == 1 || m == 3 || m == 5 || m == 7 || m == 8 || m == 10 || m == 12 { return 31 }
+    if m == 4 || m == 6 || m == 9 || m == 11 { return 30 }
+    if m == 2 {
+        if pl_is_leap_year(y) { return 29 }
+        return 28
+    }
+    return 0
+}
+
+fn pl_is_valid_date_key(key str) bool {
+    if blen(key) != 10 {
+        return false
+    }
+    if key.sub(4, 5) != "-" || key.sub(7, 8) != "-" {
+        return false
+    }
+    var ys str = key.sub(0, 4)
+    var ms str = key.sub(5, 7)
+    var ds str = key.sub(8, 10)
+    if !pl_all_digits(ys) || !pl_all_digits(ms) || !pl_all_digits(ds) {
+        return false
+    }
+    var y int = util.parse_int(ys)
+    var m int = util.parse_int(ms)
+    var d int = util.parse_int(ds)
+    if y < 1900 || y > 2999 { return false }
+    if m < 1 || m > 12 { return false }
+    var max_d int = pl_days_in_month(y, m)
+    if d < 1 || d > max_d { return false }
+    return true
+}
+
+fn pl_pad2(n int) str {
+    if n < 10 {
+        return "0" + n.str()
+    }
+    return n.str()
+}
+
+fn pl_pad4(n int) str {
+    if n < 10 { return "000" + n.str() }
+    if n < 100 { return "00" + n.str() }
+    if n < 1000 { return "0" + n.str() }
+    return n.str()
+}
+
+/// Howard Hinnant's exact civil-to-days algorithm (days since 1970-01-01).
+fn pl_days_from_civil(y_in int, m int, d int) int {
+    var y int = y_in
+    if m <= 2 {
+        y = y - 1
+    }
+    var era int = 0
+    if y >= 0 {
+        era = y / 400
+    } else {
+        era = (y - 399) / 400
+    }
+    var yoe int = y - era * 400
+    var mp int = m - 3
+    if m <= 2 {
+        mp = m + 9
+    }
+    var doy int = (153 * mp + 2) / 5 + d - 1
+    var doe int = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+/// Howard Hinnant's exact days-to-civil inverse (YYYY-MM-DD).
+fn pl_civil_from_days(z_in int) str {
+    var z int = z_in + 719468
+    var era int = 0
+    if z >= 0 {
+        era = z / 146097
+    } else {
+        era = (z - 146096) / 146097
+    }
+    var doe int = z - era * 146097
+    var yoe int = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    var y int = yoe + era * 400
+    var doy int = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    var mp int = (5 * doy + 2) / 153
+    var d int = doy - (153 * mp + 2) / 5 + 1
+    var m int = mp + 3
+    if mp >= 10 {
+        m = mp - 9
+    }
+    if m <= 2 {
+        y = y + 1
+    }
+    return pl_pad4(y) + "-" + pl_pad2(m) + "-" + pl_pad2(d)
+}
+
+fn pl_date_to_days(key str) int {
+    var y int = util.parse_int(key.sub(0, 4))
+    var m int = util.parse_int(key.sub(5, 7))
+    var d int = util.parse_int(key.sub(8, 10))
+    return pl_days_from_civil(y, m, d)
+}
+
+fn pl_local_day_safe() str {
+    var d str = util.local_day()
+    if pl_is_valid_date_key(d) {
+        return d
+    }
+    return "1970-01-01"
+}
+
+/// Computes local timezone offset in seconds by comparing `time.local_timestamp()`
+/// with UTC `time.now_sec()`, rounded to 15-minute increments.
+fn pl_local_offset_secs() int {
+    var ts str = util.local_stamp()
+    var now_s int = 0
+    try {
+        now_s = time.now_sec()
+    } catch (e) {
+        now_s = 0
+    }
+    if now_s <= 0 || blen(ts) < 19 {
+        return 0
+    }
+    var dk str = ts.sub(0, 10)
+    if !pl_is_valid_date_key(dk) {
+        return 0
+    }
+    var hs str = ts.sub(11, 13)
+    var ms str = ts.sub(14, 16)
+    var ss str = ts.sub(17, 19)
+    if !pl_all_digits(hs) || !pl_all_digits(ms) || !pl_all_digits(ss) {
+        return 0
+    }
+    var h int = util.parse_int(hs)
+    var mi int = util.parse_int(ms)
+    var sc int = util.parse_int(ss)
+    var local_epoch int = pl_date_to_days(dk) * 86400 + h * 3600 + mi * 60 + sc
+    var diff int = local_epoch - now_s
+    var rounded int = 0
+    if diff >= 0 {
+        rounded = ((diff + 450) / 900) * 900
+    } else {
+        rounded = -(((-diff) + 450) / 900) * 900
+    }
+    if rounded < -43200 || rounded > 50400 {
+        return 0
+    }
+    return rounded
+}
+
+fn pl_epoch_to_date(epoch_secs int, offset_secs int) str {
+    if epoch_secs <= 0 {
+        return ""
+    }
+    var adj int = epoch_secs + offset_secs
+    var days int = 0
+    if adj >= 0 {
+        days = adj / 86400
+    } else {
+        days = (adj - 86399) / 86400
+    }
+    return pl_civil_from_days(days)
+}
+
+// ===== Lossless Frontmatter & Markdown Helpers =====
+
+fn pl_split_doc(raw str) List<str> {
+    var out List<str> = []
+    var bom str = ""
+    var rest str = raw
+    if rest.starts_with("\uFEFF") {
+        bom = "\uFEFF"
+        var bp = util.split_once(rest, "\uFEFF")
+        if bp.len() == 2 {
+            rest = bp[1]
+        }
+    }
+    var open_delim str = ""
+    var after str = ""
+    if rest.starts_with("---\r\n") {
+        open_delim = "---\r\n"
+        var p = util.split_once(rest, "---\r\n")
+        if p.len() == 2 {
+            after = p[1]
+        }
+    } else if rest.starts_with("---\n") {
+        open_delim = "---\n"
+        var p2 = util.split_once(rest, "---\n")
+        if p2.len() == 2 {
+            after = p2[1]
+        }
+    } else {
+        out.push(bom)
+        out.push("0")
+        out.push("")
+        out.push("")
+        out.push("")
+        out.push(rest)
+        return out
+    }
+    if after.starts_with("---\r\n") {
+        var pe1 = util.split_once(after, "---\r\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\r\n")
+        if pe1.len() == 2 { out.push(pe1[1]) } else { out.push("") }
+        return out
+    }
+    if after.starts_with("---\n") {
+        var pe2 = util.split_once(after, "---\n")
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push("---\n")
+        if pe2.len() == 2 { out.push(pe2[1]) } else { out.push("") }
+        return out
+    }
+    if after == "---" || after == "---\r" {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push("")
+        out.push(after)
+        out.push("")
+        return out
+    }
+    var m1 = util.split_once(after, "\n---\n")
+    var m2 = util.split_once(after, "\n---\r\n")
+    var has1 bool = m1.len() == 2
+    var has2 bool = m2.len() == 2
+    if has1 && has2 {
+        var b1 str = m1[0]
+        var b2 str = m2[0]
+        if b1.len() <= b2.len() {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(b1 + "\n")
+            out.push("---\n")
+            out.push(m1[1])
+            return out
+        } else {
+            out.push(bom)
+            out.push("1")
+            out.push(open_delim)
+            out.push(b2 + "\n")
+            out.push("---\r\n")
+            out.push(m2[1])
+            return out
+        }
+    }
+    if has1 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m1[0] + "\n")
+        out.push("---\n")
+        out.push(m1[1])
+        return out
+    }
+    if has2 {
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(m2[0] + "\n")
+        out.push("---\r\n")
+        out.push(m2[1])
+        return out
+    }
+    if after.ends_with("\n---") || after.ends_with("\n---\r") {
+        var lines = after.split("\n")
+        var fm_acc str = ""
+        var li int = 0
+        var last int = lines.len() - 1
+        while li < last {
+            var ln str = lines[li]
+            fm_acc = fm_acc + ln + "\n"
+            li = li + 1
+        }
+        var cdelim str = lines[last]
+        out.push(bom)
+        out.push("1")
+        out.push(open_delim)
+        out.push(fm_acc)
+        out.push(cdelim)
+        out.push("")
+        return out
+    }
+    out.push(bom)
+    out.push("0")
+    out.push("")
+    out.push("")
+    out.push("")
+    out.push(rest)
+    return out
+}
+
+fn pl_unquote_yaml(raw str) str {
+    var v str = raw.trim()
+    if v.len() >= 2 {
+        if v.starts_with("\"") && v.ends_with("\"") {
+            var inner str = v.slice(1, v.len() - 1)
+            inner = inner.replace("\\\"", "\"")
+            inner = inner.replace("\\\\", "\\")
+            return inner
+        }
+        if v.starts_with("'") && v.ends_with("'") {
+            var inner2 str = v.slice(1, v.len() - 1)
+            inner2 = inner2.replace("''", "'")
+            return inner2
+        }
+    }
+    return v
+}
+
+fn pl_ascii_lower_byte(ch str) str {
+    if ch == "A" { return "a" }
+    if ch == "B" { return "b" }
+    if ch == "C" { return "c" }
+    if ch == "D" { return "d" }
+    if ch == "E" { return "e" }
+    if ch == "F" { return "f" }
+    if ch == "G" { return "g" }
+    if ch == "H" { return "h" }
+    if ch == "I" { return "i" }
+    if ch == "J" { return "j" }
+    if ch == "K" { return "k" }
+    if ch == "L" { return "l" }
+    if ch == "M" { return "m" }
+    if ch == "N" { return "n" }
+    if ch == "O" { return "o" }
+    if ch == "P" { return "p" }
+    if ch == "Q" { return "q" }
+    if ch == "R" { return "r" }
+    if ch == "S" { return "s" }
+    if ch == "T" { return "t" }
+    if ch == "U" { return "u" }
+    if ch == "V" { return "v" }
+    if ch == "W" { return "w" }
+    if ch == "X" { return "x" }
+    if ch == "Y" { return "y" }
+    if ch == "Z" { return "z" }
+    return ch
+}
+
+fn pl_ascii_lower(s str) str {
+    var n int = blen(s)
+    var i int = 0
+    var out str = ""
+    while i < n {
+        var w int = cw(s, i)
+        if w <= 0 { w = 1 }
+        if w == 1 {
+            out = out + pl_ascii_lower_byte(s.sub(i, i + 1))
+        } else {
+            out = out + s.sub(i, i + w)
+        }
+        i = i + w
+    }
+    return out
+}
+
+fn pl_list_contains(items List<str>, target str) bool {
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if it == target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn pl_list_push_unique(items List<str>, val str) List<str> {
+    if val != "" && !pl_list_contains(items, val) {
+        items.push(val)
+    }
+    return items
+}
+
+fn pl_list_contains_ci(items List<str>, target str) bool {
+    var tl str = pl_ascii_lower(target)
+    var i int = 0
+    while i < items.len() {
+        var it str = items[i]
+        if pl_ascii_lower(it) == tl {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn pl_list_push_unique_ci(items List<str>, val str) List<str> {
+    if val != "" && !pl_list_contains_ci(items, val) {
+        items.push(val)
+    }
+    return items
+}
+
+fn pl_fm_scalar(fm str, key str) str {
+    if fm == "" {
+        return ""
+    }
+    var lines = fm.split("\n")
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        var raw str = lines[i]
+        var line str = raw.trim()
+        var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+        if !nested && !line.starts_with("#") && line.starts_with(khead) {
+            var vp = util.split_once(line, ":")
+            if vp.len() == 2 {
+                return pl_unquote_yaml(vp[1])
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn pl_fm_list(fm str, key str) List<str> {
+    var out List<str> = []
+    if fm == "" {
+        return out
+    }
+    var lines = fm.split("\n")
+    var collecting bool = false
+    var done bool = false
+    var khead str = key + ":"
+    var i int = 0
+    while i < lines.len() {
+        if !done {
+            var raw str = lines[i]
+            var line str = raw.trim()
+            if collecting {
+                if line.starts_with("-") {
+                    var ip = util.split_once(line, "-")
+                    if ip.len() == 2 {
+                        var item str = pl_unquote_yaml(ip[1])
+                        out = pl_list_push_unique(out, item)
+                    }
+                } else {
+                    collecting = false
+                    done = true
+                }
+            } else {
+                var nested bool = raw.starts_with(" ") || raw.starts_with("\t")
+                if !nested && !line.starts_with("#") && line.starts_with(khead) {
+                    var vp = util.split_once(line, khead)
+                    if vp.len() == 2 {
+                        var val str = vp[1].trim()
+                        if val == "" {
+                            collecting = true
+                        } else {
+                            if val.starts_with("[") && val.ends_with("]") {
+                                var inner str = val.slice(1, val.len() - 1)
+                                var fparts = inner.split(",")
+                                var fi int = 0
+                                while fi < fparts.len() {
+                                    var fraw str = fparts[fi]
+                                    var fitem str = pl_unquote_yaml(fraw)
+                                    out = pl_list_push_unique(out, fitem)
+                                    fi = fi + 1
+                                }
+                            } else {
+                                var single str = pl_unquote_yaml(val)
+                                out = pl_list_push_unique(out, single)
+                            }
+                            done = true
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn pl_fm_aliases(fm str) List<str> {
+    var out List<str> = pl_fm_list(fm, "aliases")
+    var extra List<str> = pl_fm_list(fm, "alias")
+    var i int = 0
+    while i < extra.len() {
+        var it str = extra[i]
+        out = pl_list_push_unique(out, it)
+        i = i + 1
+    }
+    return out
+}
+
+fn pl_fence_run(trimmed str, fch str) int {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < 3 {
+        return 0
+    }
+    if fch == "`" {
+        var tail str = trimmed.sub(r, n)
+        if tail.contains("`") {
+            return 0
+        }
+    }
+    return r
+}
+
+fn pl_is_fence_close(trimmed str, fch str, flen int) bool {
+    var n int = blen(trimmed)
+    var r int = 0
+    while r < n && trimmed.sub(r, r + 1) == fch {
+        r = r + 1
+    }
+    if r < flen {
+        return false
+    }
+    return trimmed.sub(r, n).trim() == ""
+}
+
+fn pl_first_h1(body str) str {
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+    var li int = 0
+    while li < lines.len() {
+        var raw_line str = lines[li]
+        var slen int = blen(raw_line)
+        if slen > 0 && raw_line.sub(slen - 1, slen) == "\r" {
+            slen = slen - 1
+        }
+        var line str = raw_line.sub(0, slen)
+        var trimmed str = line.trim()
+        var skip bool = false
+        if !in_fence {
+            var fr1 int = pl_fence_run(trimmed, "`")
+            var fr2 int = pl_fence_run(trimmed, "~")
+            if fr1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = fr1
+                skip = true
+            } else if fr2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = fr2
+                skip = true
+            }
+        } else {
+            skip = true
+            if pl_is_fence_close(trimmed, fence_ch, fence_len) {
+                in_fence = false
+                fence_ch = ""
+                fence_len = 0
+            }
+        }
+        if !skip && trimmed.starts_with("# ") {
+            var h str = trimmed.slice(2, trimmed.len()).trim()
+            if h != "" {
+                return h
+            }
+        }
+        li = li + 1
+    }
+    return ""
+}
+
+fn pl_top_folder(rel str) str {
+    if !rel.contains("/") {
+        return "(根目录)"
+    }
+    var segs = rel.split("/")
+    if segs.len() >= 2 && segs[0] != "" {
+        return segs[0]
+    }
+    return "(根目录)"
+}
+
+fn pl_extract_date_from_fm_val(raw str) str {
+    var v str = raw.trim()
+    var n int = blen(v)
+    if n < 10 {
+        return ""
+    }
+    var cand str = v.sub(0, 10)
+    if !pl_is_valid_date_key(cand) {
+        return ""
+    }
+    if n == 10 {
+        return cand
+    }
+    var sep str = v.sub(10, 11)
+    if sep == "T" || sep == "t" || sep == " " {
+        return cand
+    }
+    return ""
+}
+
+fn pl_active_date_of(rel str, stem str, fm str, full str, offset_secs int, today str) str {
+    // Priority 1: daily/YYYY-MM-DD.{ad,md}
+    if rel.starts_with("daily/") {
+        var rest str = rel.slice(6, rel.len())
+        if !rest.contains("/") && pl_is_valid_date_key(stem) {
+            return stem
+        }
+    }
+    // Priority 2: YAML frontmatter calendar-valid updated / date / updated_at
+    var d_upd str = pl_extract_date_from_fm_val(pl_fm_scalar(fm, "updated"))
+    if d_upd != "" {
+        return d_upd
+    }
+    var d_date str = pl_extract_date_from_fm_val(pl_fm_scalar(fm, "date"))
+    if d_date != "" {
+        return d_date
+    }
+    var d_uat str = pl_extract_date_from_fm_val(pl_fm_scalar(fm, "updated_at"))
+    if d_uat != "" {
+        return d_uat
+    }
+    // Priority 3: file mtime epoch seconds -> local YYYY-MM-DD
+    var mt int = fs.mtime(full)
+    if mt > 0 {
+        var d_mt str = pl_epoch_to_date(mt, offset_secs)
+        if pl_is_valid_date_key(d_mt) {
+            return d_mt
+        }
+    }
+    return today
+}
+
+// ===== Word Counter (CJK chars + ASCII words outside YAML frontmatter) =====
+
+fn pl_is_ascii_alnum_byte(ch str) bool {
+    if ch == "" || blen(ch) != 1 {
+        return false
+    }
+    if ch >= "0" && ch <= "9" { return true }
+    if ch >= "A" && ch <= "Z" { return true }
+    if ch >= "a" && ch <= "z" { return true }
+    return false
+}
+
+fn pl_is_ascii_word_byte(ch str) bool {
+    if pl_is_ascii_alnum_byte(ch) { return true }
+    if ch == "_" { return true }
+    return false
+}
+
+fn pl_is_cjk_cp(cp int) bool {
+    if cp >= 0x4E00 && cp <= 0x9FFF { return true }
+    if cp >= 0x3400 && cp <= 0x4DBF { return true }
+    if cp >= 0xF900 && cp <= 0xFAFF { return true }
+    if cp >= 0x3040 && cp <= 0x30FF { return true }
+    if cp >= 0xAC00 && cp <= 0xD7AF { return true }
+    return false
+}
+
+fn pl_count_words(body str) int {
+    var total int = 0
+    var in_ascii bool = false
+    var n int = blen(body)
+    var i int = 0
+    while i < n {
+        var w int = cw(body, i)
+        if w <= 0 {
+            w = 1
+        }
+        var ch str = body.sub(i, i + w)
+        if w == 1 {
+            if pl_is_ascii_word_byte(ch) {
+                if !in_ascii {
+                    total = total + 1
+                    in_ascii = true
+                }
+            } else {
+                in_ascii = false
+            }
+        } else {
+            in_ascii = false
+            var cp int = ch.char_at(0).to_codepoint()
+            if pl_is_cjk_cp(cp) {
+                total = total + 1
+            }
+        }
+        i = i + w
+    }
+    return total
+}
+
+// ===== Inline Tags, Tasks & Wikilinks Extraction (Skipping FM, Code Fences, Inline Backticks) =====
+
+fn pl_is_tag_stop_char(ch str) bool {
+    if ch == "" || ch == " " || ch == "\t" || ch == "\r" || ch == "\n" { return true }
+    if ch == "#" || ch == "[" || ch == "]" || ch == "(" || ch == ")" { return true }
+    if ch == "," || ch == "." || ch == ";" || ch == ":" || ch == "!" || ch == "?" { return true }
+    if ch == "\"" || ch == "'" || ch == "`" || ch == "<" || ch == ">" || ch == "\\" { return true }
+    if ch == "{" || ch == "}" || ch == "|" || ch == "~" { return true }
+    if ch == "，" || ch == "。" || ch == "（" || ch == "）" || ch == "、" { return true }
+    if ch == "「" || ch == "」" || ch == "；" || ch == "：" || ch == "【" || ch == "】" { return true }
+    if ch == "！" || ch == "？" || ch == "《" || ch == "》" { return true }
+    return false
+}
+
+fn pl_clean_tag(raw str) str {
+    var t str = raw.trim()
+    while t.starts_with("#") {
+        t = t.slice(1, t.len()).trim()
+    }
+    return t
+}
+
+fn pl_find_task_marker_rel(line str) int {
+    var n int = blen(line)
+    var i int = 0
+    while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+        i = i + 1
+    }
+    while i < n && line.sub(i, i + 1) == ">" {
+        i = i + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    }
+    if i >= n {
+        return -1
+    }
+    var ch str = line.sub(i, i + 1)
+    if ch == "-" || ch == "*" || ch == "+" {
+        if i + 1 >= n {
+            return -1
+        }
+        var sp str = line.sub(i + 1, i + 2)
+        if sp != " " && sp != "\t" {
+            return -1
+        }
+        i = i + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    } else if pl_is_digit_byte(ch) {
+        var j int = i
+        while j < n && pl_is_digit_byte(line.sub(j, j + 1)) {
+            j = j + 1
+        }
+        if j + 1 >= n || line.sub(j, j + 1) != "." {
+            return -1
+        }
+        var sp2 str = line.sub(j + 1, j + 2)
+        if sp2 != " " && sp2 != "\t" {
+            return -1
+        }
+        i = j + 1
+        while i < n && (line.sub(i, i + 1) == " " || line.sub(i, i + 1) == "\t") {
+            i = i + 1
+        }
+    } else {
+        return -1
+    }
+    if i + 3 >= n {
+        return -1
+    }
+    if line.sub(i, i + 1) != "[" || line.sub(i + 2, i + 3) != "]" {
+        return -1
+    }
+    var mk str = line.sub(i + 1, i + 2)
+    if mk != " " && mk != "x" && mk != "X" {
+        return -1
+    }
+    var after str = line.sub(i + 3, i + 4)
+    if after != " " && after != "\t" {
+        return -1
+    }
+    return i + 1
+}
+
+type PulseBodyScan = {
+    tags: List<str>
+    wiki_targets: List<str>
+    tasks_open: int
+    tasks_done: int
+}
+
+/// Single-pass body scanner (outside fenced code blocks and inline backtick code spans):
+/// extracts inline #tags, [[wikilink]] targets (stripping |alias and #anchor), and task counts.
+fn pl_scan_body(fm_tags List<str>, body str) PulseBodyScan {
+    var tags List<str> = []
+    var fi int = 0
+    while fi < fm_tags.len() {
+        var ft str = pl_clean_tag(fm_tags[fi])
+        tags = pl_list_push_unique_ci(tags, ft)
+        fi = fi + 1
+    }
+    var wiki_targets List<str> = []
+    var t_open int = 0
+    var t_done int = 0
+
+    var lines = body.split("\n")
+    var in_fence bool = false
+    var fence_ch str = ""
+    var fence_len int = 0
+    var li int = 0
+    while li < lines.len() {
+        var raw_line str = lines[li]
+        var slen int = blen(raw_line)
+        if slen > 0 && raw_line.sub(slen - 1, slen) == "\r" {
+            slen = slen - 1
+        }
+        var line str = raw_line.sub(0, slen)
+        var trimmed str = line.trim()
+        var skip bool = false
+        if !in_fence {
+            var fr1 int = pl_fence_run(trimmed, "`")
+            var fr2 int = pl_fence_run(trimmed, "~")
+            if fr1 >= 3 {
+                in_fence = true
+                fence_ch = "`"
+                fence_len = fr1
+                skip = true
+            } else if fr2 >= 3 {
+                in_fence = true
+                fence_ch = "~"
+                fence_len = fr2
+                skip = true
+            }
+        } else {
+            skip = true
+            if pl_is_fence_close(trimmed, fence_ch, fence_len) {
+                in_fence = false
+                fence_ch = ""
+                fence_len = 0
+            }
+        }
+
+        if !skip && slen > 0 {
+            var mk_pos int = pl_find_task_marker_rel(line)
+            if mk_pos >= 0 {
+                var mk str = line.sub(mk_pos, mk_pos + 1)
+                if mk == " " {
+                    t_open = t_open + 1
+                } else {
+                    t_done = t_done + 1
+                }
+            }
+
+            var i int = 0
+            while i < slen {
+                var c str = line.sub(i, i + 1)
+                if c == "\\" {
+                    i = i + 1
+                    if i < slen {
+                        var we int = cw(line, i)
+                        if we <= 0 { we = 1 }
+                        i = i + we
+                    }
+                } else if c == "`" {
+                    var r int = 0
+                    while i + r < slen && line.sub(i + r, i + r + 1) == "`" {
+                        r = r + 1
+                    }
+                    var k int = i + r
+                    var found int = -1
+                    while k < slen {
+                        if line.sub(k, k + 1) == "`" {
+                            var r2 int = 0
+                            while k + r2 < slen && line.sub(k + r2, k + r2 + 1) == "`" {
+                                r2 = r2 + 1
+                            }
+                            if r2 == r {
+                                found = k + r2
+                                break
+                            }
+                            k = k + r2
+                        } else {
+                            var wk int = cw(line, k)
+                            if wk <= 0 { wk = 1 }
+                            k = k + wk
+                        }
+                    }
+                    if found >= 0 {
+                        i = found
+                    } else {
+                        i = i + r
+                    }
+                } else if c == "[" && i + 2 <= slen && line.sub(i, i + 2) == "[[" {
+                    var rest str = line.sub(i + 2, slen)
+                    var cl int = rest.find("]]")
+                    if cl >= 0 {
+                        var cand str = rest.sub(0, cl).trim()
+                        var pp = util.split_once(cand, "|")
+                        if pp.len() == 2 {
+                            cand = pp[0].trim()
+                        }
+                        var hp = util.split_once(cand, "#")
+                        if hp.len() == 2 {
+                            cand = hp[0].trim()
+                        }
+                        if cand != "" {
+                            wiki_targets.push(cand)
+                        }
+                        i = i + 2 + cl + 2
+                    } else {
+                        i = i + 2
+                    }
+                } else if c == "#" {
+                    var prev_ok bool = i == 0
+                    if !prev_ok {
+                        var pb str = line.sub(i - 1, i)
+                        if pb == " " || pb == "\t" || pb == "(" || pb == "[" || pb == "," || pb == ";" {
+                            prev_ok = true
+                        }
+                    }
+                    if prev_ok && i + 1 < slen {
+                        var j int = i + 1
+                        while j < slen {
+                            var wj int = cw(line, j)
+                            if wj <= 0 { wj = 1 }
+                            var chj str = line.sub(j, j + wj)
+                            if pl_is_tag_stop_char(chj) {
+                                break
+                            }
+                            j = j + wj
+                        }
+                        if j > i + 1 {
+                            var raw_tag str = line.sub(i + 1, j)
+                            var clean_t str = pl_clean_tag(raw_tag)
+                            if clean_t != "" && !pl_all_digits(clean_t) {
+                                tags = pl_list_push_unique_ci(tags, clean_t)
+                            }
+                            i = j
+                        } else {
+                            i = i + 1
+                        }
+                    } else {
+                        i = i + 1
+                    }
+                } else {
+                    var w int = cw(line, i)
+                    if w <= 0 { w = 1 }
+                    i = i + w
+                }
+            }
+        }
+        li = li + 1
+    }
+    return PulseBodyScan {
+        tags: tags,
+        wiki_targets: wiki_targets,
+        tasks_open: t_open,
+        tasks_done: t_done,
+    }
+}
+
+fn pl_find_doc_idx(rels List<str>, target_rel str) int {
+    var i int = 0
+    while i < rels.len() {
+        var r str = rels[i]
+        if r == target_rel {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn pl_int_list_contains(items List<int>, target int) bool {
+    var i int = 0
+    while i < items.len() {
+        if items[i] == target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+type FolderStat = {
+    folder: str
+    count: int
+    words: int
+}
+
+type TagStat = {
+    key_lower: str
+    tag: str
+    count: int
+}
+
+type HubStat = {
+    path: str
+    title: str
+    in_degree: int
+    out_degree: int
+    degree: int
+    words: int
+}
+
+fn pl_sort_folders(items List<FolderStat>) List<FolderStat> {
+    var arr List<FolderStat> = []
+    var i int = 0
+    while i < items.len() {
+        var it = items[i]
+        arr.push(it)
+        i = i + 1
+    }
+    var n int = arr.len()
+    var a int = 0
+    while a < n {
+        var best int = a
+        var b int = a + 1
+        while b < n {
+            var fb = arr[b]
+            var fbest = arr[best]
+            var better bool = false
+            if fb.count > fbest.count {
+                better = true
+            } else if fb.count == fbest.count {
+                if fb.words > fbest.words {
+                    better = true
+                } else if fb.words == fbest.words && fb.folder < fbest.folder {
+                    better = true
+                }
+            }
+            if better {
+                best = b
+            }
+            b = b + 1
+        }
+        if best != a {
+            var tmp = arr[a]
+            arr[a] = arr[best]
+            arr[best] = tmp
+        }
+        a = a + 1
+    }
+    return arr
+}
+
+fn pl_sort_tags(items List<TagStat>) List<TagStat> {
+    var arr List<TagStat> = []
+    var i int = 0
+    while i < items.len() {
+        var it = items[i]
+        arr.push(it)
+        i = i + 1
+    }
+    var n int = arr.len()
+    var a int = 0
+    while a < n {
+        var best int = a
+        var b int = a + 1
+        while b < n {
+            var tb = arr[b]
+            var tbest = arr[best]
+            var better bool = false
+            if tb.count > tbest.count {
+                better = true
+            } else if tb.count == tbest.count && tb.key_lower < tbest.key_lower {
+                better = true
+            }
+            if better {
+                best = b
+            }
+            b = b + 1
+        }
+        if best != a {
+            var tmp = arr[a]
+            arr[a] = arr[best]
+            arr[best] = tmp
+        }
+        a = a + 1
+    }
+    return arr
+}
+
+fn pl_sort_hubs(items List<HubStat>) List<HubStat> {
+    var arr List<HubStat> = []
+    var i int = 0
+    while i < items.len() {
+        var it = items[i]
+        arr.push(it)
+        i = i + 1
+    }
+    var n int = arr.len()
+    var a int = 0
+    while a < n {
+        var best int = a
+        var b int = a + 1
+        while b < n {
+            var hb = arr[b]
+            var hbest = arr[best]
+            var better bool = false
+            if hb.degree > hbest.degree {
+                better = true
+            } else if hb.degree == hbest.degree {
+                if hb.in_degree > hbest.in_degree {
+                    better = true
+                } else if hb.in_degree == hbest.in_degree {
+                    if hb.words > hbest.words {
+                        better = true
+                    } else if hb.words == hbest.words && hb.path < hbest.path {
+                        better = true
+                    }
+                }
+            }
+            if better {
+                best = b
+            }
+            b = b + 1
+        }
+        if best != a {
+            var tmp = arr[a]
+            arr[a] = arr[best]
+            arr[best] = tmp
+        }
+        a = a + 1
+    }
+    return arr
+}
+
+/// GET /api/vault_pulse — pure read-only workspace analytics, 365-day heatmap & centrality engine.
+pub fn vault_pulse_impl() str {
+    var today str = pl_local_day_safe()
+    var today_ord int = pl_date_to_days(today)
+    var start_ord int = today_ord - 364
+    var offset_secs int = pl_local_offset_secs()
+
+    var raw_docs List<DocPage> = pl_collect_verified_docs()
+    var rels List<str> = []
+    var stems List<str> = []
+    var fmts List<str> = []
+    var titles List<str> = []
+    var folders List<str> = []
+    var aliases List<List<str>> = []
+    var words_list List<int> = []
+    var dates_list List<str> = []
+    var targets_list List<List<str>> = []
+
+    var ad_docs int = 0
+    var md_docs int = 0
+    var total_words int = 0
+    var tasks_open int = 0
+    var tasks_done int = 0
+
+    var folder_stats List<FolderStat> = []
+    var tag_stats List<TagStat> = []
+
+    var i int = 0
+    while i < raw_docs.len() {
+        var d = raw_docs[i]
+        var full str = wsys.resolve_path(d.rel)
+        var env = pl_split_env(fs.versioned_read(full))
+        if env[0] == "ok" {
+            var content str = env[3]
+            var sp = pl_split_doc(content)
+            var fm str = ""
+            if sp[1] == "1" {
+                fm = sp[3]
+            }
+            var body str = sp[5]
+
+            var dt str = pl_fm_scalar(fm, "title")
+            if dt == "" {
+                dt = pl_first_h1(body)
+            }
+            if dt == "" {
+                dt = d.stem
+            }
+
+            var w_cnt int = pl_count_words(body)
+            var fld str = pl_top_folder(d.rel)
+            var als List<str> = pl_fm_aliases(fm)
+            var fm_tags List<str> = pl_fm_list(fm, "tags")
+            var scan = pl_scan_body(fm_tags, body)
+            var active_dt str = pl_active_date_of(d.rel, d.stem, fm, full, offset_secs, today)
+
+            rels.push(d.rel)
+            stems.push(d.stem)
+            fmts.push(d.fmt)
+            titles.push(dt)
+            folders.push(fld)
+            aliases.push(als)
+            words_list.push(w_cnt)
+            dates_list.push(active_dt)
+            targets_list.push(scan.wiki_targets)
+
+            if d.fmt == "ad" {
+                ad_docs = ad_docs + 1
+            } else {
+                md_docs = md_docs + 1
+            }
+            total_words = total_words + w_cnt
+            tasks_open = tasks_open + scan.tasks_open
+            tasks_done = tasks_done + scan.tasks_done
+
+            // Accumulate folder stats
+            var fidx int = -1
+            var fi int = 0
+            while fi < folder_stats.len() {
+                var fs_item = folder_stats[fi]
+                if fs_item.folder == fld {
+                    fidx = fi
+                    break
+                }
+                fi = fi + 1
+            }
+            if fidx < 0 {
+                folder_stats.push(FolderStat { folder: fld, count: 1, words: w_cnt })
+            } else {
+                var cur_f = folder_stats[fidx]
+                folder_stats[fidx] = FolderStat {
+                    folder: cur_f.folder,
+                    count: cur_f.count + 1,
+                    words: cur_f.words + w_cnt,
+                }
+            }
+
+            // Accumulate tag stats (deduplicated per doc, case-insensitive)
+            var doc_tags List<str> = scan.tags
+            var ti int = 0
+            while ti < doc_tags.len() {
+                var tg str = doc_tags[ti]
+                var tgl str = pl_ascii_lower(tg)
+                var tidx int = -1
+                var tk int = 0
+                while tk < tag_stats.len() {
+                    var ts_item = tag_stats[tk]
+                    if ts_item.key_lower == tgl {
+                        tidx = tk
+                        break
+                    }
+                    tk = tk + 1
+                }
+                if tidx < 0 {
+                    tag_stats.push(TagStat { key_lower: tgl, tag: tg, count: 1 })
+                } else {
+                    var cur_t = tag_stats[tidx]
+                    tag_stats[tidx] = TagStat {
+                        key_lower: cur_t.key_lower,
+                        tag: cur_t.tag,
+                        count: cur_t.count + 1,
+                    }
+                }
+                ti = ti + 1
+            }
+        }
+        i = i + 1
+    }
+
+    var total_docs int = rels.len()
+
+    // Compute exact wikilink centrality (in_degree, out_degree, degree, total_links)
+    var in_deg List<int> = []
+    var out_deg List<int> = []
+    var z int = 0
+    while z < total_docs {
+        in_deg.push(0)
+        out_deg.push(0)
+        z = z + 1
+    }
+
+    var total_links int = 0
+    var si int = 0
+    while si < total_docs {
+        var tgts List<str> = targets_list[si]
+        var seen_targets List<int> = []
+        var wi int = 0
+        while wi < tgts.len() {
+            var tgt str = tgts[wi]
+            var cands List<str> = resolve_candidates(stems, aliases, rels, tgt)
+            var ci int = 0
+            while ci < cands.len() {
+                var trel str = cands[ci]
+                var tidx int = pl_find_doc_idx(rels, trel)
+                if tidx >= 0 && tidx != si && !pl_int_list_contains(seen_targets, tidx) {
+                    seen_targets.push(tidx)
+                    out_deg[si] = out_deg[si] + 1
+                    in_deg[tidx] = in_deg[tidx] + 1
+                    total_links = total_links + 1
+                }
+                ci = ci + 1
+            }
+            wi = wi + 1
+        }
+        si = si + 1
+    }
+
+    // Build 365-day heatmap buckets (oldest -> newest, ending on today)
+    var hm_docs List<int> = []
+    var hm_words List<int> = []
+    var k0 int = 0
+    while k0 < 365 {
+        hm_docs.push(0)
+        hm_words.push(0)
+        k0 = k0 + 1
+    }
+
+    var doc_bucket List<int> = []
+    var di int = 0
+    while di < total_docs {
+        var dkey str = dates_list[di]
+        var bidx int = -1
+        if pl_is_valid_date_key(dkey) {
+            var ord int = pl_date_to_days(dkey)
+            var idx int = ord - start_ord
+            if idx >= 0 && idx < 365 {
+                bidx = idx
+                hm_docs[idx] = hm_docs[idx] + 1
+                hm_words[idx] = hm_words[idx] + words_list[di]
+            }
+        }
+        doc_bucket.push(bidx)
+        di = di + 1
+    }
+
+    // Compute active_days, max_score for 0..4 heatmap levels, longest_streak, current_streak
+    var active_days int = 0
+    var max_score int = 0
+    var longest_streak int = 0
+    var run int = 0
+    var k1 int = 0
+    while k1 < 365 {
+        var dc int = hm_docs[k1]
+        if dc > 0 {
+            active_days = active_days + 1
+            run = run + 1
+            if run > longest_streak {
+                longest_streak = run
+            }
+            var sc int = hm_words[k1] + dc * 25
+            if sc > max_score {
+                max_score = sc
+            }
+        } else {
+            run = 0
+        }
+        k1 = k1 + 1
+    }
+
+    var current_streak int = 0
+    var end_k int = 364
+    if hm_docs[364] == 0 {
+        end_k = 363
+    }
+    var ck int = end_k
+    while ck >= 0 && hm_docs[ck] > 0 {
+        current_streak = current_streak + 1
+        ck = ck - 1
+    }
+
+    // Serialize heatmap array (365 consecutive calendar days)
+    var hm_sb str = ""
+    var k2 int = 0
+    while k2 < 365 {
+        var dstr str = pl_civil_from_days(start_ord + k2)
+        var dc2 int = hm_docs[k2]
+        var dw2 int = hm_words[k2]
+        var lvl int = 0
+        var dpaths List<str> = []
+        if dc2 > 0 {
+            if max_score <= 0 {
+                lvl = 1
+            } else {
+                var sc2 int = dw2 + dc2 * 25
+                var pct int = (sc2 * 100) / max_score
+                if pct >= 75 {
+                    lvl = 4
+                } else if pct >= 50 {
+                    lvl = 3
+                } else if pct >= 25 {
+                    lvl = 2
+                } else {
+                    lvl = 1
+                }
+            }
+            var dj int = 0
+            while dj < total_docs {
+                if doc_bucket[dj] == k2 {
+                    var dr str = rels[dj]
+                    dpaths.push(dr)
+                }
+                dj = dj + 1
+            }
+        }
+        if k2 > 0 {
+            hm_sb = hm_sb + ","
+        }
+        hm_sb = hm_sb + "{\"date\":\"" + pl_json_esc(dstr) + "\""
+        hm_sb = hm_sb + ",\"docs\":" + dc2.str()
+        hm_sb = hm_sb + ",\"words\":" + dw2.str()
+        hm_sb = hm_sb + ",\"level\":" + lvl.str()
+        hm_sb = hm_sb + ",\"paths\":" + pl_json_str_arr(dpaths) + "}"
+        k2 = k2 + 1
+    }
+
+    // Task completion percentage (0..100, zero div-by-zero)
+    var tasks_total int = tasks_open + tasks_done
+    var task_completion_pct int = 0
+    if tasks_total > 0 {
+        task_completion_pct = (tasks_done * 100 + tasks_total / 2) / tasks_total
+        if task_completion_pct < 0 { task_completion_pct = 0 }
+        if task_completion_pct > 100 { task_completion_pct = 100 }
+    }
+
+    // Serialize sorted folders distribution
+    var sorted_folders List<FolderStat> = pl_sort_folders(folder_stats)
+    var fld_sb str = ""
+    var fli int = 0
+    while fli < sorted_folders.len() {
+        var fitem = sorted_folders[fli]
+        var fpct int = 0
+        if total_docs > 0 {
+            fpct = (fitem.count * 100 + total_docs / 2) / total_docs
+            if fpct > 100 { fpct = 100 }
+        }
+        if fli > 0 { fld_sb = fld_sb + "," }
+        fld_sb = fld_sb + "{\"folder\":\"" + pl_json_esc(fitem.folder) + "\""
+        fld_sb = fld_sb + ",\"count\":" + fitem.count.str()
+        fld_sb = fld_sb + ",\"words\":" + fitem.words.str()
+        fld_sb = fld_sb + ",\"pct\":" + fpct.str() + "}"
+        fli = fli + 1
+    }
+
+    // Serialize top 20 tags
+    var sorted_tags List<TagStat> = pl_sort_tags(tag_stats)
+    var tag_limit int = sorted_tags.len()
+    if tag_limit > 20 {
+        tag_limit = 20
+    }
+    var tag_sb str = ""
+    var tgi int = 0
+    while tgi < tag_limit {
+        var titem = sorted_tags[tgi]
+        if tgi > 0 { tag_sb = tag_sb + "," }
+        tag_sb = tag_sb + "{\"tag\":\"" + pl_json_esc(titem.tag) + "\""
+        tag_sb = tag_sb + ",\"count\":" + titem.count.str() + "}"
+        tgi = tgi + 1
+    }
+
+    // Serialize top 10 hubs
+    var hubs List<HubStat> = []
+    var hi int = 0
+    while hi < total_docs {
+        var ind int = in_deg[hi]
+        var outd int = out_deg[hi]
+        hubs.push(HubStat {
+            path: rels[hi],
+            title: titles[hi],
+            in_degree: ind,
+            out_degree: outd,
+            degree: ind + outd,
+            words: words_list[hi],
+        })
+        hi = hi + 1
+    }
+    var sorted_hubs List<HubStat> = pl_sort_hubs(hubs)
+    var hub_limit int = sorted_hubs.len()
+    if hub_limit > 10 {
+        hub_limit = 10
+    }
+    var hub_sb str = ""
+    var hbi int = 0
+    while hbi < hub_limit {
+        var hitem = sorted_hubs[hbi]
+        if hbi > 0 { hub_sb = hub_sb + "," }
+        hub_sb = hub_sb + "{\"path\":\"" + pl_json_esc(hitem.path) + "\""
+        hub_sb = hub_sb + ",\"title\":\"" + pl_json_esc(hitem.title) + "\""
+        hub_sb = hub_sb + ",\"in_degree\":" + hitem.in_degree.str()
+        hub_sb = hub_sb + ",\"out_degree\":" + hitem.out_degree.str()
+        hub_sb = hub_sb + ",\"degree\":" + hitem.degree.str()
+        hub_sb = hub_sb + ",\"words\":" + hitem.words.str() + "}"
+        hbi = hbi + 1
+    }
+
+    // Brief doc metadata map for day-detail strip rendering (path -> title/words/fmt)
+    var brief_sb str = ""
+    var bi int = 0
+    while bi < total_docs {
+        if bi > 0 { brief_sb = brief_sb + "," }
+        brief_sb = brief_sb + "{\"path\":\"" + pl_json_esc(rels[bi]) + "\""
+        brief_sb = brief_sb + ",\"title\":\"" + pl_json_esc(titles[bi]) + "\""
+        brief_sb = brief_sb + ",\"fmt\":\"" + pl_json_esc(fmts[bi]) + "\""
+        brief_sb = brief_sb + ",\"words\":" + words_list[bi].str() + "}"
+        bi = bi + 1
+    }
+
+    var out str = "{\"ok\":true"
+    out = out + ",\"today\":\"" + pl_json_esc(today) + "\""
+    out = out + ",\"total_docs\":" + total_docs.str()
+    out = out + ",\"ad_docs\":" + ad_docs.str()
+    out = out + ",\"md_docs\":" + md_docs.str()
+    out = out + ",\"total_words\":" + total_words.str()
+    out = out + ",\"total_links\":" + total_links.str()
+    out = out + ",\"tasks_open\":" + tasks_open.str()
+    out = out + ",\"tasks_done\":" + tasks_done.str()
+    out = out + ",\"task_completion_pct\":" + task_completion_pct.str()
+    out = out + ",\"active_days\":" + active_days.str()
+    out = out + ",\"current_streak\":" + current_streak.str()
+    out = out + ",\"longest_streak\":" + longest_streak.str()
+    out = out + ",\"heatmap\":[" + hm_sb + "]"
+    out = out + ",\"folders\":[" + fld_sb + "]"
+    out = out + ",\"top_tags\":[" + tag_sb + "]"
+    out = out + ",\"top_hubs\":[" + hub_sb + "]"
+    out = out + ",\"docs_brief\":[" + brief_sb + "]}"
+    return out
+}

@@ -99,6 +99,7 @@ pub fn cmd_catalog() List {
         { id: "view.tasks", title: "打开 AutoTasks 全局待办任务", shortcut: "Ctrl+Shift+L", keywords: "tasks autotasks todo checklist due priority 待办 任务 清单 截止 逾期 收集" },
         { id: "view.slides", title: "开始幻灯片演示 (AutoSlides)", shortcut: "Ctrl+Shift+M", keywords: "slides autoslides presentation deck keynote 幻灯片 演示 放映 演讲" },
         { id: "view.mindmap", title: "打开文档思维导图 (Mindmap)", shortcut: "", keywords: "mindmap tree outline graph map 思维导图 导图 脑图 大纲 树状" },
+        { id: "view.pulse", title: "打开写作热力图与知识仪表盘 (AutoPulse)", shortcut: "Ctrl+Shift+U", keywords: "pulse autopulse heatmap analytics stats streak hubs tags 热力图 统计 仪表盘 打卡 连续写作 枢纽 复盘" },
         { id: "focus.toggle", title: "切换专注模式", shortcut: "Ctrl+Shift+J", keywords: "focus zen 专注" },
         { id: "split.toggle", title: "左右分屏", shortcut: "Ctrl+\\", keywords: "split pane 分屏 对照" },
         { id: "mode.source", title: "切换到源码模式", shortcut: "", keywords: "source markdown 源码" },

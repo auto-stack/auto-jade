@@ -1,0 +1,25 @@
+// pulse_panel.at — PLAN-071 AutoPulse Knowledge Base Analytics, 365-Day Writing Heatmap
+// & Knowledge Centrality Dashboard full-stage overlay (.jade-pulse-overlay).
+//
+// Mounts over the main editor stage without unmounting the editor so Escape closes cleanly
+// and returns focus to .cm-content with ZERO disk writes. Driven by scripts/autopulse-client.ts.
+
+use editor_store: EditorStore
+
+widget PulseOverlay {
+    msg {
+        Close,
+    }
+
+    view {
+        if .store.pulse_open {
+            div (style: "jade-pulse-overlay absolute inset-0 z-30 flex flex-col bg-background text-foreground overflow-hidden") {
+                div (style: "jade-pulse-host relative flex-1 min-h-0 w-full flex flex-col overflow-hidden") {}
+            }
+        }
+    }
+
+    on {
+        .Close -> { store.PulseClose() }
+    }
+}

@@ -840,6 +840,19 @@ class HybridSearchEngine {
     }
   }
 
+  public openWithQuery(nextQuery: string): void {
+    this.mode = 'search'
+    this.query = String(nextQuery ?? '').trim()
+    this.searchError = ''
+    this.searchResp = null
+    this.getStore()?.HybridSearchOpen?.()
+    setTimeout(() => {
+      const host = document.querySelector('.jade-hybrid-host') as HTMLElement | null
+      if (host) this.render(host)
+      void this.runSearch()
+    }, 25)
+  }
+
   public async runSearch(): Promise<void> {
     const mySeq = ++this.searchSeq
     this.searchLoading = true

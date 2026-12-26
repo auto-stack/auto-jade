@@ -1,0 +1,31 @@
+{
+  "plan": "071",
+  "cases": [
+    {
+      "id": "071-v01-pulse-backend-analytics",
+      "plan": "071",
+      "repo": "auto-jade",
+      "case": "V-01/AC-01: GET /api/vault_pulse pure read-only analytics across multi-folder .ad/.md docs, consecutive daily/YYYY-MM-DD.ad notes + Frontmatter updated/date attribution + mtime fallback, resolved [[wikilink]] centrality (in_degree/out_degree/degree & top_hubs ranking), open/done tasks & completion %, CJK+ASCII word counts outside FM, current_streak (incl. yesterday-preserving streak) & longest_streak, exact 365-day monotonic heatmap, symlink/dotdir/non-UTF-8 exclusion, empty workspace zero div-by-zero, and STRICT ZERO DISK WRITES",
+      "track": "backend (generated Rust HTTP server)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/071/v01-pulse-backend-analytics.test.mjs"],
+      "expected_assertions": 42,
+      "result_file": "tests/default-editor/071/.results/071-v01-pulse-backend-analytics.json"
+    },
+    {
+      "id": "071-v02-autopulse-dashboard-vue",
+      "plan": "071",
+      "repo": "auto-jade",
+      "case": "V-02/AC-02: Headless Chromium E2E test for AutoPulse Dashboard: Ctrl+Shift+U / Ribbon (.jade-ribbon-pulse) / Ctrl+Shift+P Command Palette opening, 4 KPI cards & 365 heatmap cells rendered, clicking active day cell expands .jade-pulse-day-detail & opens doc, clicking Top Tag pill closes Pulse and opens PLAN-068 HybridSearch pre-populated with tag:<name> & executes search, clicking Top Hub opens doc, XSS payload in doc title/tag strictly escaped, Escape closes Pulse and returns focus to .cm-content, ZERO disk writes, and genuine Dark + Light theme screenshots",
+      "track": "vue (headless Chromium + generated Rust backend)",
+      "desktop": false,
+      "cwd": ".",
+      "command": "node",
+      "args": ["tests/default-editor/071/v02-autopulse-dashboard-vue.test.mjs"],
+      "expected_assertions": 28,
+      "result_file": "tests/default-editor/071/.results/071-v02-autopulse-dashboard-vue.json"
+    }
+  ]
+}

@@ -381,6 +381,19 @@ Enter 仍为 LF；源码 tab 超过 32 个时原生编辑器历史按 LRU 回收
 **已知未覆盖限制（如实保留）**：
 - 本轮在纯客户端零写盘架构与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的幻灯片演示与思维导图浮层、以及导图节点反向重排 Markdown 源码留待后续批次评估。
 
+### 1.26 AutoPulse 知识库全景统计、365 天写作热力图与知识中心度仪表盘（PLAN-071 · SD-01）
+
+> 状态：**已交付（Vue 轨 + 生成 Rust 后端，T-01..T-03 完成）**。权威实现：`auto-jade` `src/back/{pulse,api}.at`、`src/front/{pulse_panel,editor_store,pkm_util,app}.at`、`scripts/{autopulse-client.ts,hybrid-search-client.ts,regen-vue.mjs}`。验证：`tests/default-editor/071/`（`071-v01-pulse-backend-analytics`、`071-v02-autopulse-dashboard-vue`）。
+
+| 能力 | Vue 轨（`PulseOverlay` / `autopulse.ts`） | 后端契约（`src/back/pulse.at` + `api.at`） | 约束 |
+| --- | --- | --- | --- |
+| AutoPulse 主区全景仪表盘（`.jade-pulse-overlay`） | 支持左侧 Ribbon 火焰图标（`.jade-ribbon-pulse`）、`Ctrl+Shift+U`、视图菜单「写作热力图与知识仪表盘」与 `Ctrl+Shift+P`「打开写作热力图与知识仪表盘 (AutoPulse)」唤起；不卸载编辑器，顶栏展示 `纯只读零写盘` 徽章与 4 大 KPI 卡片（`总文档数` `.ad`/`.md` 拆分、`累计字数`、`连续写作` Current/Longest Streak、`知识网络` 链接数与待办完成率）；`Escape`（在外部模态/编辑输入外）关闭并归还焦点至 `.cm-content` | `GET /api/vault_pulse` 纯只读扫描工作区合法非软链 UTF-8 `.md`/`.ad`（跳过点目录、符号链接与非 UTF-8 文件），提取格式、顶层目录（或 `(根目录)`）、标题（Frontmatter `title` → 首个 H1 → stem）、正文字数（CJK 字符 + ASCII 词数，不含 Frontmatter）、去重标签、待办完成率与 `[[双链]]` 出入度中心度；全部 JSON 字符串经 `json.encode(s)` 转义 | 严格纯只读零写盘；空工作区优雅展示 0 指标与 365 格 0 级热力图，零除零/零 `NaN`；与其他主区浮层互斥 |
+| 365 天交互式写作热力图与日期钻取（`.jade-pulse-heatmap`） | 52–53 周 × 7 天翠绿热力色阶网格（`level 0..4`）与图例（`少`..`多`）、月份/星期坐标轴；悬停实时展示 `YYYY-MM-DD · N 篇 · W 字`；点击任意活跃日期高亮选中并展开 `.jade-pulse-day-detail` 当天文档清单，点击任一文档关闭仪表盘并直接打开 | 纯整数日历算法生成截至 `today` 严格有序的 365 天连续日期数组 `heatmap`（`date`/`docs`/`words`/`level`/`paths`）；活跃日期归因优先级为 `daily/YYYY-MM-DD.{ad,md}` → Frontmatter 合法 `updated`/`date` → 文件 `mtime` 本地日期；`current_streak` 在今日尚未写作时保留截至昨日的连续记录，避免零点误归零 | 单调 `loadSeq` 防乱序覆盖；所有日期/标题/路径严格 HTML 转义杜绝 XSS |
+| 目录分布、高频标签云与知识核心枢纽（Top Hubs） | 底部三栏洞察卡：`目录分布` 横向进度条、`高频标签云` 可点击胶囊（`.jade-pulse-tag-pill`，点击关闭仪表盘并联动拉起 PLAN-068 高级检索预填 `tag:<name>` 自动执行检索）、`知识核心枢纽 Top Hubs` 可点击行（`.jade-pulse-hub-row`，展示 `入`/`出`/`度` 徽章，点击直接打开目标文档） | 返回按文档数降序的 `folders`（`folder`/`count`/`words`/`pct`）、Top 20 `top_tags`（`tag`/`count`）与按总度数降序的 Top 10 `top_hubs`（`path`/`title`/`in_degree`/`out_degree`/`degree`/`words`） | 联动检索与开档全程零写盘；标题/目录/标签含 HTML 载荷安全转义零执行 |
+
+**已知未覆盖限制（如实保留）**：
+- 本轮在编译 Rust 后端与无头 Chromium 环境下完成全链验证与明暗双主题截图验收；原生 AV 桌面窗口（Iced）的 AutoPulse 仪表盘与多年度跨年切换留待后续批次评估。
+
 ## 2. 消费约束（SD-02——后续接线的必须项，非已实现功能）
 
 1. **保存来源身份**：事件载荷=全文 md 单参（INPUT_TEXT 与 vue `emit('save', md)` 同形），**无 tab_uid/实例世代字段**。同正文双页+active 读回不可辨识来源（probe S1 反例：A/B 同正文、active 恒指 A、事件源于 B——零串扰可分但判源不可）。任何 save 事件消费**必须**绑定可核来源（上游身份字段或等价机制）方可入 store.Save 门链；仅凭 md+active_key 消费被本规范禁止。

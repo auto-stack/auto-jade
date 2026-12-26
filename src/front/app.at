@@ -42,6 +42,7 @@ use health_calendar_panel: HealthOverlay, CalendarPopover, UnlinkedMentionsHost
 use hybrid_search_panel: HybridSearchModal
 use tasks_panel: TasksOverlay
 use slides_mindmap_panel: SlidesOverlay, MindmapOverlay
+use pulse_panel: PulseOverlay
 use bps.navigation.filetree.tree_util: flatten_tree, toggle_id
 use bps.navigation.filetree.tree_icon: TreeIcon
 
@@ -1447,6 +1448,8 @@ widget App {
         // PLAN-070：AutoSlides 沉浸式幻灯片演示与交互式文档思维导图。
         ActSlidesToggle, ActSlidesOpen, ActSlidesClose,
         ActMindmapToggle, ActMindmapOpen, ActMindmapClose,
+        // PLAN-071：AutoPulse 知识库全景统计与 365 天写作热力图。
+        ActPulseToggle, ActPulseOpen, ActPulseClose, ActPulseOpenDoc(str),
     }
 
     model {
@@ -1822,6 +1825,7 @@ widget App {
         ribbon_tasks_cls => ribbon_btn_cls("jade-ribbon-tasks", .store.tasks_open)
         ribbon_slides_cls => ribbon_btn_cls("jade-ribbon-slides", .store.slides_open)
         ribbon_mindmap_cls => ribbon_btn_cls("jade-ribbon-mindmap", .store.mindmap_open)
+        ribbon_pulse_cls => ribbon_btn_cls("jade-ribbon-pulse", .store.pulse_open)
         ws_header_name => ws_display_name(.ws_name)
         typo_lh_label => typo_lh_label_of(.store.typo_line_height_x100)
         typo_fs_14_cls => typo_opt_cls("jade-typo-fs-14", .store.typo_font_size == 14)
@@ -1936,6 +1940,8 @@ widget App {
                 checked_if: ".store.slides_open")
         action (id: "view.mindmap", handler: .ActMindmapToggle, title: "文档思维导图", icon: "git-branch",
                 checked_if: ".store.mindmap_open")
+        action (id: "view.pulse", handler: .ActPulseToggle, title: "写作热力图与知识仪表盘", icon: "flame", shortcut: "Ctrl+Shift+U",
+                checked_if: ".store.pulse_open")
         action (id: "view.tags",       handler: .ActTags,       title: "切换标签", icon: "tag",   shortcut: "Ctrl+T",
                 checked_if: ".store.tags_open")
         action (id: "view.find-files", handler: .ActFindFiles, title: "快速打开", icon: "file-search", shortcut: "Ctrl+P")
@@ -2076,6 +2082,7 @@ widget App {
                             menubar-checkbox-item (title: "AutoTasks 全局待办", icon: "check-square", checked: .store.tasks_open, shortcut: "Ctrl+Shift+L") { onclick: .ActTasksToggle }
                             menubar-checkbox-item (title: "沉浸式幻灯片演示", icon: "play", checked: .store.slides_open, shortcut: "Ctrl+Shift+M") { onclick: .ActSlidesToggle }
                             menubar-checkbox-item (title: "文档思维导图", icon: "git-branch", checked: .store.mindmap_open) { onclick: .ActMindmapToggle }
+                            menubar-checkbox-item (title: "写作热力图与知识仪表盘", icon: "flame", checked: .store.pulse_open, shortcut: "Ctrl+Shift+U") { onclick: .ActPulseToggle }
                             menubar-checkbox-item (title: "左右分屏", icon: "columns-2", checked: .split_open, shortcut: "Ctrl+\\") { onclick: .ActSplitToggle }
                             menubar-checkbox-item (title: "文档属性卡片", icon: "sliders-horizontal", checked: .props_expanded) { onclick: .PropsToggle }
                             menubar-separator
@@ -2227,6 +2234,10 @@ widget App {
                         button (variant: "ghost", class: .ribbon_mindmap_cls) {
                             icon (name: "git-branch", style: "h-4 w-4") {}
                             onclick: .ActMindmapToggle
+                        }
+                        button (variant: "ghost", class: .ribbon_pulse_cls) {
+                            icon (name: "flame", style: "h-4 w-4") {}
+                            onclick: .ActPulseToggle
                         }
                         button (variant: "ghost", class: .ribbon_ai_cls) {
                             icon (name: "sparkles", style: "h-4 w-4") {}
@@ -3267,6 +3278,8 @@ widget App {
                     // —— PLAN-070 AutoSlides 沉浸式演示与交互式文档思维导图（零写盘实时内存投影）——
                     SlidesOverlay {}
                     MindmapOverlay {}
+                    // —— PLAN-071 AutoPulse 知识库全景统计与 365 天写作热力图仪表盘（纯只读零写盘）——
+                    PulseOverlay {}
                 }
 
                 // —— PLAN-058 右栏 1px 可拖拽分割线（4px 命中区 / 1px 视觉线）——
@@ -8967,6 +8980,7 @@ widget App {
                 "view.tasks" -> { .ActTasksOpen() }
                 "view.slides" -> { .ActSlidesOpen() }
                 "view.mindmap" -> { .ActMindmapOpen() }
+                "view.pulse" -> { .ActPulseOpen() }
                 "focus.toggle" -> { .ActFocusToggle(); store.FocusReturn() }
                 "split.toggle" -> { .ActSplitToggle(); store.FocusReturn() }
                 "mode.source" -> { .ActModeSource(); store.FocusReturn() }
@@ -9522,5 +9536,22 @@ widget App {
             store.MindmapOpen()
         }
         .ActMindmapClose -> { store.MindmapClose() }
+
+        // ---- PLAN-071: AutoPulse 知识库全景统计与 365 天写作热力图 ----
+        .ActPulseToggle -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.PulseToggle()
+        }
+        .ActPulseOpen -> {
+            .ctx_open = false; .cmd_open = false; .ac_open = false; .hover_open = false
+            store.PulseOpen()
+        }
+        .ActPulseClose -> { store.PulseClose() }
+        .ActPulseOpenDoc(path str) -> {
+            if path != "" {
+                store.PulseClose()
+                .OpenLink(path)
+            }
+        }
     }
 }

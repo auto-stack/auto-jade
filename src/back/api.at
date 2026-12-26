@@ -38,6 +38,7 @@ use canvas: canvas_list_impl, canvas_read_impl, canvas_save_impl
 use vault_health: unlinked_mentions_impl, link_mention_impl, calendar_overview_impl, periodic_note_impl, vault_health_impl
 use hybrid_search: hybrid_search_impl, workspace_replace_plan_impl, workspace_replace_commit_impl
 use tasks: tasks_query_impl, task_toggle_impl, task_quick_add_impl
+use pulse: vault_pulse_impl
 use knowledge: kp_health, kp_capabilities, kp_lookup, kp_reveal
 
 /// PLAN-058：AutoLookup 知识库来源提供方的独立版本化 JSON 契约。
@@ -1030,6 +1031,15 @@ pub fn task_toggle(path str, expected_version str, marker_byte_offset int, expec
 #[api(method = "POST", path = "/api/task_quick_add")]
 pub fn task_quick_add(text str, due str, priority str, date_override str) str {
     return task_quick_add_impl(text, due, priority, date_override)
+}
+
+// ---- AutoPulse 知识库全景统计、365 天写作热力图与知识中心度仪表盘契约（PLAN-071；实现 src/back/pulse.at） ----
+
+/// 纯只读全库全景统计与 365 天写作热力图（跳过点目录、软链与非 UTF-8 文件，零写盘）。
+/// GET /api/vault_pulse
+#[api(method = "GET", path = "/api/vault_pulse")]
+pub fn vault_pulse() str {
+    return vault_pulse_impl()
 }
 
 // ── PLAN-058 · quick-lookup.knowledge-provider/1 ─────────────────────────
