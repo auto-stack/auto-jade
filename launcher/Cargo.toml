@@ -1,0 +1,11 @@
+[package]
+name = "auto-jade"
+version = "0.6.1"
+edition = "2021"
+description = "Self-contained portable launcher for AutoJade v0.6.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1

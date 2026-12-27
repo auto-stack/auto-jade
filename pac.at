@@ -6,7 +6,7 @@
 // 两条轨道共用 pac.at 的 api: "rust"（见文件末尾）。
 //   ⚠ 禁止裸 `auto build`：Multi 声明下选 vm 项走 C/ninja 转译路径。
 name: "auto-jade"
-version: "0.6.0"
+version: "0.6.1"
 description: "auto-jade — AutoDown 编辑器（单工程双轨：AV 原生窗 + vue 生成）"
 scene: "ui"
 render: ["vm","vue"]
@@ -45,5 +45,6 @@ pacs {
     id: "auto-jade"
     repository: "https://github.com/auto-stack/auto-jade"
     delivery: "user-zip"
+    release_notes: "AutoJade v0.6.1（双端独立便携包首发）：包含 v0.6.0 全部 37 项里程碑能力（知识图谱、AutoBase 多维库、块级转嵌与模板、本地 AI 副驾驶、AutoCanvas 白板、BM25 混合检索、AutoTasks、AutoSlides/思维导图、AutoPulse 热力图、AutoMigrate 离线静态站、AutoFlash 闪卡、AutoSnap 快照、AutoCite 学术书目与 AutoQuery 活查询块），新增零依赖跨平台便携启动器。"
     keywords: ["editor", "markdown", "autodown", "玉简"]
 }

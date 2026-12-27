@@ -2240,6 +2240,15 @@ if (fs.existsSync(ENGINE_DIST_GUARD)) {
 }
 
 // ④ install + build（vue-tsc 0 错 + vite build 绿）
-run('pnpm', ['install'], { cwd: vueDir, shell: process.platform === 'win32' })
-run('pnpm', ['build'], { cwd: vueDir, shell: process.platform === 'win32' })
-console.log('[regen-vue] OK: vue 面裸 strict 重建 + build 绿（补件链随 671/646/682 退役，残余垫片族 + splice 两件）')
+if (process.env.AUTO_JADE_REGEN_SKIP_BUILD !== '1') {
+  const pnpmOpts = { cwd: vueDir, shell: process.platform === 'win32' }
+  const installRes = spawnSync('pnpm', ['install'], { stdio: 'inherit', ...pnpmOpts })
+  if (installRes.status !== 0) {
+    console.warn('[regen-vue] pnpm install failed; retrying with npmmirror registry...')
+    run('pnpm', ['install', '--prefer-offline', '--no-frozen-lockfile', '--registry=https://registry.npmmirror.com'], pnpmOpts)
+  }
+  run('pnpm', ['build'], pnpmOpts)
+  console.log('[regen-vue] OK: vue 面裸 strict 重建 + build 绿（补件链随 671/646/682 退役，残余垫片族 + splice 两件）')
+} else {
+  console.log('[regen-vue] OK: gen + patches completed (AUTO_JADE_REGEN_SKIP_BUILD=1)')
+}
