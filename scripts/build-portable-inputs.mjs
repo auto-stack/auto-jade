@@ -221,6 +221,10 @@ function main() {
   ]);
 
   const buildEnv = { ...process.env, AUTO_JADE_ENGINE_ROOT: engineRoot };
+  const stdlibManifestDir = join(autostackRoot, "auto-lang", "crates", "auto-lang");
+  if (!buildEnv.CARGO_MANIFEST_DIR && existsSync(join(autostackRoot, "auto-lang", "stdlib", "auto"))) {
+    buildEnv.CARGO_MANIFEST_DIR = stdlibManifestDir;
+  }
   if (autoCli) buildEnv.AUTO_EXE = autoCli;
   if (autoUiTool) buildEnv.AUTO_UI_TOOL_BIN = autoUiTool;
 
