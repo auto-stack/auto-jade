@@ -225,6 +225,14 @@ function main() {
   if (!buildEnv.CARGO_MANIFEST_DIR && existsSync(join(autostackRoot, "auto-lang", "stdlib", "auto"))) {
     buildEnv.CARGO_MANIFEST_DIR = stdlibManifestDir;
   }
+  const autoWebRoot = join(autostackRoot, "auto-web");
+  if (!buildEnv.AUTO_WEB_ROOT && existsSync(join(autoWebRoot, "crates", "auto-web", "Cargo.toml"))) {
+    buildEnv.AUTO_WEB_ROOT = autoWebRoot;
+  }
+  const autoLangRoot = join(autostackRoot, "auto-lang");
+  if (!buildEnv.AUTO_LANG_ROOT && existsSync(join(autoLangRoot, "crates", "auto-lang", "Cargo.toml"))) {
+    buildEnv.AUTO_LANG_ROOT = autoLangRoot;
+  }
   if (autoCli) buildEnv.AUTO_EXE = autoCli;
   if (autoUiTool) buildEnv.AUTO_UI_TOOL_BIN = autoUiTool;
 

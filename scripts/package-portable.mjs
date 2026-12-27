@@ -152,14 +152,24 @@ async function main() {
     writeFileSync(join(absOut, uniqueArtifactName), artifactRaw, "utf8");
 
     const verified = verifyPayload({
-      zip: join(absOut, res.zip),
-      artifact: join(absOut, "artifact.json"),
-      sha256: join(absOut, `${res.zip}.sha256`),
+      pac: effectivePac,
+      outputDir: absOut,
+      os: osName,
+      arch,
+      commit,
+      tag,
+      entrypoint: `auto-jade${ext}`,
+      releaseNotes: values["release-notes"],
+      products,
       approvals,
+      packager,
     });
+    if (!verified.verified) {
+      throw new Error("packagePayload verify-only failed");
+    }
 
     process.stdout.write(
-      `${JSON.stringify({ ...res, artifact_asset: uniqueArtifactName, verified: verified.verified }, null, 2)}\n`,
+      `${JSON.stringify({ ...res, artifact_asset: uniqueArtifactName, sha256: verified.sha256, bytes: verified.bytes, verified: verified.verified }, null, 2)}\n`,
     );
   } finally {
     rmSync(stage, { recursive: true, force: true });
