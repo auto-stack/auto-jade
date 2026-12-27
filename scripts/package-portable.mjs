@@ -147,10 +147,6 @@ async function main() {
     });
 
     const absOut = resolve(outputDir);
-    const artifactRaw = readFileSync(join(absOut, "artifact.json"), "utf8");
-    const uniqueArtifactName = `${res.zip}.artifact.json`;
-    writeFileSync(join(absOut, uniqueArtifactName), artifactRaw, "utf8");
-
     const verified = verifyPayload({
       pac: effectivePac,
       outputDir: absOut,
@@ -167,6 +163,10 @@ async function main() {
     if (!verified.verified) {
       throw new Error("packagePayload verify-only failed");
     }
+
+    const artifactRaw = readFileSync(join(absOut, "artifact.json"), "utf8");
+    const uniqueArtifactName = `${res.zip}.artifact.json`;
+    writeFileSync(join(absOut, uniqueArtifactName), artifactRaw, "utf8");
 
     process.stdout.write(
       `${JSON.stringify({ ...res, artifact_asset: uniqueArtifactName, sha256: verified.sha256, bytes: verified.bytes, verified: verified.verified }, null, 2)}\n`,
