@@ -212,6 +212,7 @@ function main() {
     values["auto-ui-tool"],
     process.env.AUTO_UI_TOOL_BIN,
     process.env.PACS_AUTO_UI_TOOL,
+    join(autostackRoot, "plan-artifacts", "plan-117", "baseline", `auto-ui-tool${exeExt}`),
     join(repoRoot, "..", "auto-ui", "target", "debug", `auto-ui-tool${exeExt}`),
     join(repoRoot, "..", "auto-ui", "target", "release", `auto-ui-tool${exeExt}`),
     join(autostackRoot, "auto-ui", "target", "debug", `auto-ui-tool${exeExt}`),
