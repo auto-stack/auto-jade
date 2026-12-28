@@ -3818,6 +3818,8 @@ store EditorStore {
                     .doc_find_replace = false
                 }
                 if .src_show {
+                    .doc_find_sel_from = 0
+                    .doc_find_sel_to = 0
                     var sel_json str = code_editor_get_selection(.active_key)
                     var sf int = doc_json_int(sel_json, "from", 0)
                     var st int = doc_json_int(sel_json, "to", 0)
@@ -3861,6 +3863,8 @@ store EditorStore {
             .doc_find_in_sel = !.doc_find_in_sel
             .doc_find_note = ""
             if .doc_find_in_sel && .src_show && .active_key != "" {
+                .doc_find_sel_from = 0
+                .doc_find_sel_to = 0
                 var sel_json str = code_editor_get_selection(.active_key)
                 var sf int = doc_json_int(sel_json, "from", 0)
                 var st int = doc_json_int(sel_json, "to", 0)

@@ -61,24 +61,46 @@ fn native_source(name: &str, source: String) -> String {
                 "fn tree_row_cls(",
                 concat!(include_str!("native_app.at"), "\nfn tree_row_cls("),
             ),
-        "src/front/editor_store.at" => source
-            .replace("code_editor_get_selection(", "code_editor_view_snapshot(")
-            .replace(
-                "code_editor_read_mode_copy()",
-                "code_editor_copy(.active_key)",
-            )
-            .replace(
-                "code_editor_read_mode_select_all()",
-                "code_editor_select_all(.active_key)",
-            )
-            .replace("code_editor_reveal_range(", "jade_reveal_range(")
-            .replace("code_editor_cancel_anchor_reveal()", "")
-            .replace(r#"{\"from\":"#, r#"{\"start\":"#)
-            .replace(r#",\"to\":"#, r#",\"end\":"#)
-            .replace(
-                "store EditorStore {",
-                concat!(include_str!("native_store.at"), "\nstore EditorStore {"),
-            ),
+        "src/front/editor_store.at" => {
+            // The native edit API does not emit DOM input events. Commit its
+            // result through the same Store path as keyboard input, exactly once.
+            let applied = ".doc_replace_applied = .doc_replace_applied +";
+            let commit = format!(
+                "store.SrcEdit(code_editor_text(.active_key))\n                        {applied}"
+            );
+            assert_eq!(source.matches(applied).count(), 2);
+            source
+                .replace(applied, &commit)
+                .replace(
+                    "code_editor_replace_range(.active_key, ",
+                    "jade_replace_range(.active_key, .active_body, ",
+                )
+                .replace(
+                    "var patches str = doc_reverse_patches_json(matches, .doc_replace_q)",
+                    "",
+                )
+                .replace(
+                    "code_editor_replace_batch(.active_key, patches)",
+                    "jade_replace_batch(.active_key, .active_body, matches, .doc_replace_q)",
+                )
+                .replace("code_editor_get_selection(", "code_editor_view_snapshot(")
+                .replace(
+                    "code_editor_read_mode_copy()",
+                    "code_editor_copy(.active_key)",
+                )
+                .replace(
+                    "code_editor_read_mode_select_all()",
+                    "code_editor_select_all(.active_key)",
+                )
+                .replace("code_editor_reveal_range(", "jade_reveal_range(")
+                .replace("code_editor_cancel_anchor_reveal()", "")
+                .replace(r#"{\"from\":"#, r#"{\"start\":"#)
+                .replace(r#",\"to\":"#, r#",\"end\":"#)
+                .replace(
+                    "store EditorStore {",
+                    concat!(include_str!("native_store.at"), "\nstore EditorStore {"),
+                )
+        }
         "src/front/status_bar.at" => source.replace(".charCodeAt(0)", ".char_at(0).to_codepoint()"),
         _ => source,
     }
