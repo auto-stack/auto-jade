@@ -88,9 +88,15 @@ Renaming a page updates matching references. Moving a page without changing its 
 
 Application file operations check the affected open documents and block when those documents contain unsaved changes or need reconciliation. Manual reload also protects unsaved content. Local draft checkpoints preserve recoverable content, but **a protected draft is not a saved document**: recovery opens a separate copy and does not overwrite the original. See the [file-operation contract](docs/specs/document-lifecycle.md) and [draft-recovery contract](docs/specs/draft-recovery.md).
 
+## Windows desktop
+
+Open AutoJade 0.6.2 from Auto Store. If you extract the package manually, keep the `native` directory beside `auto-jade.exe`. It contains the in-process Rust backend and its matching manifest. The native AV/Iced window runs offline without a browser, Node or an Auto SDK. The default workspace is `%APPDATA%\auto-jade\workspace`. Pass `--workspace D:\Notes` or drag a document onto the executable to open a file directly.
+
+The startup notice stays on screen while the editor prepares the workspace. This can take several seconds. The notice closes when the main window opens. If the file changed on disk before a save, AutoJade keeps your draft and asks you to resolve the conflict.
+
 ## Run from source
 
-The current release is **`v0.6.0`** (source milestone; see the [v0.6.0 release notes](docs/releases/v0.6.0/RELEASE-NOTES.md) and [CHANGELOG.md](CHANGELOG.md)). It requires a matching Auto toolchain and sibling repositories; standalone binary installers are planned for `v1.0.0`. Historical release details and the trial guide remain in the [release documentation](docs/RELEASE.md) and [trial guide](docs/releases/v0.1.0-rc/trial-guide.md).
+Building from source requires a matching Auto toolchain and sibling repositories. Run `node scripts/build-portable-inputs.mjs --output-dir target/native` on the target OS. On Windows, run `python tests/native_delivery.py target/native target/verification` to exercise startup, editing, saving and reopening in isolation. Use fresh output directories for both commands. Windows and Linux desktop releases use the native UI. Vue remains available for development.
 
 Keep the repositories in this layout:
 

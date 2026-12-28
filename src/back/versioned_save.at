@@ -23,6 +23,7 @@
 use wsys: resolve_path, index_invalidate_path
 use util
 use history: h_abort_stage, h_commit_stage, h_enabled, h_stage_before_save
+use jade_windows: jade_versioned_write
 
 fn vs_split_env(raw str) List<str> {
     var out List<str> = []
@@ -70,7 +71,7 @@ pub fn write_source_versioned_impl(path str, expected_version str, body str, mod
     var full str = resolve_path(path)
     // 明确跳过历史保护的继续保存（用户确认「无历史保护仍保存」后走此通道）
     if mode == "replace-no-history" {
-        var raw_nh str = fs.versioned_write(full, expected_version, body, "replace")
+        var raw_nh str = jade_versioned_write(full, expected_version, body, "replace")
         var pf_nh List<str> = vs_split_env(raw_nh)
         if pf_nh[0] == "saved" {
             index_invalidate_path(path)
@@ -107,7 +108,7 @@ pub fn write_source_versioned_impl(path str, expected_version str, body str, mod
             }
         }
     }
-    var raw str = fs.versioned_write(full, expected_version, body, "replace")
+    var raw str = jade_versioned_write(full, expected_version, body, "replace")
     var pf List<str> = vs_split_env(raw)
     if pf[0] == "saved" {
         index_invalidate_path(path)

@@ -88,9 +88,15 @@ AutoJade 是面向 AutoDown（`.ad`）文档和本地知识库的编辑器，将
 
 应用内文件操作会检查受影响的打开文档；它们有未保存修改或需要核对时，操作会先阻断。手动重载也会保护未保存内容。本地草稿检查点提供恢复机会，但 **“草稿已保护”不等于“文档已保存”**：恢复先打开独立副本，不直接覆盖原文件。具体规则见[文件操作保护](docs/specs/document-lifecycle.md)和[草稿恢复](docs/specs/draft-recovery.md)。
 
+## Windows 原生桌面版
+
+在 Auto Store 更新至 0.6.2 后打开 AutoJade。手动解压时请保留 `auto-jade.exe` 旁的 `native` 目录，内含编辑后端和校验记录。程序直接显示 AV/Iced 窗口，离线运行无需浏览器、Node 或 Auto 工具链。默认工作区位于 `%APPDATA%\auto-jade\workspace`，也可以执行 `auto-jade.exe --workspace D:\Notes`，或将单个文档拖到程序图标上。
+
+启动时会看到“玉简编辑正在准备工作区”。准备过程可能需要几十秒，主窗口出现后提示会自动关闭。保存期间若检测到外部修改，编辑器会保留当前草稿并提示处理冲突。
+
 ## 从源码运行
 
-当前现行发行版本为 **`v0.6.0`**（源码里程碑，详见 [v0.6.0 发行说明](docs/releases/v0.6.0/RELEASE-NOTES.md) 与 [CHANGELOG.md](CHANGELOG.md)），需要匹配的 Auto 工具链和兄弟仓依赖，暂不提供独立二进制安装包。历史发布准备与试用指南见[发布文档](docs/RELEASE.md)和[试用指南](docs/releases/v0.1.0-rc/trial-guide.md)。
+从源码构建需要匹配的 Auto 工具链和兄弟仓依赖。运行 `node scripts/build-portable-inputs.mjs --output-dir target/native` 可在目标系统构建原生发行目录。Windows 上可执行 `python tests/native_delivery.py target/native target/verification`，在独立目录验证启动、编辑、保存和重开。两个输出目录都应是新目录。Vue 仅用于开发，Windows 和 Linux 的发行流程均使用原生桌面版。
 
 将仓库放在如下相邻目录中：
 

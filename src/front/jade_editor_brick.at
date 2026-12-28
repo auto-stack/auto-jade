@@ -12,12 +12,10 @@ pub fn jade_brick_contract_version() str {
 }
 
 pub fn jade_brick_mode_label(mode str) str {
-    is mode {
-        "rich" -> { return "块级富文本" }
-        "read" -> { return "阅读模式" }
-        "preview" -> { return "只读预览" }
-        else -> { return "源码模式" }
-    }
+    if mode == "rich" { return "块级富文本" }
+    if mode == "read" { return "阅读模式" }
+    if mode == "preview" { return "只读预览" }
+    return "源码模式"
 }
 
 widget JadeEditorBrickBar {

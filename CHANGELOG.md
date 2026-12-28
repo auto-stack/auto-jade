@@ -4,6 +4,17 @@ All notable changes to **AutoJade (`auto-jade`)** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-28
+
+### Changed
+
+- Windows opens the native AV/Iced editor directly. The release includes the editor executable, its in-process Rust backend and the matching backend manifest. It keeps the existing AutoJade workspace location.
+- The Windows and Linux desktop packaging scripts now accept only the native editor. Vue remains available for development.
+
+### Fixed
+
+- The Windows editor saves text through a checked file replacement and preserves external changes as conflicts.
+
 ## [0.6.0] - 2026-12-27
 
 > **Release Highlights**: 240 commits and 37 delivered, independently reviewed plans (`PLAN-040` – `PLAN-076`) since `v0.5.0` (`5fb1e9e`, 2026-10-12). Full release notes: [docs/releases/v0.6.0/RELEASE-NOTES.md](docs/releases/v0.6.0/RELEASE-NOTES.md).

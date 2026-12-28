@@ -135,23 +135,16 @@ fn status_writer_metrics(body str) str {
 }
 
 fn status_mode_label(mode str) str {
-    is mode {
-        "rich" -> { return "块级富文本" }
-        "read" -> { return "阅读" }
-        "preview" -> { return "预览" }
-        else -> { return "源码" }
-    }
+    if mode == "rich" { return "块级富文本" }
+    if mode == "read" { return "阅读" }
+    if mode == "preview" { return "预览" }
+    return "源码"
 }
 
 style status_text = "text-[11px] text-muted-foreground tabular-nums"
 style status_alt = "text-[11px] text-muted-foreground truncate"
 style status_pill = "text-[10px] px-1.5 py-0.5 rounded bg-muted/70 text-muted-foreground font-mono shrink-0"
 style mini_btn = "h-6 w-7 px-0 py-0 transition-colors duration-150"
-style console_icon(active: bool = false) = if active {
-    "h-3.5 w-3.5 text-foreground"
-} else {
-    "h-3.5 w-3.5 text-muted-foreground"
-}
 
 widget StatusBar {
     msg { ToggleConsole }
@@ -214,7 +207,11 @@ widget StatusBar {
                         }
                     }
                     button (variant: "text") {
-                        icon (name: "terminal", style: console_icon(.store.console_open)) {}
+                        if .store.console_open {
+                            icon (name: "terminal", style: "h-3.5 w-3.5 text-foreground") {}
+                        } else {
+                            icon (name: "terminal", style: "h-3.5 w-3.5 text-muted-foreground") {}
+                        }
                         onclick: .ToggleConsole
                         style: mini_btn
                     }

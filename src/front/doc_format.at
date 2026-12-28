@@ -41,7 +41,8 @@ pub fn strip_doc_ext(path str) str {
 
 /// 文件名（含原拼写扩展名）——同名双格式文档的消歧展示用。
 pub fn file_label_of(path str) str {
-    var segs = path.split("/")
+    var normalized str = path.replace("\\", "/")
+    var segs = normalized.split("/")
     var fname str = segs[segs.len() - 1]
     return fname
 }

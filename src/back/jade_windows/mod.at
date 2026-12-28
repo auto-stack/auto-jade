@@ -1,0 +1,2 @@
+// Rust sidecar ABI. The shared versioned read protocol remains authoritative.
+pub fn jade_versioned_write(path str, expected str, text str, mode str) str;

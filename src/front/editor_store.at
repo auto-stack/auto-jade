@@ -62,7 +62,7 @@ fn jget_int(raw str, key str, def_val int) int {
     if out == "" || out == "-" {
         return def_val
     }
-    return str_to_int(out)
+    return store_str_to_int(out)
 }
 
 fn clamp_sidebar_w(w int, def_w int) int {
@@ -111,7 +111,7 @@ fn valid_typo_font_family(ff str) str {
 // PLAN-044 envelope parser.  Backend envelopes are:
 //   status \n version \n note \n content   (content is raw and may contain \n)
 // Returns [status, version, note, content]; missing fields become "".
-fn env_parse(raw str) List<str> {
+fn store_env_parse(raw str) List<str> {
     var out List<str> = []
     var rest str = raw
     var i int = 0
@@ -167,7 +167,7 @@ fn lc_field_has(field str, v str) bool {
 // 影响面记录（lc_impact_b 行集："S|status|reason"、"M|old|new"、
 // "D|old|trash"、"E|file|start|end|old|new"、"P|problem"）→ 展示行
 // （label 预拼供视图直读；未知行型原样显示）。
-fn lc_impact_rows_of(text str) List {
+fn store_lc_impact_rows_of(text str) List {
     var out List = []
     if text == "" {
         return out
@@ -259,7 +259,7 @@ fn lc_join_pipe(items List) str {
     return out
 }
 
-fn str_to_int(s str) int {
+fn store_str_to_int(s str) int {
     var acc int = 0
     var neg bool = false
     var started bool = false
@@ -429,7 +429,7 @@ fn doc_json_int(raw str, key str, fallback int) int {
                 }
             }
             if end > pos {
-                return str_to_int(raw.substr(pos, end - pos))
+                return store_str_to_int(raw.substr(pos, end - pos))
             }
             return fallback
         }
@@ -1213,7 +1213,7 @@ store EditorStore {
                     var ro str = ""
                     try {
                         var raw str = read_source_versioned(path).wait
-                        var pf = env_parse(raw)
+                        var pf = store_env_parse(raw)
                         var st str = pf[0]
                         ver = pf[1]
                         if st == "ok" {
@@ -1363,7 +1363,7 @@ store EditorStore {
                                 .draft_allocating = true
                                 try {
                                     if .draft_epoch == 0 {
-                                        .draft_epoch = str_to_int(draft_begin().wait)
+                                        .draft_epoch = store_str_to_int(draft_begin().wait)
                                     }
                                     if tab_is_external(.tabs[j].path) {
                                         .tabs[j].doc_id = draft_alloc_ext().wait
@@ -1703,7 +1703,7 @@ store EditorStore {
                                     .draft_allocating = true
                                     try {
                                         if .draft_epoch == 0 {
-                                            .draft_epoch = str_to_int(draft_begin().wait)
+                                            .draft_epoch = store_str_to_int(draft_begin().wait)
                                         }
                                         if tab_is_external(.tabs[j].path) {
                                             .tabs[j].doc_id = draft_alloc_ext().wait
@@ -1900,7 +1900,7 @@ store EditorStore {
                     transport_ok = false
                     raw = "failed\n\ncopy-transport\n"
                 }
-                var pf = env_parse(raw)
+                var pf = store_env_parse(raw)
                 var status str = pf[0]
                 var ver str = pf[1]
                 var note str = pf[2]
@@ -2019,7 +2019,7 @@ store EditorStore {
                     transport_ok = false
                     raw = "failed\n\ntransport\n"
                 }
-                var pf = env_parse(raw)
+                var pf = store_env_parse(raw)
                 var status str = pf[0]
                 var ver str = pf[1]
                 var note str = pf[2]
@@ -2151,7 +2151,7 @@ store EditorStore {
                             } else {
                                 var okhead bool = r.starts_with("ok:")
                                 if okhead {
-                                    var seqv int = str_to_int(r.substr(3, r.len() - 3))
+                                    var seqv int = store_str_to_int(r.substr(3, r.len() - 3))
                                     var first_ack bool = .tabs[g].draft_seq == 0
                                     if seqv >= .tabs[g].draft_seq {
                                         .tabs[g].draft_seq = seqv
@@ -2250,7 +2250,7 @@ store EditorStore {
                             }
                             if g >= 0 {
                                 if r.starts_with("ok:") {
-                                    var seqv int = str_to_int(r.substr(3, r.len() - 3))
+                                    var seqv int = store_str_to_int(r.substr(3, r.len() - 3))
                                     if seqv >= .tabs[g].draft_seq {
                                         .tabs[g].draft_seq = seqv
                                     }
@@ -2544,7 +2544,7 @@ store EditorStore {
                                 if gj >= 0 {
                                     j = gj
                                     if fdr.starts_with("ok:") {
-                                        var fd_seq int = str_to_int(fdr.substr(3, fdr.len() - 3))
+                                        var fd_seq int = store_str_to_int(fdr.substr(3, fdr.len() - 3))
                                         if fd_seq >= .tabs[j].draft_seq {
                                             .tabs[j].draft_seq = fd_seq
                                         }
@@ -2611,7 +2611,7 @@ store EditorStore {
                                 if .save_busy_uid == uid {
                                     .save_busy_uid = 0
                                 }
-                                var pf = env_parse(raw)
+                                var pf = store_env_parse(raw)
                                 var status str = pf[0]
                                 var newver str = pf[1]
                                 var note str = pf[2]
@@ -2970,7 +2970,7 @@ store EditorStore {
                             if .save_busy_uid == uid {
                                 .save_busy_uid = 0
                             }
-                            var pf = env_parse(raw)
+                            var pf = store_env_parse(raw)
                             var status str = pf[0]
                             var newver str = pf[1]
                             var note str = pf[2]
@@ -3157,7 +3157,7 @@ store EditorStore {
                     var ok bool = true
                     try {
                         var raw str = read_source_versioned(.tabs[i].path).wait
-                        var pf = env_parse(raw)
+                        var pf = store_env_parse(raw)
                         if pf[0] == "ok" {
                             ver = pf[1]
                             body = pf[3]
@@ -3286,7 +3286,7 @@ store EditorStore {
                     var ok bool = true
                     try {
                         var raw str = read_source_versioned(.reload_target_path).wait
-                        var pf = env_parse(raw)
+                        var pf = store_env_parse(raw)
                         if pf[0] == "ok" {
                             reload_ver = pf[1]
                             body = pf[3]
@@ -3526,7 +3526,7 @@ store EditorStore {
                                 .draft_allocating = true
                                 try {
                                     if .draft_epoch == 0 {
-                                        .draft_epoch = str_to_int(draft_begin().wait)
+                                        .draft_epoch = store_str_to_int(draft_begin().wait)
                                     }
                                     if tab_is_external(.tabs[f].path) {
                                         .tabs[f].doc_id = draft_alloc_ext().wait
@@ -3580,7 +3580,7 @@ store EditorStore {
                                 }
                                 if gk >= 0 {
                                     if kcr.starts_with("ok:") {
-                                        var kseq int = str_to_int(kcr.substr(3, kcr.len() - 3))
+                                        var kseq int = store_str_to_int(kcr.substr(3, kcr.len() - 3))
                                         if kseq >= .tabs[gk].draft_seq {
                                             .tabs[gk].draft_seq = kseq
                                         }
@@ -4205,7 +4205,7 @@ store EditorStore {
         // ----
         .QuitKeepClose -> {
             if .draft_epoch == 0 {
-                .draft_epoch = str_to_int(draft_begin().wait)
+                .draft_epoch = store_str_to_int(draft_begin().wait)
             }
             var fail bool = false
             var ks = .quit_keys.split("\u0001")
@@ -4227,7 +4227,7 @@ store EditorStore {
                             .draft_allocating = true
                             try {
                                 if .draft_epoch == 0 {
-                                    .draft_epoch = str_to_int(draft_begin().wait)
+                                    .draft_epoch = store_str_to_int(draft_begin().wait)
                                 }
                                 if tab_is_external(.tabs[f].path) {
                                     .tabs[f].doc_id = draft_alloc_ext().wait
@@ -4285,7 +4285,7 @@ store EditorStore {
                             }
                             if gq >= 0 {
                                 if qkr.starts_with("ok:") {
-                                    var qseq int = str_to_int(qkr.substr(3, qkr.len() - 3))
+                                    var qseq int = store_str_to_int(qkr.substr(3, qkr.len() - 3))
                                     if qseq >= .tabs[gq].draft_seq {
                                         .tabs[gq].draft_seq = qseq
                                     }
@@ -5115,7 +5115,7 @@ store EditorStore {
                     // 重新读取磁盘版本；正文仍由既有协调逻辑处理。
                     try {
                         var mraw str = read_source_versioned(.tabs[f].path).wait
-                        var mpf = env_parse(mraw)
+                        var mpf = store_env_parse(mraw)
                         if mpf[0] == "ok" {
                             .tabs[f].disk_version = mpf[1]
                         } else {
@@ -5145,7 +5145,7 @@ store EditorStore {
                                 var nok bool = true
                                 try {
                                     var nraw str = read_source_versioned(.tabs[f].path).wait
-                                    var npf = env_parse(nraw)
+                                    var npf = store_env_parse(nraw)
                                     if npf[0] == "ok" {
                                         nb = npf[3]
                                         nbver = npf[1]
@@ -5262,7 +5262,7 @@ store EditorStore {
                 .lc_impact_changed = false
             }
             .lc_impact_text = t0
-            .lc_impact_rows = lc_impact_rows_of(t0)
+            .lc_impact_rows = store_lc_impact_rows_of(t0)
             .lc_prev_basis = .lc_basis
             .lc_confirmed = false
             .lc_hold = false
@@ -5553,7 +5553,7 @@ store EditorStore {
                                 } catch (ew) {
                                     raw = "failed\n\ntransport\n"
                                 }
-                                var pf = env_parse(raw)
+                                var pf = store_env_parse(raw)
                                 var status str = pf[0]
                                 var newver str = pf[1]
                                 var note str = pf[2]
@@ -5646,7 +5646,7 @@ store EditorStore {
                 } catch (e) {
                     raw = "failed\n\ntransport\n"
                 }
-                var pf = env_parse(raw)
+                var pf = store_env_parse(raw)
                 var status str = pf[0]
                 var newver str = pf[1]
                 var note str = pf[2]
@@ -5872,7 +5872,7 @@ store EditorStore {
                     } catch (e) {
                         pv = ""
                     }
-                    var rows = lc_impact_rows_of(pv)
+                    var rows = store_lc_impact_rows_of(pv)
                     if pv.contains("\nE|") && rows.len() > 0 {
                         .save_as_open = false
                         .save_as_rw_dst = dst

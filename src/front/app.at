@@ -61,6 +61,10 @@ style warn_label = "text-[12px] text-amber-500 dark:text-amber-400 mr-1"
 
 // PLAN-061: Layout, Ribbon, Command Palette, Split & Path helpers moved to src/front/pkm_util.at.
 // Template-bound row class helpers stay local so Vue SFC template scope resolves them directly.
+fn jade_list_count(items List) int {
+    return items.len()
+}
+
 fn tree_row_cls(selected bool, is_dir bool) str {
     var kind_cls str = "jade-tree-file"
     if is_dir { kind_cls = "jade-tree-dir" }
@@ -1472,8 +1476,8 @@ widget App {
         split_sync_btn_cls => split_sync_cls(.split_sync_scroll)
         search_regex_btn_cls => search_regex_cls(.find_regex)
         props_can_edit => .store.tab_count > 0 && !.store.read_mode && !.store.preview && .store.active_ro == ""
-        props_tags_count => .props_tags.len()
-        cmd_rows_count => .cmd_rows.len()
+        props_tags_count => jade_list_count(.props_tags)
+        cmd_rows_count => jade_list_count(.cmd_rows)
     }
 
     // —— actions 声明块（Plan 451 三源绑定：shortcut / toolbar 占位合成 /
@@ -4900,7 +4904,7 @@ widget App {
                 if p == "" {
                     var sug str = "untitled.ad"
                     if .store.active_path != "" {
-                        sug = file_basename(.store.active_path)
+                        sug = file_label_of(.store.active_path)
                     }
                     p = dialog_save(sug)
                 }
@@ -5044,7 +5048,7 @@ widget App {
                 // 取数 4→8——fs.tree 钳制上限内，深目录覆盖收窄收口。
                 nodes = json.to_value(tree(root, 8).wait)
                 .ft_nodes = nodes
-                .ws_name = file_basename(root)
+                .ws_name = file_label_of(root)
                 .status = "ready"
             } catch (e) {
                 .status = "backend-offline"
@@ -6460,110 +6464,6 @@ widget App {
             }
             if .store.history_open {
                 .HistoryRefresh()
-            }
-        }
-        // —— 另存为入口（PLAN-050 T-02；菜单与 Ctrl+Shift+S 共口）——
-        // 优先消费 AUTO_SAVE_AS_PATH → 原生 dialog_save；无原生对话框（Vue
-        // 浏览器）时打开另存为弹层，由用户填写目标路径或取消（零写）。
-        .ActSaveAs -> {
-            if .store.read_mode || .store.preview {
-                store.Save()
-            } else {
-            if .store.tab_count > 0 {
-                var p str = ""
-                try {
-                    p = env_str("AUTO_SAVE_AS_PATH").wait
-                } catch (e_sa) {
-                    p = ""
-                }
-                if p == "" {
-                    var sug str = "untitled.ad"
-                    if .store.active_path != "" {
-                        sug = file_basename(.store.active_path)
-                    }
-                    p = dialog_save(sug)
-                }
-                if p != "" {
-                    store.SaveAsTo(p)
-                } else {
-                    .save_as_q = .store.active_path
-                    store.SaveAsDialogOpen()
-                }
-            }
-            }
-        }
-        .SaveAsEdit(v) -> {
-            .save_as_q = v
-        }
-        .SaveAsCancel -> {
-            store.SaveAsDialogClose()
-        }
-        .SaveAsGo -> {
-            store.SaveAsPreview(.save_as_q)
-        }
-        // —— Vue 浏览器真实文件导入与导出副本（PLAN-050 T-02）——
-        .ActWebImport -> {
-            .web_import_seq = .web_import_seq + 1
-        }
-        .WebImportLoad(filename, content) -> {
-            store.WebImportLoad(filename, content)
-        }
-        .ActExportCopy -> {
-            store.ExportCopy()
-        }
-        // —— 原生/桌面拖放与运行中打开队列（PLAN-050 T-01）——
-        .FileHovered(path) -> {
-            .dnd_hover_path = path
-        }
-        .FilesHoveredLeft -> {
-            .dnd_hover_path = ""
-        }
-        .FileDropped(raw_paths) -> {
-            .dnd_hover_path = ""
-            var cleaned str = raw_paths.replace("\r", "")
-            var ps = cleaned.split("\n")
-            var i int = 0
-            var opened bool = false
-            while i < ps.len() {
-                var p str = ps[i].trim()
-                if p != "" {
-                    if doc_ext_of(p) != "" {
-                        store.Open(p)
-                        .recent_paths = push_recent(.recent_paths, p)
-                        opened = true
-                    } else {
-                        console_log("drop-ignored: unsupported " + p)
-                    }
-                }
-                i = i + 1
-            }
-            if opened {
-                .RecentsPersist()
-            }
-        }
-        .DrainOpenQueue -> {
-            var qraw str = ""
-            try {
-                qraw = open_queue_drain().wait
-            } catch (eq) {
-                qraw = ""
-            }
-            if qraw != "" {
-                var qs = qraw.split("\n")
-                var qi int = 0
-                var opened bool = false
-                while qi < qs.len() {
-                    var qp str = qs[qi].trim()
-                    if qp != "" {
-                        store.Open(qp)
-                        .recent_paths = push_recent(.recent_paths, qp)
-                        opened = true
-                    }
-                    qi = qi + 1
-                }
-                if opened {
-                    .RecentsPersist()
-                }
             }
         }
 
@@ -8807,7 +8707,7 @@ widget App {
                 .split_seq = .split_seq + 1
                 var myseq int = .split_seq
                 .split_path = path
-                .split_title = dtitle_of(.titles, path, file_basename(path))
+                .split_title = dtitle_of(.titles, path, file_label_of(path))
                 var found_mem bool = false
                 var mem_body str = ""
                 var ti int = 0

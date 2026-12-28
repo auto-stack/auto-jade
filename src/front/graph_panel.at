@@ -45,11 +45,9 @@ fn graph_hop_cls(active bool, extra str) str {
 }
 
 pub fn graph_color_mode_label(mode str) str {
-    is mode {
-        "tag" -> { return "按标签" }
-        "format" -> { return "按格式" }
-        else -> { return "按目录" }
-    }
+    if mode == "tag" { return "按标签" }
+    if mode == "format" { return "按格式" }
+    return "按目录"
 }
 
 widget GraphGlobalOverlay {

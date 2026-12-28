@@ -1,0 +1,84 @@
+// AV bindings for Jade commands whose development renderer uses DOM helpers.
+// Offsets in the snapshot are local to the active tab.
+fn code_editor_view_snapshot(key str) str {
+    var line int = code_editor_cursor_line(key)
+    var col int = code_editor_cursor_col(key)
+    var width int = code_editor_selection_len(key)
+    var body str = code_editor_text(key)
+    var lines = body.split("\n")
+    var head int = col
+    var row int = 0
+    while row < line && row < lines.len() {
+        head = head + lines[row].len() + 1
+        row = row + 1
+    }
+    var anchor int = head - width
+    if anchor < 0 { anchor = 0 }
+    return "{\"anchor\":" + anchor.str() + ",\"head\":" + head.str() + ",\"from\":" + anchor.str() + ",\"to\":" + head.str() + ",\"firstVisibleLine\":" + line.str() + "}"
+}
+
+fn code_editor_view_restore(key str, payload str, generation int) str {
+    var pos int = doc_json_int(payload, "head", 0)
+    var rows = code_editor_text(key).split("\n")
+    var i int = 0
+    while i < rows.len() {
+        var size int = rows[i].len()
+        if pos <= size {
+            if code_editor_set_cursor(key, i, pos) {
+                return "\"applied\""
+            }
+            return "\"stale\""
+        }
+        pos = pos - size - 1
+        i = i + 1
+    }
+    return "\"stale\""
+}
+
+fn code_editor_focus(key str) str {
+    return code_editor_search(key, "{\"v\":1,\"action\":\"view_focus\"}")
+}
+
+fn jade_reveal_range(key str, lo int, hi int, reveal bool) str {
+    var body str = code_editor_text(key)
+    if lo < 0 || hi <= lo || hi > body.len() {
+        return code_editor_reveal_range(key, "{\"action\":\"clear\"}")
+    }
+    var expected str = doc_json_escape(body.slice(lo, hi))
+    var request str = "{\"action\":\"reveal\",\"start_byte\":" + lo.str() + ",\"end_byte\":" + hi.str() + ",\"expected_slice\":\"" + expected + "\"}"
+    return code_editor_reveal_range(key, request)
+}
+
+fn code_editor_set_find_highlights(key str, rows str, index int) str {
+    if index < 0 {
+        return code_editor_reveal_range(key, "{\"action\":\"clear\"}")
+    }
+    var matches List = json.to_value(rows)
+    if index < matches.len() {
+        var range = matches[index]
+        return jade_reveal_range(key, range.start, range.end, true)
+    }
+    return ""
+}
+
+fn code_editor_replace_range(key str, lo int, hi int, replacement str) bool {
+    var body str = code_editor_text(key)
+    if lo < 0 || hi < lo || hi > body.len() { return false }
+    var result str = body.slice(0, lo) + replacement + body.slice(hi, body.len())
+    return code_editor_set_text(key, result)
+}
+
+fn code_editor_replace_batch(key str, raw str) bool {
+    var patches List = json.to_value(raw)
+    var body str = code_editor_text(key)
+    var i int = 0
+    while i < patches.len() {
+        var patch = patches[i]
+        var lo int = patch.start
+        var hi int = patch.end
+        if lo < 0 || hi < lo || hi > body.len() { return false }
+        body = body.slice(0, lo) + patch.insert + body.slice(hi, body.len())
+        i = i + 1
+    }
+    return code_editor_set_text(key, body)
+}

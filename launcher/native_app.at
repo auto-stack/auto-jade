@@ -1,0 +1,57 @@
+// Native heading extraction and cursor navigation. The AV editor applies
+// the cursor synchronously, so there is no pending browser callback.
+fn jade_heading_rows(source str, anchor str) str {
+    var rows = source.split("\n")
+    var result str = ""
+    var in_code bool = false
+    var offset int = 0
+    var i int = 0
+    while i < rows.len() {
+        var raw str = rows[i]
+        var line str = raw.trim()
+        if line.starts_with("```") || line.starts_with("~~~") { in_code = !in_code }
+        var level int = 0
+        while level < line.len() && level < 6 && line.substr(level, 1) == "#" {
+            level = level + 1
+        }
+        if !in_code && level > 0 && level < line.len() && line.substr(level, 1) == " " {
+            var label str = line.slice(level + 1, line.len()).trim()
+            var slug str = label.to_lower().replace(" ", "-")
+            var explicit str = ""
+            if label.ends_with("}") && label.contains("{#") {
+                var parts = label.split("{#")
+                var last str = parts[parts.len() - 1]
+                explicit = last.slice(0, last.len() - 1)
+                label = parts[0].trim()
+            }
+            if anchor == "" || label == anchor || explicit == anchor || slug == anchor {
+                if result != "" { result = result + "," }
+                var text str = doc_json_escape(label)
+                var target str = doc_json_escape(explicit)
+                var number int = i + 1
+                var stop int = offset + raw.len()
+                result = result + "{\"id\":\"h-" + number.str() + "\",\"line\":" + number.str() + ",\"level\":" + level.str() + ",\"text\":\"" + text + "\",\"label\":\"" + text + "\",\"explicitAnchor\":\"" + target + "\",\"anchor\":\"" + target + "\",\"unitStart\":" + offset.str() + ",\"unitEnd\":" + stop.str() + ",\"duplicateTotal\":1,\"context\":\"\"}"
+            }
+        }
+        offset = offset + raw.len() + 1
+        i = i + 1
+    }
+    return result
+}
+
+fn code_editor_extract_outline(body str, fmt str, revision int) str {
+    return "{\"ok\":true,\"headings\":[" + jade_heading_rows(body, "") + "]}"
+}
+
+fn code_editor_resolve_anchor(body str, fmt str, revision int, anchor str) str {
+    var rows str = jade_heading_rows(body, anchor)
+    if rows == "" { return "{\"status\":\"missing\"}" }
+    if rows.contains("},{") {
+        return "{\"status\":\"ambiguous\",\"candidates\":[" + rows + "]}"
+    }
+    return "{\"status\":\"unique\",\"target\":" + rows + "}"
+}
+
+fn code_editor_schedule_anchor_reveal(seq int, key str, mode str, line int, anchor str, hid str, lo int, hi int, uid int, generation int, label str) bool {
+    return code_editor_set_cursor(key, line - 1, 0)
+}

@@ -1,11 +1,22 @@
 [package]
 name = "auto-jade"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
-description = "Self-contained portable launcher for AutoJade v0.6.1"
+description = "AutoJade native AV/Iced editor with a merged Rust backend"
+
+[dependencies]
+auto-ui-runtime = { path = "../../auto-ui/crates/auto-ui-runtime", features = ["ace-bridge"] }
+auto-web = { path = "../../auto-web/crates/auto-web" }
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
+
+[workspace]
+
+[patch.crates-io]
+iced_widget = { path = "../../auto-ui/crates/patches/iced_widget" }
+iced_wgpu = { path = "../../auto-ui/crates/patches/iced_wgpu" }
 
 [profile.release]
-opt-level = "s"
-lto = true
-strip = true
-codegen-units = 1
+strip = "symbols"
