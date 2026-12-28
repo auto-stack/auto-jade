@@ -106,6 +106,52 @@ fn native_source(name: &str, source: String) -> String {
     }
 }
 
+// Only the portable program store is embedded. In particular, app-fast-v1
+// references build-machine paths and is recreated by AutoUI at run time.
+fn emit_program(out: &Path) {
+    use std::hash::{DefaultHasher, Hasher};
+    println!("cargo:rerun-if-env-changed=AUTO_JADE_PROGRAM_DIR");
+    let mut files = String::from("&[\n");
+    let mut digest = DefaultHasher::new();
+    if let Some(root) = env::var_os("AUTO_JADE_PROGRAM_DIR").filter(|s| !s.is_empty()) {
+        let root = Path::new(&root);
+        println!("cargo:rerun-if-changed={}", root.display());
+        let mut paths = vec![root.join("AC783-STORE.marker"), root.join("journal.db")];
+        let chunks = root.join("blocks/blobs/ch");
+        for entry in fs::read_dir(chunks).expect("missing AV program") {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let name = name.to_str().expect("invalid chunk name");
+            assert!(
+                name.len() == 67
+                    && name.starts_with("chk")
+                    && name.as_bytes()[3..].iter().all(u8::is_ascii_hexdigit)
+            );
+            paths.push(entry.path());
+        }
+        assert!(paths.len() > 2, "missing AV code");
+        paths.sort();
+        for path in paths {
+            assert!(path.symlink_metadata().unwrap().is_file());
+            let name = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\\', "/");
+            let bytes = fs::read(&path).unwrap();
+            digest.write(name.as_bytes());
+            digest.write(&bytes);
+            files.push_str(&format!("({name:?}, include_bytes!({path:?}) as &[u8]),\n"));
+        }
+    }
+    // This is a directory discriminator only. AV still verifies the package
+    // identity and admits the cached code before executing any function.
+    println!("cargo:rustc-env=JADE_PROGRAM_ID={:016x}", digest.finish());
+    files.push_str("]\n");
+    fs::write(out.join("program.rs"), files).unwrap();
+}
+
 fn main() {
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         // The AV loader traverses Jade's full editor/store tree on the UI thread.
@@ -150,6 +196,7 @@ fn main() {
     }
     modules.sort();
     let out = std::path::PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    emit_program(&out);
     let mut generated = String::from("&[\n");
     for (name, path) in modules {
         let source = native_source(&name, fs::read_to_string(&path).unwrap());

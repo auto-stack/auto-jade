@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { prepareStartup } from "./prepare-startup.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({
@@ -56,17 +57,25 @@ if (!version || version !== /^version: "([^"]+)"/m.exec(readFileSync(join(root, 
 writeFileSync(join(host, "Cargo.toml"), cargo);
 const hostLock = values["host-lockfile"] || join(sdk, "auto-ui", "Cargo.lock");
 if (existsSync(hostLock)) cpSync(hostLock, join(host, "Cargo.lock"));
-run("cargo", ["build", "--release"], host);
-
 const exeName = "auto-jade" + (process.platform === "win32" ? ".exe" : "");
 const exe = join(output, exeName);
 const project = join(build, "native");
 const bundle = join(output, "native");
-mkdirSync(output, { recursive: true });
-cpSync(join(env.CARGO_TARGET_DIR, "release", exeName), exe);
+const bootstrap = mkdtempSync(join(build, "bootstrap-"));
+const tool = join(bootstrap, exeName);
+const built = join(env.CARGO_TARGET_DIR, "release", exeName);
+run("cargo", ["build", "--release"], host, { AUTO_JADE_PROGRAM_DIR: "" });
+cpSync(built, tool);
 if (values["backend-lockfile"]) {
+  mkdirSync(join(project, "rust-workspace"), { recursive: true });
   cpSync(values["backend-lockfile"], join(project, "rust-workspace", "Cargo.lock"));
 }
+run(tool, ["--prepare-rq-backend", project, join(bootstrap, "native")], build, { AUTO_JADE_BUILD_BACKEND: "1" });
+const program = prepareStartup(tool, build);
+run("cargo", ["build", "--release"], host, { AUTO_JADE_PROGRAM_DIR: program });
+mkdirSync(output, { recursive: true });
+cpSync(built, exe);
+// Bind the backend to the final executable, never to the build helper.
 run(exe, ["--prepare-rq-backend", project, bundle], build, { AUTO_JADE_BUILD_BACKEND: "1" });
 run(exe, ["--self-check"], output);
 console.log(JSON.stringify({ inputDir: output, entrypoint: exeName, version }));

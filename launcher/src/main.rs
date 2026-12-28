@@ -13,6 +13,35 @@ mod startup;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MODULES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/modules.rs"));
+const PROGRAM: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/program.rs"));
+
+fn configure_program(root: &Path) -> std::io::Result<()> {
+    if env_path("AUTO_AV_CACHE_DIR").is_some()
+        || env::var("AUTO_AV_CACHE").is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+    {
+        return Ok(());
+    }
+    let cache = root.join(concat!("av-", env!("JADE_PROGRAM_ID")));
+    if !PROGRAM.is_empty() && !cache.is_dir() {
+        // Per-process staging keeps simultaneous first launches from exposing
+        // partial code. A competing process may finish the same install first.
+        let stage = tempfile::Builder::new()
+            .prefix("av-stage-")
+            .tempdir_in(root)?;
+        for (relative, bytes) in PROGRAM {
+            let path = stage.path().join(relative);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, bytes)?;
+        }
+        if let Err(error) = fs::rename(stage.path(), &cache) {
+            if !cache.is_dir() {
+                return Err(error);
+            }
+        }
+    }
+    env::set_var("AUTO_AV_CACHE_DIR", cache);
+    Ok(())
+}
 
 fn mount(root: &Path) -> Result<()> {
     // The AV resolver and checked backend both read the package by path.
@@ -139,10 +168,16 @@ fn run() -> Result<()> {
         .join("native");
     // A stable path lets AV validate its cache across launches. Each process
     // owns a fresh directory, even after a crash or on concurrent launches.
-    let cache_root = env_path("LOCALAPPDATA")
+    let local = env_path("LOCALAPPDATA")
         .or_else(|| env_path("XDG_CACHE_HOME"))
-        .unwrap_or_else(env::temp_dir)
-        .join("auto-jade");
+        .or_else(|| env_path("HOME").map(|home| home.join(".cache")));
+    let private_tmp;
+    let cache_root = if let Some(dir) = local {
+        dir.join("auto-jade")
+    } else {
+        private_tmp = tempfile::Builder::new().prefix("auto-jade-").tempdir()?;
+        private_tmp.path().to_owned()
+    };
     fs::create_dir_all(&cache_root)?;
     let modules = tempfile::Builder::new()
         .prefix(&format!("editor-{VERSION}"))
@@ -159,10 +194,11 @@ fn run() -> Result<()> {
     env::set_var("AUTO_OS_APP_ID", "auto-jade");
     env::set_var("AUTO_UI_ENGINE", "ace");
     env::set_var("AUTO_UI_AV_WINDOW", "independent");
-    if env::var_os("AUTO_AV_CACHE").is_none() {
-        // The full Jade program exceeds the default 256 MiB AV namespace.
-        // Avoid a failed cache write on every startup.
-        env::set_var("AUTO_AV_CACHE", "0");
+    if !check_only {
+        if let Err(error) = configure_program(&cache_root) {
+            eprintln!("AutoJade: local program cache unavailable: {error}");
+            env::set_var("AUTO_AV_CACHE", "0");
+        }
     }
     env::set_var("AUTO_VM_TITLE", "AutoJade");
     env::set_var("AUTO_VM_WINDOW", "1100x750");

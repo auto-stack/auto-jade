@@ -46,7 +46,9 @@ def verify(source, sandbox):
     env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR", "COMSPEC", "USERPROFILE", "SystemDrive")
            if k in os.environ}
     env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
-    for key in ("TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "XDG_STATE_HOME", "AUTO_AV_CACHE_DIR"):
+    # The isolated LOCALAPPDATA must receive the executable's embedded program.
+    # An explicit AV directory would bypass the portable first-launch path.
+    for key in ("TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "XDG_STATE_HOME"):
         env[key] = str(sandbox / key)
         Path(env[key]).mkdir()
     env.update(AUTO_JADE_WORKSPACE=str(workspace), AUTO_AV_CACHE_DIAG="1",
@@ -108,6 +110,11 @@ def verify(source, sandbox):
         (sandbox / "windows.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
         if proc.returncode or not ev.is_file() or not onset or not dismissed:
             raise RuntimeError(f"{phase} failed; see {sandbox}")
+        startup = (sandbox / (phase + ".log")).read_text(encoding="utf-8", errors="replace")
+        if not any(marker in startup for marker in ("[ace-cache] HIT", "[ace-cache] FAST-HIT")):
+            raise AssertionError(f"{phase} compiled the startup program instead of restoring it")
+        if "[ace-lazy] STARTUP" in startup:
+            raise AssertionError(f"{phase} unexpectedly rebuilt the editor")
         evidence = json.loads(ev.read_text(encoding="utf-8"))
         state = dict(evidence["sessions"][0]["package_states"][0])
         expected = replaced if phase == "replace" else body
