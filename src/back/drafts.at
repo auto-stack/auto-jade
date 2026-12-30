@@ -165,7 +165,7 @@ fn d_valid_src(p str) bool {
     if p == "" {
         return true
     }
-    if p.contains("\n") {
+    if p.contains("\n") || p.contains("\r") {
         return false
     }
     if p.contains("..") {
@@ -186,22 +186,35 @@ fn d_valid_src(p str) bool {
 /// 来源路径卫（库外 x 库，PLAN-045）：必须是绝对路径——根斜杠或盘符
 /// 打头；换行拒。相对路径不属库外库（防两库来源混淆）。
 fn d_valid_src_ext(p str) bool {
-    if p == "" {
-        return false
-    }
-    if p.contains("\n") {
+    if p.contains("\n") || p.contains("\r") {
         return false
     }
     if p.starts_with("/") {
         return true
     }
-    var n int = p.len()
-    if n > 1 {
-        if p.substr(1, 1) == ":" {
-            return true
-        }
+    // Only drive-rooted files. D:note.ad depends on the drive's working directory.
+    if p.len() < 4 {
+        return false
     }
-    return false
+    var letters str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    if !letters.contains(p.substr(0, 1)) || p.substr(1, 1) != ":" {
+        return false
+    }
+    var sep str = p.substr(2, 1)
+    if sep != "/" && sep != "\\" {
+        return false
+    }
+    var rest str = p.substr(3, p.len() - 3)
+    if rest.ends_with("/") || rest.ends_with("\\") {
+        return false
+    }
+    if rest.contains("*") || rest.contains("?") || rest.contains("|") || rest.contains("<") || rest.contains(">") {
+        return false
+    }
+    if rest.contains(":") || rest.contains("\t") || rest.contains("\"") {
+        return false
+    }
+    return true
 }
 
 /// 文件 SHA256（字节面——三重校验的权威面）
@@ -545,7 +558,7 @@ pub fn d_ckpt(id str, epoch int, erev int, path str, name str, body str, orig st
             return "err:path"
         }
     }
-    if name.contains("\n") {
+    if name.contains("\n") || name.contains("\r") {
         return "err:name"
     }
     if erev < 1 {

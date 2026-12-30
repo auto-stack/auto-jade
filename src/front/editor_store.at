@@ -357,11 +357,36 @@ fn store_prepend_recent(raw str, path str) str {
 // 库外文件判定（PLAN-045 · 草稿分库）：绝对路径 = 工作区外文件，草稿
 // 记录落用户数据目录独立库（draft_alloc_ext）；"" = 未命名与相对路径
 // 沿用工作区本地 v1 库。
-fn tab_is_external(path str) bool {
-    if path.starts_with("/") {
+fn tab_is_external(p str) bool {
+    if p.contains("\n") || p.contains("\r") {
+        return false
+    }
+    if p.starts_with("/") {
         return true
     }
-    return false
+    // Only drive-rooted files. D:note.ad depends on the drive's working directory.
+    if p.len() < 4 {
+        return false
+    }
+    var letters str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    if !letters.contains(p.substr(0, 1)) || p.substr(1, 1) != ":" {
+        return false
+    }
+    var sep str = p.substr(2, 1)
+    if sep != "/" && sep != "\\" {
+        return false
+    }
+    var rest str = p.substr(3, p.len() - 3)
+    if rest.ends_with("/") || rest.ends_with("\\") {
+        return false
+    }
+    if rest.contains("*") || rest.contains("?") || rest.contains("|") || rest.contains("<") || rest.contains(">") {
+        return false
+    }
+    if rest.contains(":") || rest.contains("\t") || rest.contains("\"") {
+        return false
+    }
+    return true
 }
 
 // ---- PLAN-049: 纯内存文内查找、非重叠逆序替换载荷与视图快照解析 ----
