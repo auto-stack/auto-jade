@@ -123,6 +123,10 @@ body="" 非空恒 dirty 需另存）；**空文副本不被 body==original 普�
      被编辑文件旁建库**，也不在工作区内建任何记录。检查点 meta 多一行
      `src_kind=external`，`path` 即绝对来源；恢复清单带 `ext: 1`。
    - 来源路径按库别校验：`d` 库只收工作区相对路径或空，`x` 库只收绝对路径。
+     前端分配与后端校验都接受 Unix 根路径和 Windows 盘符绝对文件路径，
+     例如 `D:\笔记\正文.ad` 和 `d:/notes.ad`。`D:notes.ad` 依赖驱动器
+     当前目录，两库均拒。路径与名称中的回车或换行不得写入行式元数据。
+     该判定只用于草稿分库，不授予读写来源文件的权限。
    - 数据目录依次取 `AUTO_JADE_DATA_DIR`（测试隔离）、`XDG_DATA_HOME`、
      `HOME/.local/share`、`LOCALAPPDATA`、`APPDATA`；全缺时库外身份分配返回
      空，前端如实提示“正文未保护”，不回落到文件旁。
