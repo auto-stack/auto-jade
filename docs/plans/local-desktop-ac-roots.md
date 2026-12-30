@@ -1,6 +1,6 @@
 ---
 plan_id: LOCAL-JADE-DESKTOP-ROOTS
-status: executing
+status: execution_done
 feature_name: Windows 盘符路径的自动草稿与独立副本恢复
 author: [Codex]
 created_at: 2026-12-30
@@ -60,3 +60,11 @@ affects:
 不新增 UNC 或设备路径的支持。库外 Windows 来源的恢复副本标题仍只显示文件名，
 同名异目录文件需要对照恢复清单中的路径区分。后续可通过 `x` 库身份给标题附加
 来源路径。异常退出验证覆盖已确认检查点，不模拟断电或尚未确认的在途写入。
+
+## 9. 实施记录
+
+2026-12-30 · stage: work · plan_revision: 1 · outcome: execution_done
+
+独立工作树 D:/autostack/.wt/desktop-ac-roots/auto-jade，分支 local/desktop-ac-roots。基线 9530a1b，修复 e49aefe，测试与文档 ea1e431。配套 auto-lang 5a9e37a87e，auto-ui 16ecdaf11，输入重放一致。实施与验收 1 至 3 通过。原来 35 项中 22 项失败，修复后 35 项通过。两端均按盘符、斜杠路径打开并确认 seq=1。原生检查点写入成功后以 86 退出，重开提示一项，找回 46 字节的独立未保存副本，原文未改写。单次两进程恢复测试 AC 0.2011 秒，A2R 0.1821 秒。
+
+[路径对照](D:/autostack/plan-artifacts/desktop-ac-roots/pulse/latest/jade-paths/results.json) · [恢复时长与哈希](D:/autostack/plan-artifacts/desktop-ac-roots/pulse/latest/case-summary.json) · [AC 恢复](D:/autostack/plan-artifacts/desktop-ac-roots/pulse/latest/cases/AC-recovery/output.log) · [A2R 恢复](D:/autostack/plan-artifacts/desktop-ac-roots/pulse/latest/cases/A2R-recovery/output.log) · [实编报告](D:/autostack/plan-artifacts/desktop-ac-roots/pulse/验证报告.md)。本轮只做本地工作验收。尚未独立评审、合入、执行合并门禁或上传。
